@@ -7,6 +7,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from dotenv import load_dotenv
 from telegram import (
     BotCommand,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
@@ -35,6 +37,7 @@ CURRENCY = os.getenv("CURRENCY", "$").strip()
 PAYMENT_INFO = os.getenv(
     "PAYMENT_INFO", "ABA: 000 123 456 (ឈ្មោះគណនី) ឬ បង់ប្រាក់ពេលទទួលទំនិញ"
 ).strip()
+ADMIN_CONTACT_URL = os.getenv("ADMIN_CONTACT_URL", "https://t.me/Chandarakk011").strip()
 
 ADMIN_IDS: set[int] = set()
 for raw_id in os.getenv("ADMIN_IDS", "").split(","):
@@ -101,7 +104,10 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(cart_label, callback_data="cart:view"),
             InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine"),
         ],
-        [InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info")],
+        [
+            InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info"),
+            InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL),
+        ],
     ]
     if is_admin(user_id):
         rows.append([InlineKeyboardButton("🔧 គ្រប់គ្រងហាង (Admin)", callback_data="admin:menu")])
@@ -180,6 +186,20 @@ async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("⛔ អ្នកមិនមានសិទ្ធិប្រើមុខងារ Admin ទេ។")
         return
     await show_admin_menu(update, context)
+
+
+async def contact_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL)],
+            [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")],
+        ]
+    )
+    if update.message:
+        await update.message.reply_text(
+            "សូមចុចប៊ូតុងខាងក្រោមដើម្បីទាក់ទង Admin ផ្ទាល់៖",
+            reply_markup=kb,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -992,10 +1012,22 @@ async def post_init(application: Application) -> None:
     await application.bot.set_my_commands(
         [
             BotCommand("start", "ចាប់ផ្តើម / ម៉ឺនុយដើម"),
-            BotCommand("myid", "មើល Telegram User ID"),
-            BotCommand("admin", "គ្រប់គ្រងហាង (Admin)"),
-        ]
+            BotCommand("contact", "ទាក់ទង Admin"),
+        ],
+        scope=BotCommandScopeDefault(),
     )
+    for admin_id in ADMIN_IDS:
+        try:
+            await application.bot.set_my_commands(
+                [
+                    BotCommand("start", "ចាប់ផ្តើម / ម៉ឺនុយដើម"),
+                    BotCommand("contact", "ទាក់ទង Admin"),
+                    BotCommand("admin", "គ្រប់គ្រងហាង (Admin)"),
+                ],
+                scope=BotCommandScopeChat(chat_id=admin_id),
+            )
+        except Exception:
+            pass
     await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
 
 
@@ -1096,6 +1128,7 @@ def main() -> None:
     )
 
     app.add_handler(CommandHandler("start", start_cmd))
+    app.add_handler(CommandHandler("contact", contact_cmd))
     app.add_handler(CommandHandler("myid", myid_cmd))
     app.add_handler(CommandHandler("admin", admin_cmd))
     app.add_handler(checkout_conv)
