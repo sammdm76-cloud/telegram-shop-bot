@@ -55,7 +55,16 @@ logger = logging.getLogger(__name__)
 CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 
 # Conversation states for Admin Add Product
-ADD_BRAND_CHOICE, ADD_NEW_BRAND, ADD_NAME, ADD_PRICE, ADD_STOCK, ADD_DESC, ADD_PHOTO = range(10, 17)
+(
+    ADD_BRAND_CHOICE,
+    ADD_NEW_BRAND,
+    ADD_NAME,
+    ADD_PRICE,
+    ADD_STOCK,
+    ADD_DESC,
+    ADD_PHOTO,
+    EDIT_BRAND_NAME,
+) = range(10, 18)
 
 # Conversation states for Admin Payment & Stock Settings
 SET_QR, SET_PAY_INFO, EDIT_STOCK = range(20, 23)
@@ -742,7 +751,24 @@ def build_brands_keyboard() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(f"📱 {b}", callback_data=f"admin:brand:{b}") for b in pair]
         )
     rows.append([InlineKeyboardButton("➕ បន្ថែមម៉ាកថ្មី (Save ម៉ាកទុក)", callback_data="admin:new_brand")])
+    if brands:
+        rows.append([InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands")])
     rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel")])
+    return InlineKeyboardMarkup(rows)
+
+
+def build_manage_brands_keyboard(context: ContextTypes.DEFAULT_TYPE) -> InlineKeyboardMarkup:
+    brands = db.get_brands()
+    context.user_data["manage_brands"] = brands
+    rows = []
+    for idx, b in enumerate(brands):
+        rows.append(
+            [
+                InlineKeyboardButton(f"✏️ {b}", callback_data=f"admin:brand_edit:{idx}"),
+                InlineKeyboardButton("🗑️ លុប", callback_data=f"admin:brand_del:{idx}"),
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:add_prod")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -804,6 +830,101 @@ async def admin_new_brand_save(update: Update, context: ContextTypes.DEFAULT_TYP
         reply_markup=build_brands_keyboard(),
         parse_mode="HTML",
     )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_manage_brands(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    await send_or_edit(
+        update,
+        "✏️ <b>កែ ឬ លុប ម៉ាក / ប្រភេទទំនិញ</b>\n\n"
+        "សូមចុចលើ <b>✏️ ឈ្មោះម៉ាក</b> ដើម្បីកែឈ្មោះ ឬចុច <b>🗑️ លុប</b> ដើម្បីលុបចេញ៖",
+        reply_markup=build_manage_brands_keyboard(context),
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_brand_edit_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    idx = int(query.data.split("admin:brand_edit:", 1)[1])
+    brands = context.user_data.get("manage_brands") or db.get_brands()
+    if idx < 0 or idx >= len(brands):
+        return await admin_manage_brands(update, context)
+    brand = brands[idx]
+    context.user_data["edit_brand_old"] = brand
+    await send_or_edit(
+        update,
+        f"✏️ <b>កែឈ្មោះម៉ាក</b>\n\n"
+        f"ឈ្មោះបច្ចុប្បន្ន៖ <b>{brand}</b>\n"
+        "សូមវាយបញ្ចូល <b>ឈ្មោះម៉ាកថ្មី</b>៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return EDIT_BRAND_NAME
+
+
+async def admin_brand_edit_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    new_name = update.message.text.strip()
+    old_name = context.user_data.get("edit_brand_old", "")
+    if not new_name:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលឈ្មោះម៉ាកថ្មី៖")
+        return EDIT_BRAND_NAME
+    if old_name:
+        db.rename_brand(old_name, new_name)
+    await update.message.reply_text(
+        f"✅ បានកែឈ្មោះម៉ាកពី <b>{old_name}</b> ទៅ <b>{new_name}</b> រួចរាល់!\n\n"
+        "សូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម៖",
+        reply_markup=build_brands_keyboard(),
+        parse_mode="HTML",
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_brand_delete_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    idx = int(query.data.split("admin:brand_del:", 1)[1])
+    brands = context.user_data.get("manage_brands") or db.get_brands()
+    if idx < 0 or idx >= len(brands):
+        return await admin_manage_brands(update, context)
+    brand = brands[idx]
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ បញ្ជាក់លុប", callback_data=f"admin:brand_del_ok:{idx}"),
+                InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:manage_brands"),
+            ]
+        ]
+    )
+    await send_or_edit(
+        update,
+        f"⚠️ តើអ្នកពិតជាចង់លុបម៉ាក <b>{brand}</b> មែនទេ?\n"
+        "<i>(ទំនិញដែលស្ថិតក្នុងម៉ាកនេះក៏នឹងត្រូវលាក់ផងដែរ)</i>",
+        reply_markup=kb,
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_brand_delete_exec(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    idx = int(query.data.split("admin:brand_del_ok:", 1)[1])
+    brands = context.user_data.get("manage_brands") or db.get_brands()
+    if 0 <= idx < len(brands):
+        brand = brands[idx]
+        db.delete_brand(brand)
+        msg = f"🗑️ បានលុបម៉ាក <b>{brand}</b> រួចរាល់!\n\nសូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម៖"
+    else:
+        msg = "សូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម៖"
+    await send_or_edit(update, msg, reply_markup=build_brands_keyboard())
     return ADD_BRAND_CHOICE
 
 
@@ -1080,13 +1201,20 @@ def main() -> None:
         entry_points=[
             CallbackQueryHandler(admin_add_start, pattern="^admin:add_prod$"),
             CallbackQueryHandler(admin_brand_selected, pattern="^admin:add_again:"),
+            CallbackQueryHandler(admin_manage_brands, pattern="^admin:manage_brands$"),
         ],
         states={
             ADD_BRAND_CHOICE: [
+                CallbackQueryHandler(admin_add_start, pattern="^admin:add_prod$"),
                 CallbackQueryHandler(admin_brand_selected, pattern="^admin:brand:"),
                 CallbackQueryHandler(admin_new_brand_prompt, pattern="^admin:new_brand$"),
+                CallbackQueryHandler(admin_manage_brands, pattern="^admin:manage_brands$"),
+                CallbackQueryHandler(admin_brand_edit_prompt, pattern="^admin:brand_edit:\\d+$"),
+                CallbackQueryHandler(admin_brand_delete_exec, pattern="^admin:brand_del_ok:\\d+$"),
+                CallbackQueryHandler(admin_brand_delete_confirm, pattern="^admin:brand_del:\\d+$"),
             ],
             ADD_NEW_BRAND: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_new_brand_save)],
+            EDIT_BRAND_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_brand_edit_save)],
             ADD_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_name)],
             ADD_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_price)],
             ADD_STOCK: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_stock)],
