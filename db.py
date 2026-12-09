@@ -1,5 +1,6 @@
-"""SQLite database layer for the Telegram mini shop bot."""
+"""Database layer for the Telegram mini shop bot (SQLite locally, PostgreSQL when DATABASE_URL is set)."""
 
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -9,9 +10,73 @@ from typing import Any
 DB_PATH = Path(__file__).parent / "shop.db"
 
 
+def _get_database_url() -> str:
+    url = os.getenv("DATABASE_URL", "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://") :]
+    return url
+
+
+class _PgRow(dict):
+    """Dict row that also supports integer indexing like sqlite3.Row."""
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+class _PgCursor:
+    def __init__(self, cur: Any) -> None:
+        self._cur = cur
+
+    def fetchone(self) -> _PgRow | None:
+        row = self._cur.fetchone()
+        return _PgRow(row) if row is not None else None
+
+    def fetchall(self) -> list[_PgRow]:
+        return [_PgRow(r) for r in self._cur.fetchall()]
+
+
+class _PgConn:
+    """Thin wrapper around a psycopg connection matching sqlite3.Connection usage."""
+
+    is_postgres = True
+
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, params: tuple[Any, ...] = ()) -> _PgCursor:
+        pg_sql = sql.replace("?", "%s")
+        cur = self._conn.cursor()
+        cur.execute(pg_sql, params)
+        return _PgCursor(cur)
+
+    def executemany(self, sql: str, seq_of_params: list[tuple[Any, ...]]) -> None:
+        pg_sql = sql.replace("?", "%s")
+        with self._conn.cursor() as cur:
+            cur.executemany(pg_sql, seq_of_params)
+
+
 @contextmanager
 def get_conn(db_path: Path = DB_PATH):
-    """Yield a SQLite connection with row_factory set to sqlite3.Row."""
+    """Yield a database connection (PostgreSQL if DATABASE_URL is set, else SQLite)."""
+    database_url = _get_database_url()
+    if database_url and db_path == DB_PATH:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        conn = psycopg.connect(database_url, row_factory=dict_row)
+        try:
+            yield _PgConn(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return
+
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -28,65 +93,129 @@ def get_conn(db_path: Path = DB_PATH):
 def init_db(db_path: Path = DB_PATH) -> None:
     """Initialize database tables and seed sample products if empty."""
     with get_conn(db_path) as conn:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS products (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                category TEXT NOT NULL DEFAULT 'ទូទៅ',
-                price REAL NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                image_file_id TEXT,
-                stock INTEGER NOT NULL DEFAULT 10,
-                is_active INTEGER NOT NULL DEFAULT 1
-            );
+        if getattr(conn, "is_postgres", False):
+            ddl_statements = [
+                """
+                CREATE TABLE IF NOT EXISTS products (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'ទូទៅ',
+                    price DOUBLE PRECISION NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    image_file_id TEXT,
+                    stock INTEGER NOT NULL DEFAULT 10,
+                    is_active INTEGER NOT NULL DEFAULT 1
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS cart_items (
+                    user_id BIGINT NOT NULL,
+                    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+                    quantity INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY (user_id, product_id)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS orders (
+                    id SERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL,
+                    username TEXT,
+                    customer_name TEXT NOT NULL,
+                    phone TEXT NOT NULL,
+                    address TEXT NOT NULL,
+                    total_amount DOUBLE PRECISION NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    payment_proof_file_id TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS order_items (
+                    id SERIAL PRIMARY KEY,
+                    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+                    product_id INTEGER NOT NULL,
+                    product_name TEXT NOT NULL,
+                    unit_price DOUBLE PRECISION NOT NULL,
+                    quantity INTEGER NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS brands (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT UNIQUE NOT NULL
+                )
+                """,
+            ]
+            for stmt in ddl_statements:
+                conn.execute(stmt)
+        else:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS products (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'ទូទៅ',
+                    price REAL NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    image_file_id TEXT,
+                    stock INTEGER NOT NULL DEFAULT 10,
+                    is_active INTEGER NOT NULL DEFAULT 1
+                );
 
-            CREATE TABLE IF NOT EXISTS cart_items (
-                user_id INTEGER NOT NULL,
-                product_id INTEGER NOT NULL,
-                quantity INTEGER NOT NULL DEFAULT 1,
-                PRIMARY KEY (user_id, product_id),
-                FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
-            );
+                CREATE TABLE IF NOT EXISTS cart_items (
+                    user_id INTEGER NOT NULL,
+                    product_id INTEGER NOT NULL,
+                    quantity INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY (user_id, product_id),
+                    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+                );
 
-            CREATE TABLE IF NOT EXISTS orders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                username TEXT,
-                customer_name TEXT NOT NULL,
-                phone TEXT NOT NULL,
-                address TEXT NOT NULL,
-                total_amount REAL NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending',
-                payment_proof_file_id TEXT,
-                created_at TEXT NOT NULL
-            );
+                CREATE TABLE IF NOT EXISTS orders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    username TEXT,
+                    customer_name TEXT NOT NULL,
+                    phone TEXT NOT NULL,
+                    address TEXT NOT NULL,
+                    total_amount REAL NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    payment_proof_file_id TEXT,
+                    created_at TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS order_items (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                order_id INTEGER NOT NULL,
-                product_id INTEGER NOT NULL,
-                product_name TEXT NOT NULL,
-                unit_price REAL NOT NULL,
-                quantity INTEGER NOT NULL,
-                FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
-            );
+                CREATE TABLE IF NOT EXISTS order_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_id INTEGER NOT NULL,
+                    product_id INTEGER NOT NULL,
+                    product_name TEXT NOT NULL,
+                    unit_price REAL NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+                );
 
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS brands (
-                name TEXT PRIMARY KEY
-            );
-            """
-        )
+                CREATE TABLE IF NOT EXISTS brands (
+                    name TEXT PRIMARY KEY
+                );
+                """
+            )
 
         brand_count = conn.execute("SELECT COUNT(*) FROM brands").fetchone()[0]
         if brand_count == 0:
             for b in ("OPPO", "VIVO", "HONOR", "HUAWEI", "XIAOMI"):
-                conn.execute("INSERT OR IGNORE INTO brands (name) VALUES (?)", (b,))
+                conn.execute(
+                    "INSERT INTO brands (name) VALUES (?) ON CONFLICT (name) DO NOTHING", (b,)
+                )
 
         count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
         if count == 0:
@@ -147,6 +276,16 @@ def add_product(
     db_path: Path = DB_PATH,
 ) -> int:
     with get_conn(db_path) as conn:
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO products (name, category, price, description, image_file_id, stock)
+                VALUES (?, ?, ?, ?, ?, ?)
+                RETURNING id
+                """,
+                (name, category, price, description, image_file_id, stock),
+            )
+            return cur.fetchone()[0]
         cur = conn.execute(
             """
             INSERT INTO products (name, category, price, description, image_file_id, stock)
@@ -175,7 +314,7 @@ def add_to_cart(user_id: int, product_id: int, qty: int = 1, db_path: Path = DB_
             INSERT INTO cart_items (user_id, product_id, quantity)
             VALUES (?, ?, ?)
             ON CONFLICT(user_id, product_id)
-            DO UPDATE SET quantity = quantity + excluded.quantity
+            DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity
             """,
             (user_id, product_id, qty),
         )
@@ -247,17 +386,31 @@ def create_order(
 
         total = sum(row["quantity"] * row["price"] for row in items)
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        cur = conn.execute(
-            """
-            INSERT INTO orders (
-                user_id, username, customer_name, phone, address,
-                total_amount, status, payment_proof_file_id, created_at
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO orders (
+                    user_id, username, customer_name, phone, address,
+                    total_amount, status, payment_proof_file_id, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                RETURNING id
+                """,
+                (user_id, username, customer_name, phone, address, total, payment_proof_file_id, now),
             )
-            VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-            """,
-            (user_id, username, customer_name, phone, address, total, payment_proof_file_id, now),
-        )
-        order_id = cur.lastrowid
+            order_id = cur.fetchone()[0]
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO orders (
+                    user_id, username, customer_name, phone, address,
+                    total_amount, status, payment_proof_file_id, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """,
+                (user_id, username, customer_name, phone, address, total, payment_proof_file_id, now),
+            )
+            order_id = cur.lastrowid
 
         order_items = []
         for row in items:
@@ -332,7 +485,8 @@ def set_setting(key: str, value: str, db_path: Path = DB_PATH) -> None:
 
 def get_brands(db_path: Path = DB_PATH) -> list[str]:
     with get_conn(db_path) as conn:
-        rows = conn.execute("SELECT name FROM brands ORDER BY rowid").fetchall()
+        order_col = "id" if getattr(conn, "is_postgres", False) else "rowid"
+        rows = conn.execute(f"SELECT name FROM brands ORDER BY {order_col}").fetchall()
         brands = [r["name"] for r in rows]
         cat_rows = conn.execute(
             "SELECT DISTINCT category FROM products WHERE is_active = 1"
@@ -345,7 +499,10 @@ def get_brands(db_path: Path = DB_PATH) -> list[str]:
 
 def add_brand(name: str, db_path: Path = DB_PATH) -> None:
     with get_conn(db_path) as conn:
-        conn.execute("INSERT OR IGNORE INTO brands (name) VALUES (?)", (name.strip(),))
+        conn.execute(
+            "INSERT INTO brands (name) VALUES (?) ON CONFLICT (name) DO NOTHING",
+            (name.strip(),),
+        )
 
 
 def rename_brand(old_name: str, new_name: str, db_path: Path = DB_PATH) -> None:
