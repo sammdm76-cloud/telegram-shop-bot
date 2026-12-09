@@ -867,6 +867,35 @@ async def admin_brand_edit_prompt(update: Update, context: ContextTypes.DEFAULT_
     return EDIT_BRAND_NAME
 
 
+def _rename_brand(old_name: str, new_name: str) -> None:
+    if hasattr(db, "rename_brand"):
+        db.rename_brand(old_name, new_name)
+        return
+    new_name = new_name.strip()
+    if not new_name or new_name == old_name:
+        return
+    with db.get_conn() as conn:
+        existing = conn.execute("SELECT 1 FROM brands WHERE name = ?", (new_name,)).fetchone()
+        if existing:
+            conn.execute("DELETE FROM brands WHERE name = ?", (old_name,))
+        else:
+            conn.execute("UPDATE brands SET name = ? WHERE name = ?", (new_name, old_name))
+        conn.execute("UPDATE products SET category = ? WHERE category = ?", (new_name, old_name))
+
+
+def _delete_brand(name: str) -> None:
+    if hasattr(db, "delete_brand"):
+        db.delete_brand(name)
+        return
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM brands WHERE name = ?", (name,))
+        conn.execute(
+            "DELETE FROM cart_items WHERE product_id IN (SELECT id FROM products WHERE category = ?)",
+            (name,),
+        )
+        conn.execute("UPDATE products SET is_active = 0 WHERE category = ?", (name,))
+
+
 async def admin_brand_edit_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     new_name = update.message.text.strip()
     old_name = context.user_data.get("edit_brand_old", "")
@@ -874,7 +903,7 @@ async def admin_brand_edit_save(update: Update, context: ContextTypes.DEFAULT_TY
         await update.message.reply_text("⚠️ សូមវាយបញ្ចូលឈ្មោះម៉ាកថ្មី៖")
         return EDIT_BRAND_NAME
     if old_name:
-        db.rename_brand(old_name, new_name)
+        _rename_brand(old_name, new_name)
     await update.message.reply_text(
         f"✅ បានកែឈ្មោះម៉ាកពី <b>{old_name}</b> ទៅ <b>{new_name}</b> រួចរាល់!\n\n"
         "សូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម៖",
@@ -920,7 +949,7 @@ async def admin_brand_delete_exec(update: Update, context: ContextTypes.DEFAULT_
     brands = context.user_data.get("manage_brands") or db.get_brands()
     if 0 <= idx < len(brands):
         brand = brands[idx]
-        db.delete_brand(brand)
+        _delete_brand(brand)
         msg = f"🗑️ បានលុបម៉ាក <b>{brand}</b> រួចរាល់!\n\nសូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម៖"
     else:
         msg = "សូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម៖"

@@ -346,3 +346,26 @@ def get_brands(db_path: Path = DB_PATH) -> list[str]:
 def add_brand(name: str, db_path: Path = DB_PATH) -> None:
     with get_conn(db_path) as conn:
         conn.execute("INSERT OR IGNORE INTO brands (name) VALUES (?)", (name.strip(),))
+
+
+def rename_brand(old_name: str, new_name: str, db_path: Path = DB_PATH) -> None:
+    new_name = new_name.strip()
+    if not new_name or new_name == old_name:
+        return
+    with get_conn(db_path) as conn:
+        existing = conn.execute("SELECT 1 FROM brands WHERE name = ?", (new_name,)).fetchone()
+        if existing:
+            conn.execute("DELETE FROM brands WHERE name = ?", (old_name,))
+        else:
+            conn.execute("UPDATE brands SET name = ? WHERE name = ?", (new_name, old_name))
+        conn.execute("UPDATE products SET category = ? WHERE category = ?", (new_name, old_name))
+
+
+def delete_brand(name: str, db_path: Path = DB_PATH) -> None:
+    with get_conn(db_path) as conn:
+        conn.execute("DELETE FROM brands WHERE name = ?", (name,))
+        conn.execute(
+            "DELETE FROM cart_items WHERE product_id IN (SELECT id FROM products WHERE category = ?)",
+            (name,),
+        )
+        conn.execute("UPDATE products SET is_active = 0 WHERE category = ?", (name,))
