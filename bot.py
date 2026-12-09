@@ -5,7 +5,15 @@ import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from dotenv import load_dotenv
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    MenuButtonCommands,
+    ReplyKeyboardMarkup,
+    Update,
+)
 from telegram.error import BadRequest, TimedOut
 from telegram.ext import (
     Application,
@@ -73,6 +81,15 @@ def get_qr_file_id() -> str | None:
     return db.get_setting("payment_qr_file_id")
 
 
+def start_reply_keyboard() -> ReplyKeyboardMarkup:
+    """Persistent reply keyboard with a quick /start button below the input box."""
+    return ReplyKeyboardMarkup(
+        [[KeyboardButton("/start")]],
+        resize_keyboard=True,
+        is_persistent=True,
+    )
+
+
 def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
     cart = db.get_cart(user_id)
     cart_count = sum(item["quantity"] for item in cart)
@@ -126,6 +143,20 @@ async def send_or_edit(
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
+    if not update.callback_query and update.message:
+        await update.message.reply_text(
+            f"សួស្តី <b>{user.first_name}</b>! 👋\n"
+            f"សូមស្វាគមន៍មកកាន់ <b>{SHOP_NAME}</b> 🏪",
+            reply_markup=start_reply_keyboard(),
+            parse_mode="HTML",
+        )
+        await update.message.reply_text(
+            "សូមជ្រើសរើសមុខងារខាងក្រោមដើម្បីទិញទំនិញ៖",
+            reply_markup=main_menu_keyboard(user.id),
+            parse_mode="HTML",
+        )
+        return
+
     text = (
         f"សួស្តី <b>{user.first_name}</b>! 👋\n"
         f"សូមស្វាគមន៍មកកាន់ <b>{SHOP_NAME}</b> 🏪\n\n"
@@ -957,6 +988,17 @@ def start_health_server() -> None:
     logger.info("Healthcheck HTTP server listening on port %s", port)
 
 
+async def post_init(application: Application) -> None:
+    await application.bot.set_my_commands(
+        [
+            BotCommand("start", "ចាប់ផ្តើម / ម៉ឺនុយដើម"),
+            BotCommand("myid", "មើល Telegram User ID"),
+            BotCommand("admin", "គ្រប់គ្រងហាង (Admin)"),
+        ]
+    )
+    await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+
+
 def main() -> None:
     if not BOT_TOKEN or BOT_TOKEN == "YOUR_TELEGRAM_BOT_TOKEN_HERE":
         raise SystemExit(
@@ -968,6 +1010,7 @@ def main() -> None:
     app = (
         Application.builder()
         .token(BOT_TOKEN)
+        .post_init(post_init)
         .connect_timeout(15.0)
         .read_timeout(20.0)
         .write_timeout(20.0)
