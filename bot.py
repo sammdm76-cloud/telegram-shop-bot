@@ -1,0 +1,1072 @@
+"""Telegram Mini Shop Bot (Khmer UI) with Customer Cart, Checkout, and Admin Panel."""
+
+import logging
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from dotenv import load_dotenv
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import BadRequest, TimedOut
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    ConversationHandler,
+    MessageHandler,
+    filters,
+)
+
+import db
+
+load_dotenv()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+SHOP_NAME = os.getenv("SHOP_NAME", "កូនហាងតូចរបស់ខ្ញុំ").strip()
+CURRENCY = os.getenv("CURRENCY", "$").strip()
+PAYMENT_INFO = os.getenv(
+    "PAYMENT_INFO", "ABA: 000 123 456 (ឈ្មោះគណនី) ឬ បង់ប្រាក់ពេលទទួលទំនិញ"
+).strip()
+
+ADMIN_IDS: set[int] = set()
+for raw_id in os.getenv("ADMIN_IDS", "").split(","):
+    raw_id = raw_id.strip()
+    if raw_id.isdigit():
+        ADMIN_IDS.add(int(raw_id))
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger(__name__)
+
+# Conversation states for Checkout
+CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
+
+# Conversation states for Admin Add Product
+ADD_BRAND_CHOICE, ADD_NEW_BRAND, ADD_NAME, ADD_PRICE, ADD_STOCK, ADD_DESC, ADD_PHOTO = range(10, 17)
+
+# Conversation states for Admin Payment & Stock Settings
+SET_QR, SET_PAY_INFO, EDIT_STOCK = range(20, 23)
+
+STATUS_LABELS = {
+    "pending": "⏳ កំពុងរង់ចាំ",
+    "confirmed": "✅ បានបញ្ជាក់",
+    "completed": "🎉 រួចរាល់",
+    "cancelled": "❌ បានបោះបង់",
+}
+
+
+def is_admin(user_id: int) -> bool:
+    return user_id in ADMIN_IDS
+
+
+def fmt_price(amount: float) -> str:
+    return f"{CURRENCY}{amount:,.2f}"
+
+
+def get_payment_info() -> str:
+    return db.get_setting("payment_info", PAYMENT_INFO) or PAYMENT_INFO
+
+
+def get_qr_file_id() -> str | None:
+    return db.get_setting("payment_qr_file_id")
+
+
+def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    cart = db.get_cart(user_id)
+    cart_count = sum(item["quantity"] for item in cart)
+    cart_label = f"🛒 កន្ត្រកទំនិញ ({cart_count})" if cart_count else "🛒 កន្ត្រកទំនិញ"
+
+    rows = [
+        [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories")],
+        [
+            InlineKeyboardButton(cart_label, callback_data="cart:view"),
+            InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine"),
+        ],
+        [InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info")],
+    ]
+    if is_admin(user_id):
+        rows.append([InlineKeyboardButton("🔧 គ្រប់គ្រងហាង (Admin)", callback_data="admin:menu")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def send_or_edit(
+    update: Update,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+    parse_mode: str = "HTML",
+) -> None:
+    """Edit the current callback message or reply with a new text message."""
+    query = update.callback_query
+    if query:
+        if query.message and query.message.photo:
+            await query.message.delete()
+            await query.message.chat.send_message(
+                text=text, reply_markup=reply_markup, parse_mode=parse_mode
+            )
+        else:
+            try:
+                await query.edit_message_text(
+                    text=text, reply_markup=reply_markup, parse_mode=parse_mode
+                )
+            except BadRequest as exc:
+                if "Message is not modified" not in str(exc):
+                    raise
+    elif update.message:
+        await update.message.reply_text(
+            text=text, reply_markup=reply_markup, parse_mode=parse_mode
+        )
+
+
+# ---------------------------------------------------------------------------
+# Basic Commands
+# ---------------------------------------------------------------------------
+
+
+async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    text = (
+        f"សួស្តី <b>{user.first_name}</b>! 👋\n"
+        f"សូមស្វាគមន៍មកកាន់ <b>{SHOP_NAME}</b> 🏪\n\n"
+        "សូមជ្រើសរើសមុខងារខាងក្រោមដើម្បីទិញទំនិញ៖"
+    )
+    await send_or_edit(update, text, reply_markup=main_menu_keyboard(user.id))
+
+
+async def myid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    await update.message.reply_text(
+        f"Telegram User ID របស់អ្នកគឺ៖ <code>{user.id}</code>\n"
+        "អ្នកអាចយកលេខនេះទៅដាក់ក្នុង <code>ADMIN_IDS</code> នៅក្នុងឯកសារ <code>.env</code>។",
+        parse_mode="HTML",
+    )
+
+
+async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if not is_admin(user.id):
+        await update.message.reply_text("⛔ អ្នកមិនមានសិទ្ធិប្រើមុខងារ Admin ទេ។")
+        return
+    await show_admin_menu(update, context)
+
+
+# ---------------------------------------------------------------------------
+# Customer Browsing & Cart
+# ---------------------------------------------------------------------------
+
+
+async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    categories = db.get_brands()
+    if not categories:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")]])
+        await send_or_edit(update, "😔 ហាងមិនទាន់មានទំនិញនៅឡើយទេ។", reply_markup=kb)
+        return
+
+    rows = []
+    for i in range(0, len(categories), 2):
+        pair = categories[i : i + 2]
+        rows.append(
+            [InlineKeyboardButton(f"📱 {cat}", callback_data=f"shop:cat:{cat}") for cat in pair]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
+    await send_or_edit(
+        update,
+        "📱 <b>សូមជ្រើសរើសម៉ាក / ប្រភេទទំនិញ៖</b>",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def show_products_in_category(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, category: str
+) -> None:
+    products = db.get_products_by_category(category)
+    if not products:
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories")]]
+        )
+        await send_or_edit(update, "មិនមានទំនិញក្នុងប្រភេទនេះទេ។", reply_markup=kb)
+        return
+
+    rows = []
+    for i in range(0, len(products), 2):
+        pair = products[i : i + 2]
+        row = []
+        for p in pair:
+            stock_txt = "" if p["stock"] > 0 else " (អស់ស្តុក)"
+            row.append(
+                InlineKeyboardButton(
+                    f"{p['name']} — {fmt_price(p['price'])}{stock_txt}",
+                    callback_data=f"shop:prod:{p['id']}",
+                )
+            )
+        rows.append(row)
+    rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories")])
+    await send_or_edit(
+        update,
+        f"📁 ប្រភេទ៖ <b>{category}</b>\nសូមចុចលើទំនិញដើម្បីមើលព័ត៌មានលម្អិត៖",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def show_product_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, product_id: int
+) -> None:
+    p = db.get_product(product_id)
+    if not p or not p["is_active"]:
+        await send_or_edit(update, "រកមិនឃើញទំនិញនេះទេ។")
+        return
+
+    text = (
+        f"🏷️ <b>{p['name']}</b>\n"
+        f"📁 ប្រភេទ៖ {p['category']}\n"
+        f"💵 តម្លៃ៖ <b>{fmt_price(p['price'])}</b>\n"
+        f"📦 នៅសល់ក្នុងស្តុក៖ {p['stock']}\n"
+    )
+    if p["description"]:
+        text += f"\n📝 {p['description']}\n"
+
+    rows = []
+    if p["stock"] > 0:
+        rows.append(
+            [InlineKeyboardButton("➕ ដាក់ចូលកន្ត្រក", callback_data=f"cart:add:{p['id']}")]
+        )
+    rows.append([InlineKeyboardButton("🛒 មើលកន្ត្រក", callback_data="cart:view")])
+    rows.append(
+        [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"shop:cat:{p['category']}")]
+    )
+    kb = InlineKeyboardMarkup(rows)
+
+    query = update.callback_query
+    if p["image_file_id"] and query and query.message:
+        await query.message.delete()
+        await query.message.chat.send_photo(
+            photo=p["image_file_id"], caption=text, reply_markup=kb, parse_mode="HTML"
+        )
+    else:
+        await send_or_edit(update, text, reply_markup=kb)
+
+
+async def show_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user_id = update.effective_user.id
+    items = db.get_cart(user_id)
+    if not items:
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🛍️ ទៅមើលទំនិញ", callback_data="shop:categories")],
+                [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")],
+            ]
+        )
+        await send_or_edit(update, "🛒 កន្ត្រកទំនិញរបស់អ្នកនៅទទេ។", reply_markup=kb)
+        return
+
+    lines = ["🛒 <b>កន្ត្រកទំនិញរបស់អ្នក៖</b>\n"]
+    total = 0.0
+    rows = []
+    for idx, item in enumerate(items, start=1):
+        sub = item["subtotal"]
+        total += sub
+        lines.append(
+            f"{idx}. <b>{item['name']}</b> x{item['quantity']} = {fmt_price(sub)}"
+        )
+        rows.append(
+            [
+                InlineKeyboardButton("➖", callback_data=f"cart:dec:{item['product_id']}"),
+                InlineKeyboardButton(
+                    f"{item['name']} ({item['quantity']})",
+                    callback_data=f"shop:prod:{item['product_id']}",
+                ),
+                InlineKeyboardButton("➕", callback_data=f"cart:inc:{item['product_id']}"),
+            ]
+        )
+
+    lines.append(f"\n💰 <b>សរុបទាំងអស់៖ {fmt_price(total)}</b>")
+    rows.append([InlineKeyboardButton("✅ បញ្ជាទិញឥឡូវ (Checkout)", callback_data="checkout:start")])
+    rows.append(
+        [
+            InlineKeyboardButton("🗑️ សម្អាតកន្ត្រក", callback_data="cart:clear"),
+            InlineKeyboardButton("🛍️ ទិញបន្ថែម", callback_data="shop:categories"),
+        ]
+    )
+    rows.append([InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")])
+
+    await send_or_edit(update, "\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_my_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user_id = update.effective_user.id
+    orders = db.get_user_orders(user_id)
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")]])
+    if not orders:
+        await send_or_edit(update, "📦 អ្នកមិនទាន់មានការកម្ម៉ង់នៅឡើយទេ។", reply_markup=kb)
+        return
+
+    lines = ["📦 <b>ប្រវត្តិការកម្ម៉ង់របស់អ្នក៖</b>\n"]
+    for o in orders:
+        status_txt = STATUS_LABELS.get(o["status"], o["status"])
+        lines.append(
+            f"• ការកម្ម៉ង់ <b>#{o['id']}</b> — {fmt_price(o['total_amount'])} — {status_txt}\n"
+            f"  📅 {o['created_at']}"
+        )
+    await send_or_edit(update, "\n".join(lines), reply_markup=kb)
+
+
+async def show_shop_info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    pay_info = get_payment_info()
+    qr_id = get_qr_file_id()
+    text = (
+        f"🏪 <b>{SHOP_NAME}</b>\n\n"
+        f"💳 <b>ព័ត៌មានទូទាត់ប្រាក់៖</b>\n{pay_info}\n\n"
+        "ប្រសិនបើមានចម្ងល់ សូមទាក់ទងមកកាន់យើងខ្ញុំផ្ទាល់​​ https://t.me/Chandarakk011"
+    )
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")]])
+    query = update.callback_query
+    if qr_id and query and query.message:
+        await query.message.delete()
+        await query.message.chat.send_photo(
+            photo=qr_id, caption=text, reply_markup=kb, parse_mode="HTML"
+        )
+    else:
+        await send_or_edit(update, text, reply_markup=kb)
+
+
+# ---------------------------------------------------------------------------
+# Checkout Conversation
+# ---------------------------------------------------------------------------
+
+
+async def checkout_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    cart = db.get_cart(update.effective_user.id)
+    if not cart:
+        await show_cart(update, context)
+        return ConversationHandler.END
+
+    await send_or_edit(
+        update,
+        "📝 <b>បំពេញព័ត៌មានដឹកជញ្ជូន (ជំហាន ១/៤)</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ឈ្មោះអ្នកទទួល</b>៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return CHK_NAME
+
+
+async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data["chk_name"] = update.message.text.strip()
+    await update.message.reply_text(
+        "📞 <b>(ជំហាន ២/៤)</b> សូមវាយបញ្ចូល <b>លេខទូរស័ព្ទ</b> ទំនាក់ទំនង៖",
+        parse_mode="HTML",
+    )
+    return CHK_PHONE
+
+
+async def checkout_phone(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data["chk_phone"] = update.message.text.strip()
+    await update.message.reply_text(
+        "📍 <b>(ជំហាន ៣/៤)</b> សូមវាយបញ្ចូល <b>ទីតាំង / អាសយដ្ឋានដឹកជញ្ជូន</b>៖",
+        parse_mode="HTML",
+    )
+    return CHK_ADDRESS
+
+
+async def checkout_address(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data["chk_address"] = update.message.text.strip()
+    cart = db.get_cart(update.effective_user.id)
+    total = sum(i["subtotal"] for i in cart)
+
+    kb = InlineKeyboardMarkup(
+        [
+             
+            [InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel")],
+        ]
+    )
+    pay_info = get_payment_info()
+    qr_id = get_qr_file_id()
+    pay_text = (
+        f"💳 <b>(ជំហាន ៤/៤) ការទូទាត់ប្រាក់</b>\n\n"
+        f"💰 ទឹកប្រាក់ត្រូវបង់៖ <b>{fmt_price(total)}</b>\n"
+        f"🏦 {pay_info}\n\n"
+        "សូមផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ ឬចុចប៊ូតុងខាងក្រោមដើម្បីបង់ពេលទទួលទំនិញ៖"
+    )
+    if qr_id:
+        await update.message.reply_photo(
+            photo=qr_id, caption=pay_text, reply_markup=kb, parse_mode="HTML"
+        )
+    else:
+        await update.message.reply_text(
+            pay_text, reply_markup=kb, parse_mode="HTML"
+        )
+    return CHK_PAYMENT
+
+
+async def finalize_order(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    payment_proof_file_id: str | None = None,
+) -> int:
+    user = update.effective_user
+    name = context.user_data.pop("chk_name", user.first_name)
+    phone = context.user_data.pop("chk_phone", "-")
+    address = context.user_data.pop("chk_address", "-")
+
+    try:
+        order_id, total, items = db.create_order(
+            user_id=user.id,
+            username=user.username,
+            customer_name=name,
+            phone=phone,
+            address=address,
+            payment_proof_file_id=payment_proof_file_id,
+        )
+    except ValueError:
+        await send_or_edit(
+            update,
+            "កន្ត្រកទំនិញទទេ។",
+            reply_markup=main_menu_keyboard(user.id),
+        )
+        return ConversationHandler.END
+
+    item_lines = "\n".join(
+        f"  • {i['name']} x{i['quantity']} = {fmt_price(i['price'] * i['quantity'])}"
+        for i in items
+    )
+    pay_method = "ផ្ញើវិក្កយបត្ររួចរាល់ 📸" if payment_proof_file_id else "បង់ពេលទទួលទំនិញ (COD) 💵"
+
+    customer_msg = (
+        f"🎉 <b>ការកម្ម៉ង់ #{order_id} បានជោគជ័យ!</b>\n\n"
+        f"{item_lines}\n\n"
+        f"💰 សរុប៖ <b>{fmt_price(total)}</b>\n"
+        f"👤 ឈ្មោះ៖ {name}\n"
+        f"📞 ទូរស័ព្ទ៖ {phone}\n"
+        f"📍 ទីតាំង៖ {address}\n"
+        f"💳 ការទូទាត់៖ {pay_method}\n\n"
+        "សូមអរគុណ! ហាងនឹងទាក់ទងទៅអ្នកក្នុងពេលឆាប់ៗនេះ។"
+    )
+    await send_or_edit(update, customer_msg, reply_markup=main_menu_keyboard(user.id))
+
+    # Notify all admins
+    username_str = f"@{user.username}" if user.username else f"ID: {user.id}"
+    admin_msg = (
+        f"🔔 <b>មានការកម្ម៉ង់ថ្មី #{order_id}!</b>\n\n"
+        f"👤 ភ្ញៀវ៖ {name} ({username_str})\n"
+        f"📞 ទូរស័ព្ទ៖ <code>{phone}</code>\n"
+        f"📍 ទីតាំង៖ {address}\n"
+        f"💳 ការទូទាត់៖ {pay_method}\n\n"
+        f"<b>មុខទំនិញ៖</b>\n{item_lines}\n\n"
+        f"💰 <b>សរុប៖ {fmt_price(total)}</b>"
+    )
+    admin_kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ បញ្ជាក់", callback_data=f"admin:ord_status:{order_id}:confirmed"),
+                InlineKeyboardButton("🎉 រួចរាល់", callback_data=f"admin:ord_status:{order_id}:completed"),
+                InlineKeyboardButton("❌ បដិសេធ", callback_data=f"admin:ord_status:{order_id}:cancelled"),
+            ]
+        ]
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            if payment_proof_file_id:
+                await context.bot.send_photo(
+                    chat_id=admin_id,
+                    photo=payment_proof_file_id,
+                    caption=admin_msg,
+                    reply_markup=admin_kb,
+                    parse_mode="HTML",
+                )
+            else:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=admin_msg,
+                    reply_markup=admin_kb,
+                    parse_mode="HTML",
+                )
+        except Exception as exc:
+            logger.warning("Failed to notify admin %s: %s", admin_id, exc)
+
+    return ConversationHandler.END
+
+
+async def checkout_payment_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    file_id = update.message.photo[-1].file_id
+    return await finalize_order(update, context, payment_proof_file_id=file_id)
+
+
+async def checkout_cod(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    return await finalize_order(update, context, payment_proof_file_id=None)
+
+
+async def checkout_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+    user_id = update.effective_user.id
+    await send_or_edit(
+        update,
+        "❌ បានបោះបង់ការកម្ម៉ង់។",
+        reply_markup=main_menu_keyboard(user_id),
+    )
+    return ConversationHandler.END
+
+
+# ---------------------------------------------------------------------------
+# Admin Panel & Add Product Conversation
+# ---------------------------------------------------------------------------
+
+
+async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("➕ បន្ថែមទំនិញថ្មី", callback_data="admin:add_prod")],
+            [InlineKeyboardButton("📋 គ្រប់គ្រងទំនិញ", callback_data="admin:list_prod")],
+            [InlineKeyboardButton("🧾 មើលការកម្ម៉ង់ថ្មីៗ", callback_data="admin:orders")],
+            [
+                InlineKeyboardButton("🖼️ ដាក់រូប QR ធនាគារ", callback_data="admin:set_qr"),
+                InlineKeyboardButton("🏦 កែលេខគណនី", callback_data="admin:set_pay"),
+            ],
+            [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")],
+        ]
+    )
+    await send_or_edit(update, "🔧 <b>ផ្ទាំងគ្រប់គ្រងហាង (Admin Panel)</b>", reply_markup=kb)
+
+
+async def admin_set_qr_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    await send_or_edit(
+        update,
+        "🖼️ <b>កំណត់រូបភាព QR ធនាគារ / KHQR</b>\n\n"
+        "សូមផ្ញើ <b>រូបភាព QR Code</b> របស់អ្នកមកទីនេះ៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return SET_QR
+
+
+async def admin_set_qr_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    file_id = update.message.photo[-1].file_id
+    db.set_setting("payment_qr_file_id", file_id)
+    await update.message.reply_text(
+        "✅ បានរក្សាទុករូបភាព QR ធនាគារដោយជោគជ័យ!",
+        reply_markup=main_menu_keyboard(update.effective_user.id),
+    )
+    return ConversationHandler.END
+
+
+async def admin_set_pay_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    current = get_payment_info()
+    await send_or_edit(
+        update,
+        "🏦 <b>កែព័ត៌មានលេខគណនីធនាគារ</b>\n\n"
+        f"បច្ចុប្បន្ន៖ <code>{current}</code>\n\n"
+        "សូមវាយបញ្ចូលលេខគណនីថ្មី (ឧទាហរណ៍៖ <code>ABA: 012 345 678 (Sok Dara)</code>)៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return SET_PAY_INFO
+
+
+async def admin_set_pay_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    new_info = update.message.text.strip()
+    db.set_setting("payment_info", new_info)
+    await update.message.reply_text(
+        f"✅ បានប្តូរព័ត៌មានទូទាត់ប្រាក់ទៅជា៖\n{new_info}",
+        reply_markup=main_menu_keyboard(update.effective_user.id),
+    )
+    return ConversationHandler.END
+
+
+async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    products = db.get_all_products(active_only=True)
+    rows = []
+    for p in products:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"📦 {p['name']} (ស្តុក: {p['stock']})",
+                    callback_data=f"admin:edit_stock:{p['id']}",
+                ),
+                InlineKeyboardButton(
+                    "🗑️ លុប",
+                    callback_data=f"admin:del_prod:{p['id']}",
+                ),
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    msg = (
+        "📋 <b>បញ្ជីទំនិញបច្ចុប្បន្ន</b>\nចុចលើឈ្មោះដើម្បី <b>កែស្តុក</b> ឬចុច <b>🗑️ លុប</b>៖"
+        if products
+        else "មិនមានទំនិញទេ។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def admin_edit_stock_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    prod_id = int(query.data.split("admin:edit_stock:", 1)[1])
+    p = db.get_product(prod_id)
+    if not p:
+        await send_or_edit(update, "រកមិនឃើញទំនិញនេះទេ។")
+        return ConversationHandler.END
+
+    context.user_data["edit_stock_prod_id"] = prod_id
+    await send_or_edit(
+        update,
+        f"📦 <b>កែចំនួនស្តុក៖ {p['name']}</b>\n"
+        f"ស្តុកបច្ចុប្បន្ន៖ <b>{p['stock']}</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ចំនួនស្តុកថ្មី</b> (ជាលេខគត់ ឧទាហរណ៍៖ <code>10</code>)៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return EDIT_STOCK
+
+
+async def admin_edit_stock_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        new_stock = int(update.message.text.strip())
+        if new_stock < 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់ (ឧទាហរណ៍៖ 10)៖")
+        return EDIT_STOCK
+
+    prod_id = context.user_data.pop("edit_stock_prod_id")
+    p = db.get_product(prod_id)
+    db.update_product_stock(prod_id, new_stock)
+    name = p["name"] if p else f"#{prod_id}"
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("📋 ត្រឡប់ទៅបញ្ជីទំនិញ", callback_data="admin:list_prod")],
+            [InlineKeyboardButton("🔧 ផ្ទាំង Admin", callback_data="admin:menu")],
+        ]
+    )
+    await update.message.reply_text(
+        f"✅ បានកែស្តុក <b>{name}</b> ទៅជា <b>{new_stock}</b> រួចរាល់!",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    orders = db.get_recent_orders(10)
+    rows = []
+    lines = ["🧾 <b>ការកម្ម៉ង់ថ្មីៗទាំង ១០៖</b>\n"]
+    for o in orders:
+        st = STATUS_LABELS.get(o["status"], o["status"])
+        lines.append(
+            f"• <b>#{o['id']}</b> | {o['customer_name']} | {fmt_price(o['total_amount'])} | {st}"
+        )
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"#{o['id']} ✅", callback_data=f"admin:ord_status:{o['id']}:confirmed"
+                ),
+                InlineKeyboardButton(
+                    f"#{o['id']} 🎉", callback_data=f"admin:ord_status:{o['id']}:completed"
+                ),
+                InlineKeyboardButton(
+                    f"#{o['id']} ❌", callback_data=f"admin:ord_status:{o['id']}:cancelled"
+                ),
+            ]
+        )
+    if not orders:
+        lines.append("មិនទាន់មានការកម្ម៉ង់នៅឡើយទេ។")
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    await send_or_edit(update, "\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
+
+
+def build_brands_keyboard() -> InlineKeyboardMarkup:
+    brands = db.get_brands()
+    rows = []
+    for i in range(0, len(brands), 2):
+        pair = brands[i : i + 2]
+        rows.append(
+            [InlineKeyboardButton(f"📱 {b}", callback_data=f"admin:brand:{b}") for b in pair]
+        )
+    rows.append([InlineKeyboardButton("➕ បន្ថែមម៉ាកថ្មី (Save ម៉ាកទុក)", callback_data="admin:new_brand")])
+    rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def admin_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    await send_or_edit(
+        update,
+        "➕ <b>បន្ថែមទំនិញថ្មី</b>\n\nសូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម ដើម្បីបន្ថែម Model៖",
+        reply_markup=build_brands_keyboard(),
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_brand_selected(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    data = query.data
+    if data.startswith("admin:brand:"):
+        brand = data.split("admin:brand:", 1)[1]
+    else:
+        brand = data.split("admin:add_again:", 1)[1]
+
+    context.user_data["new_cat"] = brand
+    await send_or_edit(
+        update,
+        f"📱 ម៉ាក៖ <b>{brand}</b>\n\n"
+        f"<b>(ជំហាន ១/៥)</b> សូមវាយបញ្ចូល <b>ឈ្មោះ Model / ទំនិញ</b> (ឧទាហរណ៍៖ <code>{brand} Reno 12</code>)៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return ADD_NAME
+
+
+async def admin_new_brand_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    await send_or_edit(
+        update,
+        "➕ <b>បន្ថែមម៉ាកថ្មី</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ឈ្មោះម៉ាក</b> ដែលអ្នកចង់រក្សាទុក (ឧទាហរណ៍៖ <code>IPHONE</code>, <code>SAMSUNG</code>)៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return ADD_NEW_BRAND
+
+
+async def admin_new_brand_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    brand = update.message.text.strip()
+    if not brand:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលឈ្មោះម៉ាក៖")
+        return ADD_NEW_BRAND
+    db.add_brand(brand)
+    await update.message.reply_text(
+        f"✅ បានរក្សាទុកម៉ាក <b>{brand}</b> រួចរាល់!\n\n"
+        "អ្នកអាចចុចលើម៉ាកណាមួយខាងក្រោមដើម្បីបន្ថែម Model ឬចុចបន្ថែមម៉ាកទៀត៖",
+        reply_markup=build_brands_keyboard(),
+        parse_mode="HTML",
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_add_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data["new_name"] = update.message.text.strip()
+    await update.message.reply_text(
+        "💵 <b>(ជំហាន ២/៥)</b> សូមវាយបញ្ចូល <b>តម្លៃ</b> (ជាលេខ ឧទាហរណ៍៖ <code>250</code> ឬ <code>199.5</code>)៖",
+        parse_mode="HTML",
+    )
+    return ADD_PRICE
+
+
+async def admin_add_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        price = float(update.message.text.strip())
+        if price < 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលតម្លៃជាលេខត្រឹមត្រូវ (ឧទាហរណ៍៖ 250)៖")
+        return ADD_PRICE
+    context.user_data["new_price"] = price
+    await update.message.reply_text(
+        "📦 <b>(ជំហាន ៣/៥)</b> សូមវាយបញ្ចូល <b>ចំនួនស្តុក</b> (ឧទាហរណ៍៖ <code>10</code>)៖",
+        parse_mode="HTML",
+    )
+    return ADD_STOCK
+
+
+async def admin_add_stock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        stock = int(update.message.text.strip())
+        if stock < 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់ (ឧទាហរណ៍៖ 10)៖")
+        return ADD_STOCK
+    context.user_data["new_stock"] = stock
+    await update.message.reply_text(
+        "📝 <b>(ជំហាន ៤/៥)</b> សូមវាយបញ្ចូល <b>ការពិពណ៌នាខ្លី</b> (ឧ. RAM/Storage, ពណ៌) ឬវាយ /skip ដើម្បីរំលង៖",
+        parse_mode="HTML",
+    )
+    return ADD_DESC
+
+
+async def admin_add_desc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = update.message.text.strip()
+    context.user_data["new_desc"] = "" if text == "/skip" else text
+    await update.message.reply_text(
+        "📸 <b>(ជំហាន ៥/៥)</b> សូមផ្ញើ <b>រូបភាពទំនិញ</b> (ឬវាយ /skip ប្រសិនបើមិនដាក់រូប)៖",
+        parse_mode="HTML",
+    )
+    return ADD_PHOTO
+
+
+async def admin_save_product(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, photo_id: str | None = None
+) -> int:
+    name = context.user_data.pop("new_name")
+    cat = context.user_data.pop("new_cat")
+    price = context.user_data.pop("new_price")
+    stock = context.user_data.pop("new_stock")
+    desc = context.user_data.pop("new_desc")
+
+    prod_id = db.add_product(name, cat, price, desc, stock, photo_id)
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(f"➕ បន្ថែម Model ក្នុង {cat} ទៀត", callback_data=f"admin:add_again:{cat}")],
+            [InlineKeyboardButton("📁 រើសម៉ាកផ្សេងទៀត", callback_data="admin:add_prod")],
+            [InlineKeyboardButton("🔧 ផ្ទាំង Admin", callback_data="admin:menu"), InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")],
+        ]
+    )
+    await update.message.reply_text(
+        f"✅ បានបន្ថែម <b>{name}</b> ({cat}) (#{prod_id}) ដោយជោគជ័យ!",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+async def admin_add_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    photo_id = update.message.photo[-1].file_id
+    return await admin_save_product(update, context, photo_id=photo_id)
+
+
+async def admin_skip_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await admin_save_product(update, context, photo_id=None)
+
+
+# ---------------------------------------------------------------------------
+# General Callback Router
+# ---------------------------------------------------------------------------
+
+
+async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    data = query.data
+    user_id = update.effective_user.id
+
+    if data == "menu:home":
+        await start_cmd(update, context)
+    elif data == "shop:categories":
+        await show_categories(update, context)
+    elif data.startswith("shop:cat:"):
+        cat = data.split("shop:cat:", 1)[1]
+        await show_products_in_category(update, context, cat)
+    elif data.startswith("shop:prod:"):
+        prod_id = int(data.split("shop:prod:", 1)[1])
+        await show_product_detail(update, context, prod_id)
+    elif data == "shop:info":
+        await show_shop_info(update, context)
+    elif data == "cart:view":
+        await show_cart(update, context)
+    elif data.startswith("cart:add:"):
+        prod_id = int(data.split("cart:add:", 1)[1])
+        db.add_to_cart(user_id, prod_id, 1)
+        await query.answer("✅ បានដាក់ចូលកន្ត្រក!", show_alert=False)
+        await show_cart(update, context)
+    elif data.startswith("cart:inc:"):
+        prod_id = int(data.split("cart:inc:", 1)[1])
+        db.update_cart_qty(user_id, prod_id, 1)
+        await show_cart(update, context)
+    elif data.startswith("cart:dec:"):
+        prod_id = int(data.split("cart:dec:", 1)[1])
+        db.update_cart_qty(user_id, prod_id, -1)
+        await show_cart(update, context)
+    elif data == "cart:clear":
+        db.clear_cart(user_id)
+        await show_cart(update, context)
+    elif data == "orders:mine":
+        await show_my_orders(update, context)
+    elif data.startswith("admin:"):
+        if not is_admin(user_id):
+            await query.answer("⛔ សម្រាប់តែ Admin ប៉ុណ្ណោះ!", show_alert=True)
+            return
+        if data == "admin:menu":
+            await show_admin_menu(update, context)
+        elif data == "admin:list_prod":
+            await show_admin_products(update, context)
+        elif data.startswith("admin:del_prod:"):
+            prod_id = int(data.split("admin:del_prod:", 1)[1])
+            db.delete_product(prod_id)
+            await query.answer("🗑️ បានលុបទំនិញ!", show_alert=False)
+            await show_admin_products(update, context)
+        elif data == "admin:orders":
+            await show_admin_orders(update, context)
+        elif data.startswith("admin:ord_status:"):
+            _, _, ord_id_str, new_status = data.split(":")
+            ord_id = int(ord_id_str)
+            db.update_order_status(ord_id, new_status)
+            order = db.get_order(ord_id)
+            status_txt = STATUS_LABELS.get(new_status, new_status)
+            await query.answer(f"បានប្តូរស្ថានភាព #{ord_id} -> {status_txt}")
+            if order:
+                try:
+                    await context.bot.send_message(
+                        chat_id=order["user_id"],
+                        text=f"📢 ការកម្ម៉ង់ <b>#{ord_id}</b> របស់អ្នកត្រូវបានប្តូរស្ថានភាពទៅជា៖ <b>{status_txt}</b>",
+                        parse_mode="HTML",
+                    )
+                except Exception as exc:
+                    logger.warning("Failed to notify customer %s: %s", order["user_id"], exc)
+            if query.message and not query.message.photo:
+                await show_admin_orders(update, context)
+
+
+async def start_cmd_end_conv(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await start_cmd(update, context)
+    return ConversationHandler.END
+
+
+async def end_conv_and_route(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await callback_router(update, context)
+    return ConversationHandler.END
+
+
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if isinstance(context.error, TimedOut):
+        logger.warning("Telegram API timed out (slow network): %s", context.error)
+    else:
+        logger.error("Unhandled exception while handling update:", exc_info=context.error)
+
+
+def start_health_server() -> None:
+    """Start a minimal HTTP healthcheck server when PORT is set (for free cloud hosts)."""
+    port_str = os.getenv("PORT", "").strip()
+    if not port_str.isdigit():
+        return
+    port = int(port_str)
+
+    class _HealthHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"OK")
+
+        def log_message(self, format, *args):
+            return
+
+    server = HTTPServer(("0.0.0.0", port), _HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    logger.info("Healthcheck HTTP server listening on port %s", port)
+
+
+def main() -> None:
+    if not BOT_TOKEN or BOT_TOKEN == "YOUR_TELEGRAM_BOT_TOKEN_HERE":
+        raise SystemExit(
+            "❌ សូមកំណត់ BOT_TOKEN នៅក្នុងឯកសារ .env ជាមុនសិន! (មើលការណែនាំក្នុង README.md)"
+        )
+
+    db.init_db()
+
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .connect_timeout(15.0)
+        .read_timeout(20.0)
+        .write_timeout(20.0)
+        .pool_timeout(10.0)
+        .concurrent_updates(True)
+        .build()
+    )
+
+    common_fallbacks = [
+        CommandHandler("cancel", checkout_cancel),
+        CommandHandler("start", start_cmd_end_conv),
+        CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
+        CallbackQueryHandler(
+            end_conv_and_route,
+            pattern="^(menu:|shop:|cart:|orders:|admin:menu|admin:list_prod|admin:orders)",
+        ),
+    ]
+
+    checkout_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(checkout_start, pattern="^checkout:start$")],
+        states={
+            CHK_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, checkout_name)],
+            CHK_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, checkout_phone)],
+            CHK_ADDRESS: [MessageHandler(filters.TEXT & ~filters.COMMAND, checkout_address)],
+            CHK_PAYMENT: [
+                MessageHandler(filters.PHOTO, checkout_payment_photo),
+                CallbackQueryHandler(checkout_cod, pattern="^checkout:cod$"),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    add_prod_conv = ConversationHandler(
+        entry_points=[
+            CallbackQueryHandler(admin_add_start, pattern="^admin:add_prod$"),
+            CallbackQueryHandler(admin_brand_selected, pattern="^admin:add_again:"),
+        ],
+        states={
+            ADD_BRAND_CHOICE: [
+                CallbackQueryHandler(admin_brand_selected, pattern="^admin:brand:"),
+                CallbackQueryHandler(admin_new_brand_prompt, pattern="^admin:new_brand$"),
+            ],
+            ADD_NEW_BRAND: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_new_brand_save)],
+            ADD_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_name)],
+            ADD_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_price)],
+            ADD_STOCK: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_stock)],
+            ADD_DESC: [MessageHandler(filters.TEXT, admin_add_desc)],
+            ADD_PHOTO: [
+                MessageHandler(filters.PHOTO, admin_add_photo),
+                CommandHandler("skip", admin_skip_photo),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    set_qr_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_qr_start, pattern="^admin:set_qr$")],
+        states={
+            SET_QR: [MessageHandler(filters.PHOTO, admin_set_qr_save)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    set_pay_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_pay_start, pattern="^admin:set_pay$")],
+        states={
+            SET_PAY_INFO: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_set_pay_save)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    edit_stock_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_edit_stock_start, pattern="^admin:edit_stock:")],
+        states={
+            EDIT_STOCK: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_edit_stock_save)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    app.add_handler(CommandHandler("start", start_cmd))
+    app.add_handler(CommandHandler("myid", myid_cmd))
+    app.add_handler(CommandHandler("admin", admin_cmd))
+    app.add_handler(checkout_conv)
+    app.add_handler(add_prod_conv)
+    app.add_handler(set_qr_conv)
+    app.add_handler(set_pay_conv)
+    app.add_handler(edit_stock_conv)
+    app.add_handler(CallbackQueryHandler(callback_router))
+    app.add_error_handler(error_handler)
+
+    start_health_server()
+    logger.info("🤖 %s bot is running...", SHOP_NAME)
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()
