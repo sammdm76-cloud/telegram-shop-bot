@@ -307,6 +307,18 @@ def update_product_stock(product_id: int, stock: int, db_path: Path = DB_PATH) -
         conn.execute("UPDATE products SET stock = ? WHERE id = ?", (stock, product_id))
 
 
+_ALLOWED_PRODUCT_FIELDS = {"name", "price", "stock", "description", "image_file_id", "category"}
+
+
+def update_product_field(
+    product_id: int, field: str, value: Any, db_path: Path = DB_PATH
+) -> None:
+    if field not in _ALLOWED_PRODUCT_FIELDS:
+        raise ValueError(f"Invalid product field: {field}")
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE products SET {field} = ? WHERE id = ?", (value, product_id))
+
+
 def add_to_cart(user_id: int, product_id: int, qty: int = 1, db_path: Path = DB_PATH) -> None:
     with get_conn(db_path) as conn:
         conn.execute(

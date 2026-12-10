@@ -67,7 +67,7 @@ CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 ) = range(10, 18)
 
 # Conversation states for Admin Payment & Stock Settings
-SET_QR, SET_PAY_INFO, EDIT_STOCK = range(20, 23)
+SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO = range(20, 25)
 
 STATUS_LABELS = {
     "pending": "⏳ កំពុងរង់ចាំ",
@@ -646,8 +646,8 @@ async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"📦 {p['name']} (ស្តុក: {p['stock']})",
-                    callback_data=f"admin:edit_stock:{p['id']}",
+                    f"📱 {p['name']} • {fmt_price(p['price'])} (ស្តុក: {p['stock']})",
+                    callback_data=f"admin:prod_detail:{p['id']}",
                 ),
                 InlineKeyboardButton(
                     "🗑️ លុប",
@@ -657,60 +657,206 @@ async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     msg = (
-        "📋 <b>បញ្ជីទំនិញបច្ចុប្បន្ន</b>\nចុចលើឈ្មោះដើម្បី <b>កែស្តុក</b> ឬចុច <b>🗑️ លុប</b>៖"
+        "📋 <b>បញ្ជីទំនិញបច្ចុប្បន្ន</b>\n"
+        "ចុចលើឈ្មោះម៉ូដែលដើម្បី <b>កែតម្លៃ / ស្តុក / រូបភាព / ឈ្មោះ</b> ឬចុច <b>🗑️ លុប</b>៖"
         if products
         else "មិនមានទំនិញទេ។"
     )
     await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
 
 
-async def admin_edit_stock_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+def _update_product_field(prod_id: int, field: str, value: object) -> None:
+    if hasattr(db, "update_product_field"):
+        db.update_product_field(prod_id, field, value)
+        return
+    with db.get_conn() as conn:
+        conn.execute(f"UPDATE products SET {field} = ? WHERE id = ?", (value, prod_id))
+
+
+async def show_admin_product_detail(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    prod_id: int,
+    notice: str = "",
+) -> None:
+    p = db.get_product(prod_id)
+    if not p:
+        await send_or_edit(
+            update,
+            "រកមិនឃើញទំនិញនេះទេ។",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:list_prod")]]
+            ),
+        )
+        return
+
+    photo_status = "មានរូបភាព ✅" if p.get("image_file_id") else "មិនទាន់មាន ❌"
+    desc = p.get("description") or "<i>(ទទេ)</i>"
+    text = (
+        f"{notice}"
+        f"📱 <b>កែសម្រួលទំនិញ៖ {p['name']}</b>\n"
+        f"🏷️ ម៉ាក៖ <b>{p['category']}</b>\n"
+        f"💵 តម្លៃ៖ <b>{fmt_price(p['price'])}</b>\n"
+        f"📦 ស្តុក៖ <b>{p['stock']}</b>\n"
+        f"🖼️ រូបភាព៖ <b>{photo_status}</b>\n"
+        f"📝 ការពិពណ៌នា៖ {desc}\n\n"
+        "សូមជ្រើសរើសផ្នែកដែលអ្នកចង់កែខាងក្រោម៖"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✏️ កែឈ្មោះ", callback_data=f"admin:edit_field:{prod_id}:name"),
+                InlineKeyboardButton("💵 កែតម្លៃ", callback_data=f"admin:edit_field:{prod_id}:price"),
+            ],
+            [
+                InlineKeyboardButton("📦 កែស្តុក", callback_data=f"admin:edit_field:{prod_id}:stock"),
+                InlineKeyboardButton(
+                    "🖼️ កែរូបភាព", callback_data=f"admin:edit_field:{prod_id}:image_file_id"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    "📝 កែការពិពណ៌នា", callback_data=f"admin:edit_field:{prod_id}:description"
+                ),
+                InlineKeyboardButton("🗑️ លុបទំនិញ", callback_data=f"admin:del_prod:{prod_id}"),
+            ],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ (បញ្ជីទំនិញ)", callback_data="admin:list_prod")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, text, reply_markup=kb)
+    elif update.message:
+        await update.message.reply_text(text, reply_markup=kb, parse_mode="HTML")
+
+
+async def admin_edit_field_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
 
-    prod_id = int(query.data.split("admin:edit_stock:", 1)[1])
+    data = query.data
+    if data.startswith("admin:edit_stock:"):
+        prod_id = int(data.split("admin:edit_stock:", 1)[1])
+        field = "stock"
+    else:
+        _, _, prod_id_str, field = data.split(":", 3)
+        prod_id = int(prod_id_str)
+
     p = db.get_product(prod_id)
     if not p:
         await send_or_edit(update, "រកមិនឃើញទំនិញនេះទេ។")
         return ConversationHandler.END
 
-    context.user_data["edit_stock_prod_id"] = prod_id
-    await send_or_edit(
-        update,
-        f"📦 <b>កែចំនួនស្តុក៖ {p['name']}</b>\n"
-        f"ស្តុកបច្ចុប្បន្ន៖ <b>{p['stock']}</b>\n\n"
-        "សូមវាយបញ្ចូល <b>ចំនួនស្តុកថ្មី</b> (ជាលេខគត់ ឧទាហរណ៍៖ <code>10</code>)៖\n"
-        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    context.user_data["edit_prod_id"] = prod_id
+    context.user_data["edit_prod_field"] = field
+    back_kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:prod_detail:{prod_id}")]]
     )
-    return EDIT_STOCK
+
+    if field == "image_file_id":
+        await send_or_edit(
+            update,
+            f"🖼️ <b>កែរូបភាព៖ {p['name']}</b>\n\n"
+            "សូមផ្ញើ <b>រូបភាពថ្មី</b> មកទីនេះ៖",
+            reply_markup=back_kb,
+        )
+        return EDIT_PROD_PHOTO
+
+    prompts = {
+        "name": (
+            f"✏️ <b>កែឈ្មោះទំនិញ៖ {p['name']}</b>\n\n"
+            "សូមវាយបញ្ចូល <b>ឈ្មោះថ្មី</b>៖"
+        ),
+        "price": (
+            f"💵 <b>កែតម្លៃ៖ {p['name']}</b>\n"
+            f"តម្លៃបច្ចុប្បន្ន៖ <b>{fmt_price(p['price'])}</b>\n\n"
+            "សូមវាយបញ្ចូល <b>តម្លៃថ្មី</b> (ជាលេខ ឧទាហរណ៍៖ <code>150</code> ឬ <code>99.5</code>)៖"
+        ),
+        "stock": (
+            f"📦 <b>កែចំនួនស្តុក៖ {p['name']}</b>\n"
+            f"ស្តុកបច្ចុប្បន្ន៖ <b>{p['stock']}</b>\n\n"
+            "សូមវាយបញ្ចូល <b>ចំនួនស្តុកថ្មី</b> (ជាលេខគត់ ឧទាហរណ៍៖ <code>10</code>)៖"
+        ),
+        "description": (
+            f"📝 <b>កែការពិពណ៌នា៖ {p['name']}</b>\n"
+            f"បច្ចុប្បន្ន៖ {p.get('description') or '(ទទេ)'}\n\n"
+            "សូមវាយបញ្ចូល <b>ការពិពណ៌នាថ្មី</b>៖"
+        ),
+    }
+    await send_or_edit(update, prompts.get(field, "សូមវាយបញ្ចូលតម្លៃថ្មី៖"), reply_markup=back_kb)
+    return EDIT_PROD_TEXT
 
 
-async def admin_edit_stock_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    try:
-        new_stock = int(update.message.text.strip())
-        if new_stock < 0:
-            raise ValueError
-    except ValueError:
-        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់ (ឧទាហរណ៍៖ 10)៖")
-        return EDIT_STOCK
+async def admin_edit_field_save_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    prod_id = context.user_data.get("edit_prod_id")
+    field = context.user_data.get("edit_prod_field")
+    if not prod_id or not field:
+        return ConversationHandler.END
 
-    prod_id = context.user_data.pop("edit_stock_prod_id")
-    p = db.get_product(prod_id)
-    db.update_product_stock(prod_id, new_stock)
-    name = p["name"] if p else f"#{prod_id}"
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("📋 ត្រឡប់ទៅបញ្ជីទំនិញ", callback_data="admin:list_prod")],
-            [InlineKeyboardButton("🔧 ផ្ទាំង Admin", callback_data="admin:menu")],
-        ]
+    raw = update.message.text.strip()
+    back_kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:prod_detail:{prod_id}")]]
     )
-    await update.message.reply_text(
-        f"✅ បានកែស្តុក <b>{name}</b> ទៅជា <b>{new_stock}</b> រួចរាល់!",
-        reply_markup=kb,
-        parse_mode="HTML",
+
+    if field == "stock":
+        try:
+            value: object = int(raw)
+            if value < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text(
+                "⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់ (ឧទាហរណ៍៖ 10)៖",
+                reply_markup=back_kb,
+            )
+            return EDIT_PROD_TEXT
+    elif field == "price":
+        try:
+            value = float(raw)
+            if value < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text(
+                "⚠️ សូមវាយបញ្ចូលតម្លៃជាលេខ (ឧទាហរណ៍៖ 150 ឬ 99.5)៖",
+                reply_markup=back_kb,
+            )
+            return EDIT_PROD_TEXT
+    else:
+        if not raw:
+            await update.message.reply_text("⚠️ សូមវាយបញ្ចូលអក្សរ៖", reply_markup=back_kb)
+            return EDIT_PROD_TEXT
+        value = raw
+
+    _update_product_field(prod_id, field, value)
+    context.user_data.pop("edit_prod_id", None)
+    context.user_data.pop("edit_prod_field", None)
+    await show_admin_product_detail(
+        update, context, prod_id, notice="✅ បានរក្សាទុកការកែប្រែរួចរាល់!\n\n"
     )
+    return ConversationHandler.END
+
+
+async def admin_edit_field_save_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    prod_id = context.user_data.pop("edit_prod_id", None)
+    context.user_data.pop("edit_prod_field", None)
+    if not prod_id:
+        return ConversationHandler.END
+
+    file_id = update.message.photo[-1].file_id
+    _update_product_field(prod_id, "image_file_id", file_id)
+    await show_admin_product_detail(
+        update, context, prod_id, notice="✅ បានប្តូររូបភាពរួចរាល់!\n\n"
+    )
+    return ConversationHandler.END
+
+
+async def admin_edit_back_to_prod(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    prod_id = int(query.data.split("admin:prod_detail:", 1)[1])
+    context.user_data.pop("edit_prod_id", None)
+    context.user_data.pop("edit_prod_field", None)
+    await show_admin_product_detail(update, context, prod_id)
     return ConversationHandler.END
 
 
@@ -1093,6 +1239,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await show_admin_menu(update, context)
         elif data == "admin:list_prod":
             await show_admin_products(update, context)
+        elif data.startswith("admin:prod_detail:"):
+            prod_id = int(data.split("admin:prod_detail:", 1)[1])
+            await show_admin_product_detail(update, context, prod_id)
         elif data.startswith("admin:del_prod:"):
             prod_id = int(data.split("admin:del_prod:", 1)[1])
             db.delete_product(prod_id)
@@ -1276,9 +1425,19 @@ def main() -> None:
     )
 
     edit_stock_conv = ConversationHandler(
-        entry_points=[CallbackQueryHandler(admin_edit_stock_start, pattern="^admin:edit_stock:")],
+        entry_points=[
+            CallbackQueryHandler(admin_edit_field_start, pattern="^admin:edit_field:"),
+            CallbackQueryHandler(admin_edit_field_start, pattern="^admin:edit_stock:"),
+        ],
         states={
-            EDIT_STOCK: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_edit_stock_save)],
+            EDIT_PROD_TEXT: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_edit_field_save_text),
+                CallbackQueryHandler(admin_edit_back_to_prod, pattern="^admin:prod_detail:\\d+$"),
+            ],
+            EDIT_PROD_PHOTO: [
+                MessageHandler(filters.PHOTO, admin_edit_field_save_photo),
+                CallbackQueryHandler(admin_edit_back_to_prod, pattern="^admin:prod_detail:\\d+$"),
+            ],
         },
         fallbacks=common_fallbacks,
         allow_reentry=True,
