@@ -139,17 +139,26 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
+async def _safe_delete(msg: object) -> None:
+    if msg is None:
+        return
+    try:
+        await msg.delete()  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
 async def send_or_edit(
     update: Update,
     text: str,
     reply_markup: InlineKeyboardMarkup | None = None,
     parse_mode: str = "HTML",
 ) -> None:
-    """Edit the current callback message or reply with a new text message."""
+    """Edit the current callback message or send a new text message."""
     query = update.callback_query
     if query:
         if query.message and query.message.photo:
-            await query.message.delete()
+            await _safe_delete(query.message)
             await query.message.chat.send_message(
                 text=text, reply_markup=reply_markup, parse_mode=parse_mode
             )
@@ -161,8 +170,8 @@ async def send_or_edit(
             except BadRequest as exc:
                 if "Message is not modified" not in str(exc):
                     raise
-    elif update.message:
-        await update.message.reply_text(
+    elif update.effective_chat:
+        await update.effective_chat.send_message(
             text=text, reply_markup=reply_markup, parse_mode=parse_mode
         )
 
@@ -183,24 +192,29 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "👇 សូមជ្រើសរើសមុខងារខាងក្រោម៖"
     )
     if not update.callback_query and update.message:
-        await update.message.reply_text(
-            f"🏪 <b>{SHOP_NAME}</b> • ម៉ឺនុយរហ័សខាងក្រោម 👇",
-            reply_markup=start_reply_keyboard(),
-            parse_mode="HTML",
-        )
-        if banner_id:
-            await update.message.reply_photo(
-                photo=banner_id,
-                caption=welcome_caption,
-                reply_markup=main_menu_keyboard(user.id),
+        chat = update.effective_chat
+        await _safe_delete(update.message)
+        if not context.user_data.get("reply_kb_sent") and chat:
+            await chat.send_message(
+                f"🏪 <b>{SHOP_NAME}</b> • ម៉ឺនុយរហ័សខាងក្រោម 👇",
+                reply_markup=start_reply_keyboard(),
                 parse_mode="HTML",
             )
-        else:
-            await update.message.reply_text(
-                welcome_caption,
-                reply_markup=main_menu_keyboard(user.id),
-                parse_mode="HTML",
-            )
+            context.user_data["reply_kb_sent"] = True
+        if chat:
+            if banner_id:
+                await chat.send_photo(
+                    photo=banner_id,
+                    caption=welcome_caption,
+                    reply_markup=main_menu_keyboard(user.id),
+                    parse_mode="HTML",
+                )
+            else:
+                await chat.send_message(
+                    welcome_caption,
+                    reply_markup=main_menu_keyboard(user.id),
+                    parse_mode="HTML",
+                )
         return
 
     await send_or_edit(update, welcome_caption, reply_markup=main_menu_keyboard(user.id))
@@ -217,21 +231,24 @@ async def myid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
+    await _safe_delete(update.message)
     if not is_admin(user.id):
-        await update.message.reply_text("⛔ អ្នកមិនមានសិទ្ធិប្រើមុខងារ Admin ទេ។")
+        if update.effective_chat:
+            await update.effective_chat.send_message("⛔ អ្នកមិនមានសិទ្ធិប្រើមុខងារ Admin ទេ។")
         return
     await show_admin_menu(update, context)
 
 
 async def contact_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _safe_delete(update.message)
     kb = InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL)],
-            [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")],
+            [InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL, style="primary")],
+            [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
     )
-    if update.message:
-        await update.message.reply_text(
+    if update.effective_chat:
+        await update.effective_chat.send_message(
             "សូមចុចប៊ូតុងខាងក្រោមដើម្បីទាក់ទង Admin ផ្ទាល់៖",
             reply_markup=kb,
         )
@@ -245,7 +262,9 @@ async def contact_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     categories = db.get_brands()
     if not categories:
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")]])
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home", style="danger")]]
+        )
         await send_or_edit(update, "😔 ហាងមិនទាន់មានទំនិញនៅឡើយទេ។", reply_markup=kb)
         return
 
@@ -253,9 +272,12 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     for i in range(0, len(categories), 2):
         pair = categories[i : i + 2]
         rows.append(
-            [InlineKeyboardButton(f"📱 {cat}", callback_data=f"shop:cat:{cat}") for cat in pair]
+            [
+                InlineKeyboardButton(f"📱 {cat}", callback_data=f"shop:cat:{cat}", style="primary")
+                for cat in pair
+            ]
         )
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home", style="danger")])
     await send_or_edit(
         update,
         "📱 <b>សូមជ្រើសរើសម៉ាក / ប្រភេទទំនិញ៖</b>",
@@ -269,7 +291,7 @@ async def show_products_in_category(
     products = db.get_products_by_category(category)
     if not products:
         kb = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories")]]
+            [[InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")]]
         )
         await send_or_edit(update, "មិនមានទំនិញក្នុងប្រភេទនេះទេ។", reply_markup=kb)
         return
@@ -280,14 +302,16 @@ async def show_products_in_category(
         row = []
         for p in pair:
             stock_txt = "" if p["stock"] > 0 else " (អស់ស្តុក)"
+            btn_style = "success" if p["stock"] > 0 else "danger"
             row.append(
                 InlineKeyboardButton(
                     f"{p['name']} — {fmt_price(p['price'])}{stock_txt}",
                     callback_data=f"shop:prod:{p['id']}",
+                    style=btn_style,
                 )
             )
         rows.append(row)
-    rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories")])
+    rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")])
     await send_or_edit(
         update,
         f"📁 ប្រភេទ៖ <b>{category}</b>\nសូមចុចលើទំនិញដើម្បីមើលព័ត៌មានលម្អិត៖",
@@ -1327,8 +1351,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 async def quick_reply_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    """Handle taps on the persistent 2x2 colored reply keyboard."""
+    """Handle taps on the persistent 2x2 colored reply keyboard and auto-delete the user message."""
     text = (update.message.text or "").strip() if update.message else ""
+    await _safe_delete(update.message)
     if text == BTN_SHOP:
         await show_categories(update, context)
     elif text == BTN_CART:
