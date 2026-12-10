@@ -139,6 +139,9 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
+_LAST_BOT_MSG: dict[int, int] = {}
+
+
 async def _safe_delete(msg: object) -> None:
     if msg is None:
         return
@@ -148,32 +151,47 @@ async def _safe_delete(msg: object) -> None:
         pass
 
 
+async def _delete_prev_bot_msg(bot: object, chat_id: int) -> None:
+    prev_id = _LAST_BOT_MSG.pop(chat_id, None)
+    if prev_id:
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=prev_id)  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
 async def send_or_edit(
     update: Update,
     text: str,
     reply_markup: InlineKeyboardMarkup | None = None,
     parse_mode: str = "HTML",
 ) -> None:
-    """Edit the current callback message or send a new text message."""
+    """Edit the current callback message or send a new text message (deleting old bot message)."""
     query = update.callback_query
+    chat = update.effective_chat
     if query:
         if query.message and query.message.photo:
             await _safe_delete(query.message)
-            await query.message.chat.send_message(
+            sent = await query.message.chat.send_message(
                 text=text, reply_markup=reply_markup, parse_mode=parse_mode
             )
+            _LAST_BOT_MSG[query.message.chat.id] = sent.message_id
         else:
             try:
                 await query.edit_message_text(
                     text=text, reply_markup=reply_markup, parse_mode=parse_mode
                 )
+                if query.message:
+                    _LAST_BOT_MSG[query.message.chat.id] = query.message.message_id
             except BadRequest as exc:
                 if "Message is not modified" not in str(exc):
                     raise
-    elif update.effective_chat:
-        await update.effective_chat.send_message(
+    elif chat:
+        await _delete_prev_bot_msg(update.get_bot(), chat.id)
+        sent = await chat.send_message(
             text=text, reply_markup=reply_markup, parse_mode=parse_mode
         )
+        _LAST_BOT_MSG[chat.id] = sent.message_id
 
 
 # ---------------------------------------------------------------------------
@@ -202,19 +220,21 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             )
             context.user_data["reply_kb_sent"] = True
         if chat:
+            await _delete_prev_bot_msg(update.get_bot(), chat.id)
             if banner_id:
-                await chat.send_photo(
+                sent = await chat.send_photo(
                     photo=banner_id,
                     caption=welcome_caption,
                     reply_markup=main_menu_keyboard(user.id),
                     parse_mode="HTML",
                 )
             else:
-                await chat.send_message(
+                sent = await chat.send_message(
                     welcome_caption,
                     reply_markup=main_menu_keyboard(user.id),
                     parse_mode="HTML",
                 )
+            _LAST_BOT_MSG[chat.id] = sent.message_id
         return
 
     await send_or_edit(update, welcome_caption, reply_markup=main_menu_keyboard(user.id))
@@ -248,10 +268,12 @@ async def contact_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         ]
     )
     if update.effective_chat:
-        await update.effective_chat.send_message(
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(
             "សូមចុចប៊ូតុងខាងក្រោមដើម្បីទាក់ទង Admin ផ្ទាល់៖",
             reply_markup=kb,
         )
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
 
 
 # ---------------------------------------------------------------------------
@@ -349,10 +371,11 @@ async def show_product_detail(
 
     query = update.callback_query
     if p["image_file_id"] and query and query.message:
-        await query.message.delete()
-        await query.message.chat.send_photo(
+        await _safe_delete(query.message)
+        sent = await query.message.chat.send_photo(
             photo=p["image_file_id"], caption=text, reply_markup=kb, parse_mode="HTML"
         )
+        _LAST_BOT_MSG[query.message.chat.id] = sent.message_id
     else:
         await send_or_edit(update, text, reply_markup=kb)
 
@@ -363,8 +386,10 @@ async def show_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not items:
         kb = InlineKeyboardMarkup(
             [
-                [InlineKeyboardButton("🛍️ ទៅមើលទំនិញ", callback_data="shop:categories")],
-                [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")],
+                [
+                    InlineKeyboardButton("🛍️ ទៅមើលទំនិញ", callback_data="shop:categories", style="success"),
+                    InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger"),
+                ]
             ]
         )
         await send_or_edit(update, "🛒 កន្ត្រកទំនិញរបស់អ្នកនៅទទេ។", reply_markup=kb)
