@@ -212,11 +212,11 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.callback_query and update.message:
         chat = update.effective_chat
         await _safe_delete(update.message)
+        kb_msg = None
         if not context.user_data.get("reply_kb_sent") and chat:
-            await chat.send_message(
-                f"🏪 <b>{SHOP_NAME}</b> • ម៉ឺនុយរហ័សខាងក្រោម 👇",
+            kb_msg = await chat.send_message(
+                "⏳",
                 reply_markup=start_reply_keyboard(),
-                parse_mode="HTML",
             )
             context.user_data["reply_kb_sent"] = True
         if chat:
@@ -235,6 +235,7 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     parse_mode="HTML",
                 )
             _LAST_BOT_MSG[chat.id] = sent.message_id
+        await _safe_delete(kb_msg)
         return
 
     await send_or_edit(update, welcome_caption, reply_markup=main_menu_keyboard(user.id))
