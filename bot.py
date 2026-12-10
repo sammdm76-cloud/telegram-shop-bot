@@ -67,7 +67,12 @@ CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 ) = range(10, 18)
 
 # Conversation states for Admin Payment & Stock Settings
-SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO = range(20, 25)
+SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = range(20, 26)
+
+BTN_SHOP = "🛍️ មើលទំនិញ"
+BTN_CART = "🛒 កន្ត្រកទំនិញ"
+BTN_ORDERS = "📦 ការកម្ម៉ង់របស់ខ្ញុំ"
+BTN_HOME = "🏠 ម៉ឺនុយដើម"
 
 STATUS_LABELS = {
     "pending": "⏳ កំពុងរង់ចាំ",
@@ -94,9 +99,18 @@ def get_qr_file_id() -> str | None:
 
 
 def start_reply_keyboard() -> ReplyKeyboardMarkup:
-    """Persistent reply keyboard with a quick /start button below the input box."""
+    """Modern 2x2 colored persistent reply keyboard below the input box."""
     return ReplyKeyboardMarkup(
-        [[KeyboardButton("/start")]],
+        [
+            [
+                KeyboardButton(BTN_SHOP, style="success"),
+                KeyboardButton(BTN_CART, style="success"),
+            ],
+            [
+                KeyboardButton(BTN_ORDERS, style="primary"),
+                KeyboardButton(BTN_HOME, style="danger"),
+            ],
+        ],
         resize_keyboard=True,
         is_persistent=True,
     )
@@ -108,18 +122,20 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
     cart_label = f"🛒 កន្ត្រកទំនិញ ({cart_count})" if cart_count else "🛒 កន្ត្រកទំនិញ"
 
     rows = [
-        [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories")],
+        [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
         [
-            InlineKeyboardButton(cart_label, callback_data="cart:view"),
-            InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine"),
+            InlineKeyboardButton(cart_label, callback_data="cart:view", style="primary"),
+            InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine", style="primary"),
         ],
         [
-            InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info"),
-            InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL),
+            InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info", style="primary"),
+            InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL, style="primary"),
         ],
     ]
     if is_admin(user_id):
-        rows.append([InlineKeyboardButton("🔧 គ្រប់គ្រងហាង (Admin)", callback_data="admin:menu")])
+        rows.append(
+            [InlineKeyboardButton("🔧 គ្រប់គ្រងហាង (Admin)", callback_data="admin:menu", style="danger")]
+        )
     return InlineKeyboardMarkup(rows)
 
 
@@ -158,26 +174,36 @@ async def send_or_edit(
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
+    banner_id = db.get_setting("welcome_banner_file_id")
+    welcome_caption = (
+        f"✨ <b>សូមស្វាគមន៍, {user.first_name}!</b> 👋\n\n"
+        f"🏪 <b>{SHOP_NAME}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "📱 ទិញទំនិញងាយស្រួល រហ័ស និងទំនុកចិត្តខ្ពស់\n"
+        "👇 សូមជ្រើសរើសមុខងារខាងក្រោម៖"
+    )
     if not update.callback_query and update.message:
         await update.message.reply_text(
-            f"សួស្តី <b>{user.first_name}</b>! 👋\n"
-            f"សូមស្វាគមន៍មកកាន់ <b>{SHOP_NAME}</b> 🏪",
+            f"🏪 <b>{SHOP_NAME}</b> • ម៉ឺនុយរហ័សខាងក្រោម 👇",
             reply_markup=start_reply_keyboard(),
             parse_mode="HTML",
         )
-        await update.message.reply_text(
-            "សូមជ្រើសរើសមុខងារខាងក្រោមដើម្បីទិញទំនិញ៖",
-            reply_markup=main_menu_keyboard(user.id),
-            parse_mode="HTML",
-        )
+        if banner_id:
+            await update.message.reply_photo(
+                photo=banner_id,
+                caption=welcome_caption,
+                reply_markup=main_menu_keyboard(user.id),
+                parse_mode="HTML",
+            )
+        else:
+            await update.message.reply_text(
+                welcome_caption,
+                reply_markup=main_menu_keyboard(user.id),
+                parse_mode="HTML",
+            )
         return
 
-    text = (
-        f"សួស្តី <b>{user.first_name}</b>! 👋\n"
-        f"សូមស្វាគមន៍មកកាន់ <b>{SHOP_NAME}</b> 🏪\n\n"
-        "សូមជ្រើសរើសមុខងារខាងក្រោមដើម្បីទិញទំនិញ៖"
-    )
-    await send_or_edit(update, text, reply_markup=main_menu_keyboard(user.id))
+    await send_or_edit(update, welcome_caption, reply_markup=main_menu_keyboard(user.id))
 
 
 async def myid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -289,9 +315,9 @@ async def show_product_detail(
     rows = []
     if p["stock"] > 0:
         rows.append(
-            [InlineKeyboardButton("➕ ដាក់ចូលកន្ត្រក", callback_data=f"cart:add:{p['id']}")]
+            [InlineKeyboardButton("➕ ដាក់ចូលកន្ត្រក", callback_data=f"cart:add:{p['id']}", style="success")]
         )
-    rows.append([InlineKeyboardButton("🛒 មើលកន្ត្រក", callback_data="cart:view")])
+    rows.append([InlineKeyboardButton("🛒 មើលកន្ត្រក", callback_data="cart:view", style="primary")])
     rows.append(
         [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"shop:cat:{p['category']}")]
     )
@@ -341,11 +367,13 @@ async def show_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
 
     lines.append(f"\n💰 <b>សរុបទាំងអស់៖ {fmt_price(total)}</b>")
-    rows.append([InlineKeyboardButton("✅ បញ្ជាទិញឥឡូវ (Checkout)", callback_data="checkout:start")])
+    rows.append(
+        [InlineKeyboardButton("✅ បញ្ជាទិញឥឡូវ (Checkout)", callback_data="checkout:start", style="success")]
+    )
     rows.append(
         [
-            InlineKeyboardButton("🗑️ សម្អាតកន្ត្រក", callback_data="cart:clear"),
-            InlineKeyboardButton("🛍️ ទិញបន្ថែម", callback_data="shop:categories"),
+            InlineKeyboardButton("🗑️ សម្អាតកន្ត្រក", callback_data="cart:clear", style="danger"),
+            InlineKeyboardButton("🛍️ ទិញបន្ថែម", callback_data="shop:categories", style="primary"),
         ]
     )
     rows.append([InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")])
@@ -578,17 +606,46 @@ async def checkout_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     kb = InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("➕ បន្ថែមទំនិញថ្មី", callback_data="admin:add_prod")],
-            [InlineKeyboardButton("📋 គ្រប់គ្រងទំនិញ", callback_data="admin:list_prod")],
-            [InlineKeyboardButton("🧾 មើលការកម្ម៉ង់ថ្មីៗ", callback_data="admin:orders")],
+            [InlineKeyboardButton("➕ បន្ថែមទំនិញថ្មី", callback_data="admin:add_prod", style="success")],
             [
-                InlineKeyboardButton("🖼️ ដាក់រូប QR ធនាគារ", callback_data="admin:set_qr"),
-                InlineKeyboardButton("🏦 កែលេខគណនី", callback_data="admin:set_pay"),
+                InlineKeyboardButton("📋 គ្រប់គ្រងទំនិញ", callback_data="admin:list_prod", style="primary"),
+                InlineKeyboardButton("🧾 មើលការកម្ម៉ង់ថ្មីៗ", callback_data="admin:orders", style="primary"),
             ],
-            [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")],
+            [
+                InlineKeyboardButton("🖼️ ដាក់រូប QR ធនាគារ", callback_data="admin:set_qr", style="primary"),
+                InlineKeyboardButton("🏦 កែលេខគណនី", callback_data="admin:set_pay", style="primary"),
+            ],
+            [InlineKeyboardButton("🌟 ដាក់រូប Banner ស្វាគមន៍", callback_data="admin:set_banner", style="primary")],
+            [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
     )
     await send_or_edit(update, "🔧 <b>ផ្ទាំងគ្រប់គ្រងហាង (Admin Panel)</b>", reply_markup=kb)
+
+
+async def admin_set_banner_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    await send_or_edit(
+        update,
+        "🌟 <b>កំណត់រូបភាព Banner ស្វាគមន៍ (/start)</b>\n\n"
+        "សូមផ្ញើ <b>រូបភាព Logo ឬ Banner ហាង</b> របស់អ្នកមកទីនេះ៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")]]
+        ),
+    )
+    return SET_BANNER
+
+
+async def admin_set_banner_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    file_id = update.message.photo[-1].file_id
+    db.set_setting("welcome_banner_file_id", file_id)
+    await update.message.reply_text(
+        "✅ បានរក្សាទុករូបភាព Banner ស្វាគមន៍ដោយជោគជ័យ!",
+        reply_markup=main_menu_keyboard(update.effective_user.id),
+    )
+    return ConversationHandler.END
 
 
 async def admin_set_qr_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -1269,6 +1326,20 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await show_admin_orders(update, context)
 
 
+async def quick_reply_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    """Handle taps on the persistent 2x2 colored reply keyboard."""
+    text = (update.message.text or "").strip() if update.message else ""
+    if text == BTN_SHOP:
+        await show_categories(update, context)
+    elif text == BTN_CART:
+        await show_cart(update, context)
+    elif text == BTN_ORDERS:
+        await show_my_orders(update, context)
+    else:
+        await start_cmd(update, context)
+    return ConversationHandler.END
+
+
 async def start_cmd_end_conv(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await start_cmd(update, context)
     return ConversationHandler.END
@@ -1350,9 +1421,11 @@ def main() -> None:
         .build()
     )
 
+    quick_btn_filter = filters.Regex(f"^({BTN_SHOP}|{BTN_CART}|{BTN_ORDERS}|{BTN_HOME})$")
     common_fallbacks = [
         CommandHandler("cancel", checkout_cancel),
         CommandHandler("start", start_cmd_end_conv),
+        MessageHandler(quick_btn_filter, quick_reply_router),
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
@@ -1415,6 +1488,15 @@ def main() -> None:
         allow_reentry=True,
     )
 
+    set_banner_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_banner_start, pattern="^admin:set_banner$")],
+        states={
+            SET_BANNER: [MessageHandler(filters.PHOTO, admin_set_banner_save)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
     set_pay_conv = ConversationHandler(
         entry_points=[CallbackQueryHandler(admin_set_pay_start, pattern="^admin:set_pay$")],
         states={
@@ -1450,8 +1532,10 @@ def main() -> None:
     app.add_handler(checkout_conv)
     app.add_handler(add_prod_conv)
     app.add_handler(set_qr_conv)
+    app.add_handler(set_banner_conv)
     app.add_handler(set_pay_conv)
     app.add_handler(edit_stock_conv)
+    app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(CallbackQueryHandler(callback_router))
     app.add_error_handler(error_handler)
 
