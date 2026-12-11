@@ -312,18 +312,20 @@ async def show_products_in_category(
         return
 
     rows = []
-    for p in products:
-        stock_txt = "" if p["stock"] > 0 else " (អស់ស្តុក)"
-        btn_style = "success" if p["stock"] > 0 else "danger"
-        rows.append(
-            [
+    for i in range(0, len(products), 2):
+        pair = products[i : i + 2]
+        row = []
+        for p in pair:
+            stock_txt = "" if p["stock"] > 0 else " (អស់ស្តុក)"
+            btn_style = "success" if p["stock"] > 0 else "danger"
+            row.append(
                 InlineKeyboardButton(
                     f"{p['name']} — {fmt_price(p['price'])}{stock_txt}",
                     callback_data=f"shop:prod:{p['id']}",
                     style=btn_style,
                 )
-            ]
-        )
+            )
+        rows.append(row)
     rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")])
     await send_or_edit(
         update,
