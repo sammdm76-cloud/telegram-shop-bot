@@ -212,12 +212,6 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.callback_query and update.message:
         chat = update.effective_chat
         await _safe_delete(update.message)
-        if not context.user_data.get("reply_kb_sent") and chat:
-            await chat.send_message(
-                "✨",
-                reply_markup=start_reply_keyboard(),
-            )
-            context.user_data["reply_kb_sent"] = True
         if chat:
             await _delete_prev_bot_msg(update.get_bot(), chat.id)
             if banner_id:
@@ -289,10 +283,15 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await send_or_edit(update, "😔 ហាងមិនទាន់មានទំនិញនៅឡើយទេ។", reply_markup=kb)
         return
 
-    rows = [
-        [InlineKeyboardButton(f"📱 {cat}", callback_data=f"shop:cat:{cat}", style="primary")]
-        for cat in categories
-    ]
+    rows = []
+    for i in range(0, len(categories), 2):
+        pair = categories[i : i + 2]
+        rows.append(
+            [
+                InlineKeyboardButton(cat, callback_data=f"shop:cat:{cat}", style="primary")
+                for cat in pair
+            ]
+        )
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home", style="danger")])
     await send_or_edit(
         update,
@@ -313,18 +312,20 @@ async def show_products_in_category(
         return
 
     rows = []
-    for p in products:
-        stock_txt = "" if p["stock"] > 0 else " (អស់ស្តុក)"
-        btn_style = "success" if p["stock"] > 0 else "danger"
-        rows.append(
-            [
+    for i in range(0, len(products), 2):
+        pair = products[i : i + 2]
+        row = []
+        for p in pair:
+            stock_txt = "" if p["stock"] > 0 else " (អស់ស្តុក)"
+            btn_style = "success" if p["stock"] > 0 else "danger"
+            row.append(
                 InlineKeyboardButton(
                     f"{p['name']} — {fmt_price(p['price'])}{stock_txt}",
                     callback_data=f"shop:prod:{p['id']}",
                     style=btn_style,
                 )
-            ]
-        )
+            )
+        rows.append(row)
     rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")])
     await send_or_edit(
         update,
