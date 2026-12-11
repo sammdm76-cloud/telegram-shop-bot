@@ -214,9 +214,8 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _safe_delete(update.message)
         if not context.user_data.get("reply_kb_sent") and chat:
             await chat.send_message(
-                f"🏪 <b>{SHOP_NAME}</b>",
+                "✨",
                 reply_markup=start_reply_keyboard(),
-                parse_mode="HTML",
             )
             context.user_data["reply_kb_sent"] = True
         if chat:
