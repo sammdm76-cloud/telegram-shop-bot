@@ -312,20 +312,18 @@ async def show_products_in_category(
         return
 
     rows = []
-    for i in range(0, len(products), 2):
-        pair = products[i : i + 2]
-        row = []
-        for p in pair:
-            stock_txt = "" if p["stock"] > 0 else " (អស់ស្តុក)"
-            btn_style = "success" if p["stock"] > 0 else "danger"
-            row.append(
+    for p in products:
+        stock_txt = "" if p["stock"] > 0 else " (អស់ស្តុក)"
+        btn_style = "success" if p["stock"] > 0 else "danger"
+        rows.append(
+            [
                 InlineKeyboardButton(
                     f"{p['name']} — {fmt_price(p['price'])}{stock_txt}",
                     callback_data=f"shop:prod:{p['id']}",
                     style=btn_style,
                 )
-            )
-        rows.append(row)
+            ]
+        )
     rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")])
     await send_or_edit(
         update,
@@ -742,22 +740,20 @@ async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE
     products = db.get_all_products(active_only=True)
     rows = []
     for p in products:
+        btn_style = "success" if p["stock"] > 0 else "danger"
         rows.append(
             [
                 InlineKeyboardButton(
                     f"📱 {p['name']} • {fmt_price(p['price'])} (ស្តុក: {p['stock']})",
                     callback_data=f"admin:prod_detail:{p['id']}",
-                ),
-                InlineKeyboardButton(
-                    "🗑️ លុប",
-                    callback_data=f"admin:del_prod:{p['id']}",
-                ),
+                    style=btn_style,
+                )
             ]
         )
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu", style="danger")])
     msg = (
         "📋 <b>បញ្ជីទំនិញបច្ចុប្បន្ន</b>\n"
-        "ចុចលើឈ្មោះម៉ូដែលដើម្បី <b>កែតម្លៃ / ស្តុក / រូបភាព / ឈ្មោះ</b> ឬចុច <b>🗑️ លុប</b>៖"
+        "ចុចលើឈ្មោះម៉ូដែលណាមួយ ដើម្បី <b>កែតម្លៃ / ស្តុក / រូបភាព / ឈ្មោះ / លុប</b>៖"
         if products
         else "មិនមានទំនិញទេ។"
     )
@@ -804,22 +800,22 @@ async def show_admin_product_detail(
     kb = InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("✏️ កែឈ្មោះ", callback_data=f"admin:edit_field:{prod_id}:name"),
-                InlineKeyboardButton("💵 កែតម្លៃ", callback_data=f"admin:edit_field:{prod_id}:price"),
+                InlineKeyboardButton("✏️ កែឈ្មោះ", callback_data=f"admin:edit_field:{prod_id}:name", style="primary"),
+                InlineKeyboardButton("💵 កែតម្លៃ", callback_data=f"admin:edit_field:{prod_id}:price", style="primary"),
             ],
             [
-                InlineKeyboardButton("📦 កែស្តុក", callback_data=f"admin:edit_field:{prod_id}:stock"),
+                InlineKeyboardButton("📦 កែស្តុក", callback_data=f"admin:edit_field:{prod_id}:stock", style="primary"),
                 InlineKeyboardButton(
-                    "🖼️ កែរូបភាព", callback_data=f"admin:edit_field:{prod_id}:image_file_id"
+                    "🖼️ កែរូបភាព", callback_data=f"admin:edit_field:{prod_id}:image_file_id", style="primary"
                 ),
             ],
             [
                 InlineKeyboardButton(
-                    "📝 កែការពិពណ៌នា", callback_data=f"admin:edit_field:{prod_id}:description"
+                    "📝 កែការពិពណ៌នា", callback_data=f"admin:edit_field:{prod_id}:description", style="primary"
                 ),
-                InlineKeyboardButton("🗑️ លុបទំនិញ", callback_data=f"admin:del_prod:{prod_id}"),
+                InlineKeyboardButton("🗑️ លុបទំនិញ", callback_data=f"admin:del_prod:{prod_id}", style="danger"),
             ],
-            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ (បញ្ជីទំនិញ)", callback_data="admin:list_prod")],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ (បញ្ជីទំនិញ)", callback_data="admin:list_prod", style="danger")],
         ]
     )
     if update.callback_query:
