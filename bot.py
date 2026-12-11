@@ -740,7 +740,35 @@ async def admin_set_pay_save(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    products = db.get_all_products(active_only=True)
+    categories = db.get_brands()
+    context.user_data["admin_list_cats"] = categories
+    rows = []
+    for i in range(0, len(categories), 2):
+        pair = categories[i : i + 2]
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    cat,
+                    callback_data=f"admin:list_cat:{categories.index(cat)}",
+                    style="primary",
+                )
+                for cat in pair
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu", style="danger")])
+    msg = (
+        "📋 <b>គ្រប់គ្រងទំនិញ</b>\nសូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ដើម្បីចូលកែឬលុបម៉ូដែល៖"
+        if categories
+        else "មិនមានម៉ាក ឬទំនិញទេ។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_admin_category_products(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, category: str
+) -> None:
+    context.user_data["admin_last_cat"] = category
+    products = db.get_products_by_category(category)
     rows = []
     for p in products:
         btn_style = "success" if p["stock"] > 0 else "danger"
@@ -753,12 +781,14 @@ async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
             ]
         )
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu", style="danger")])
+    rows.append(
+        [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ (ជ្រើសម៉ាក)", callback_data="admin:list_prod", style="danger")]
+    )
     msg = (
-        "📋 <b>បញ្ជីទំនិញបច្ចុប្បន្ន</b>\n"
+        f"📁 <b>ម៉ាក៖ {category}</b>\n"
         "ចុចលើឈ្មោះម៉ូដែលណាមួយ ដើម្បី <b>កែតម្លៃ / ស្តុក / រូបភាព / ឈ្មោះ / លុប</b>៖"
         if products
-        else "មិនមានទំនិញទេ។"
+        else f"📁 <b>ម៉ាក៖ {category}</b>\n\nមិនទាន់មានម៉ូដែលនៅក្នុងម៉ាកនេះទេ។"
     )
     await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
 
@@ -788,6 +818,7 @@ async def show_admin_product_detail(
         )
         return
 
+    context.user_data["admin_last_cat"] = p["category"]
     photo_status = "មានរូបភាព ✅" if p.get("image_file_id") else "មិនទាន់មាន ❌"
     desc = p.get("description") or "<i>(ទទេ)</i>"
     text = (
@@ -818,7 +849,7 @@ async def show_admin_product_detail(
                 ),
                 InlineKeyboardButton("🗑️ លុបទំនិញ", callback_data=f"admin:del_prod:{prod_id}", style="danger"),
             ],
-            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ (បញ្ជីទំនិញ)", callback_data="admin:list_prod", style="danger")],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:list_cat_back", style="danger")],
         ]
     )
     if update.callback_query:
@@ -1344,14 +1375,32 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await show_admin_menu(update, context)
         elif data == "admin:list_prod":
             await show_admin_products(update, context)
+        elif data.startswith("admin:list_cat:"):
+            idx = int(data.split("admin:list_cat:", 1)[1])
+            cats = context.user_data.get("admin_list_cats") or db.get_brands()
+            if 0 <= idx < len(cats):
+                await show_admin_category_products(update, context, cats[idx])
+            else:
+                await show_admin_products(update, context)
+        elif data == "admin:list_cat_back":
+            last_cat = context.user_data.get("admin_last_cat")
+            if last_cat:
+                await show_admin_category_products(update, context, last_cat)
+            else:
+                await show_admin_products(update, context)
         elif data.startswith("admin:prod_detail:"):
             prod_id = int(data.split("admin:prod_detail:", 1)[1])
             await show_admin_product_detail(update, context, prod_id)
         elif data.startswith("admin:del_prod:"):
             prod_id = int(data.split("admin:del_prod:", 1)[1])
+            prod = db.get_product(prod_id)
             db.delete_product(prod_id)
             await query.answer("🗑️ បានលុបទំនិញ!", show_alert=False)
-            await show_admin_products(update, context)
+            last_cat = (prod["category"] if prod else None) or context.user_data.get("admin_last_cat")
+            if last_cat:
+                await show_admin_category_products(update, context, last_cat)
+            else:
+                await show_admin_products(update, context)
         elif data == "admin:orders":
             await show_admin_orders(update, context)
         elif data.startswith("admin:ord_status:"):
