@@ -205,8 +205,7 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     banner_id = db.get_setting("welcome_banner_file_id")
     welcome_caption = (
-        f"✨ <b>សូមស្វាគមន៍, {user.first_name}!</b> 👋\n\n"
-        f"🏪 <b>{SHOP_NAME}</b>\n"
+        f"✨ <b>សូមស្វាគមន៍, {user.first_name}!</b> 👋\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "📱 ទិញទំនិញងាយស្រួល រហ័ស និងទំនុកចិត្តខ្ពស់\n"
         "👇 សូមជ្រើសរើសមុខងារខាងក្រោម៖"
