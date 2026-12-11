@@ -172,7 +172,12 @@ async def send_or_edit(
     query = update.callback_query
     chat = update.effective_chat
     if query:
-        if query.message and query.message.photo:
+        if query.message and (
+            query.message.photo
+            or query.message.video
+            or query.message.animation
+            or query.message.document
+        ):
             await _safe_delete(query.message)
             sent = await query.message.chat.send_message(
                 text=text, reply_markup=reply_markup, parse_mode=parse_mode
@@ -215,13 +220,29 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _safe_delete(update.message)
         if chat:
             await _delete_prev_bot_msg(update.get_bot(), chat.id)
+            banner_type = db.get_setting("welcome_banner_type", "photo")
             if banner_id:
-                sent = await chat.send_photo(
-                    photo=banner_id,
-                    caption=welcome_caption,
-                    reply_markup=main_menu_keyboard(user.id),
-                    parse_mode="HTML",
-                )
+                if banner_type == "video":
+                    sent = await chat.send_video(
+                        video=banner_id,
+                        caption=welcome_caption,
+                        reply_markup=main_menu_keyboard(user.id),
+                        parse_mode="HTML",
+                    )
+                elif banner_type == "animation":
+                    sent = await chat.send_animation(
+                        animation=banner_id,
+                        caption=welcome_caption,
+                        reply_markup=main_menu_keyboard(user.id),
+                        parse_mode="HTML",
+                    )
+                else:
+                    sent = await chat.send_photo(
+                        photo=banner_id,
+                        caption=welcome_caption,
+                        reply_markup=main_menu_keyboard(user.id),
+                        parse_mode="HTML",
+                    )
             else:
                 sent = await chat.send_message(
                     welcome_caption,
@@ -277,6 +298,7 @@ async def contact_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     categories = db.get_brands()
+    context.user_data["shop_cats"] = categories
     if not categories:
         kb = InlineKeyboardMarkup(
             [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home", style="danger")]]
@@ -289,7 +311,11 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         pair = categories[i : i + 2]
         rows.append(
             [
-                InlineKeyboardButton(cat, callback_data=f"shop:cat:{cat}", style="primary")
+                InlineKeyboardButton(
+                    cat,
+                    callback_data=f"shop:cat_idx:{categories.index(cat)}",
+                    style="primary",
+                )
                 for cat in pair
             ]
         )
@@ -358,9 +384,13 @@ async def show_product_detail(
             [InlineKeyboardButton("➕ ដាក់ចូលកន្ត្រក", callback_data=f"cart:add:{p['id']}", style="success")]
         )
     rows.append([InlineKeyboardButton("🛒 មើលកន្ត្រក", callback_data="cart:view", style="primary")])
-    rows.append(
-        [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"shop:cat:{p['category']}")]
-    )
+    brands = db.get_brands()
+    if p["category"] in brands:
+        context.user_data["shop_cats"] = brands
+        back_cb = f"shop:cat_idx:{brands.index(p['category'])}"
+    else:
+        back_cb = "shop:categories"
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=back_cb)])
     kb = InlineKeyboardMarkup(rows)
 
     query = update.callback_query
@@ -671,8 +701,8 @@ async def admin_set_banner_start(update: Update, context: ContextTypes.DEFAULT_T
         return ConversationHandler.END
     await send_or_edit(
         update,
-        "🌟 <b>កំណត់រូបភាព Banner ស្វាគមន៍ (/start)</b>\n\n"
-        "សូមផ្ញើ <b>រូបភាព Logo ឬ Banner ហាង</b> របស់អ្នកមកទីនេះ៖\n"
+        "🌟 <b>កំណត់ Banner ស្វាគមន៍ (/start)</b>\n\n"
+        "សូមផ្ញើ <b>រូបភាព ឬ វីដេអូខ្លី (Video / GIF)</b> របស់ហាងអ្នកមកទីនេះ៖\n"
         "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")]]
@@ -682,10 +712,23 @@ async def admin_set_banner_start(update: Update, context: ContextTypes.DEFAULT_T
 
 
 async def admin_set_banner_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    file_id = update.message.photo[-1].file_id
+    msg = update.message
+    if msg.photo:
+        file_id = msg.photo[-1].file_id
+        banner_type = "photo"
+    elif msg.video:
+        file_id = msg.video.file_id
+        banner_type = "video"
+    elif msg.animation:
+        file_id = msg.animation.file_id
+        banner_type = "animation"
+    else:
+        await msg.reply_text("⚠️ សូមផ្ញើរូបភាព វីដេអូខ្លី ឬ GIF៖")
+        return SET_BANNER
     db.set_setting("welcome_banner_file_id", file_id)
-    await update.message.reply_text(
-        "✅ បានរក្សាទុករូបភាព Banner ស្វាគមន៍ដោយជោគជ័យ!",
+    db.set_setting("welcome_banner_type", banner_type)
+    await msg.reply_text(
+        "✅ បានរក្សាទុក Banner ស្វាគមន៍ដោយជោគជ័យ!",
         reply_markup=main_menu_keyboard(update.effective_user.id),
     )
     return ConversationHandler.END
@@ -754,6 +797,10 @@ async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
                 for cat in pair
             ]
+        )
+    if categories:
+        rows.append(
+            [InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands", style="primary")]
         )
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     msg = (
@@ -1013,6 +1060,10 @@ async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         )
     if not orders:
         lines.append("មិនទាន់មានការកម្ម៉ង់នៅឡើយទេ។")
+    if categories:
+        rows.append(
+            [InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands", style="primary")]
+        )
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     await send_or_edit(update, "\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
 
@@ -1024,7 +1075,9 @@ def build_brands_keyboard() -> InlineKeyboardMarkup:
         pair = brands[i : i + 2]
         rows.append(
             [
-                InlineKeyboardButton(b, callback_data=f"admin:brand:{b}", style="primary")
+                InlineKeyboardButton(
+                    b, callback_data=f"admin:brand_idx:{brands.index(b)}", style="primary"
+                )
                 for b in pair
             ]
         )
@@ -1074,8 +1127,18 @@ async def admin_brand_selected(update: Update, context: ContextTypes.DEFAULT_TYP
         return ConversationHandler.END
 
     data = query.data
-    if data.startswith("admin:brand:"):
+    if data.startswith("admin:brand_idx:"):
+        idx = int(data.split("admin:brand_idx:", 1)[1])
+        brands = db.get_brands()
+        if idx < 0 or idx >= len(brands):
+            return await admin_add_start(update, context)
+        brand = brands[idx]
+    elif data.startswith("admin:brand:"):
         brand = data.split("admin:brand:", 1)[1]
+    elif data == "admin:add_again_last":
+        brand = context.user_data.get("new_cat", "")
+        if not brand:
+            return await admin_add_start(update, context)
     else:
         brand = data.split("admin:add_again:", 1)[1]
 
@@ -1302,8 +1365,8 @@ async def admin_save_product(
     prod_id = db.add_product(name, cat, price, desc, stock, photo_id)
     kb = InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton(f"➕ បន្ថែម Model ក្នុង {cat} ទៀត", callback_data=f"admin:add_again:{cat}")],
-            [InlineKeyboardButton("📁 រើសម៉ាកផ្សេងទៀត", callback_data="admin:add_prod")],
+            [InlineKeyboardButton(f"➕ បន្ថែម Model ក្នុង {cat} ទៀត", callback_data="admin:add_again_last", style="success")],
+            [InlineKeyboardButton("📁 រើសម៉ាកផ្សេងទៀត", callback_data="admin:add_prod", style="primary")],
             [InlineKeyboardButton("🔧 ផ្ទាំង Admin", callback_data="admin:menu"), InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")],
         ]
     )
@@ -1339,6 +1402,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await start_cmd(update, context)
     elif data == "shop:categories":
         await show_categories(update, context)
+    elif data.startswith("shop:cat_idx:"):
+        idx = int(data.split("shop:cat_idx:", 1)[1])
+        cats = context.user_data.get("shop_cats") or db.get_brands()
+        if 0 <= idx < len(cats):
+            await show_products_in_category(update, context, cats[idx])
+        else:
+            await show_categories(update, context)
     elif data.startswith("shop:cat:"):
         cat = data.split("shop:cat:", 1)[1]
         await show_products_in_category(update, context, cat)
@@ -1549,12 +1619,13 @@ def main() -> None:
     add_prod_conv = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(admin_add_start, pattern="^admin:add_prod$"),
-            CallbackQueryHandler(admin_brand_selected, pattern="^admin:add_again:"),
+            CallbackQueryHandler(admin_brand_selected, pattern="^admin:add_again"),
             CallbackQueryHandler(admin_manage_brands, pattern="^admin:manage_brands$"),
         ],
         states={
             ADD_BRAND_CHOICE: [
                 CallbackQueryHandler(admin_add_start, pattern="^admin:add_prod$"),
+                CallbackQueryHandler(admin_brand_selected, pattern="^admin:brand_idx:\\d+$"),
                 CallbackQueryHandler(admin_brand_selected, pattern="^admin:brand:"),
                 CallbackQueryHandler(admin_new_brand_prompt, pattern="^admin:new_brand$"),
                 CallbackQueryHandler(admin_manage_brands, pattern="^admin:manage_brands$"),
@@ -1589,7 +1660,9 @@ def main() -> None:
     set_banner_conv = ConversationHandler(
         entry_points=[CallbackQueryHandler(admin_set_banner_start, pattern="^admin:set_banner$")],
         states={
-            SET_BANNER: [MessageHandler(filters.PHOTO, admin_set_banner_save)],
+            SET_BANNER: [
+                MessageHandler(filters.PHOTO | filters.VIDEO | filters.ANIMATION, admin_set_banner_save)
+            ],
         },
         fallbacks=common_fallbacks,
         allow_reentry=True,
