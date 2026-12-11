@@ -293,7 +293,7 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 for cat in pair
             ]
         )
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home", style="danger")])
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
     await send_or_edit(
         update,
         "📱 <b>សូមជ្រើសរើសម៉ាក / ប្រភេទទំនិញ៖</b>",
@@ -327,7 +327,7 @@ async def show_products_in_category(
                 )
             )
         rows.append(row)
-    rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")])
+    rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="primary")])
     await send_or_edit(
         update,
         f"📁 ប្រភេទ៖ <b>{category}</b>\nសូមចុចលើទំនិញដើម្បីមើលព័ត៌មានលម្អិត៖",
@@ -755,7 +755,7 @@ async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE
                 for cat in pair
             ]
         )
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu", style="danger")])
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     msg = (
         "📋 <b>គ្រប់គ្រងទំនិញ</b>\nសូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ដើម្បីចូលកែឬលុបម៉ូដែល៖"
         if categories
@@ -782,7 +782,7 @@ async def show_admin_category_products(
             ]
         )
     rows.append(
-        [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ (ជ្រើសម៉ាក)", callback_data="admin:list_prod", style="danger")]
+        [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ (ជ្រើសម៉ាក)", callback_data="admin:list_prod", style="primary")]
     )
     msg = (
         f"📁 <b>ម៉ាក៖ {category}</b>\n"
@@ -849,7 +849,7 @@ async def show_admin_product_detail(
                 ),
                 InlineKeyboardButton("🗑️ លុបទំនិញ", callback_data=f"admin:del_prod:{prod_id}", style="danger"),
             ],
-            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:list_cat_back", style="danger")],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:list_cat_back")],
         ]
     )
     if update.callback_query:
