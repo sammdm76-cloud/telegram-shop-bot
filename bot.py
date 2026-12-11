@@ -87,7 +87,9 @@ def is_admin(user_id: int) -> bool:
 
 
 def fmt_price(amount: float) -> str:
-    return f"{CURRENCY}{amount:,.2f}"
+    if amount == int(amount):
+        return f"{CURRENCY}{int(amount):,}"
+    return f"{CURRENCY}{amount:,.2f}".rstrip("0").rstrip(".")
 
 
 def get_payment_info() -> str:
@@ -316,11 +318,11 @@ async def show_products_in_category(
         pair = products[i : i + 2]
         row = []
         for p in pair:
-            stock_txt = "" if p["stock"] > 0 else " (អស់ស្តុក)"
+            stock_txt = "" if p["stock"] > 0 else " (អស់)"
             btn_style = "success" if p["stock"] > 0 else "danger"
             row.append(
                 InlineKeyboardButton(
-                    f"{p['name']} — {fmt_price(p['price'])}{stock_txt}",
+                    f"{p['name']} • {fmt_price(p['price'])}{stock_txt}",
                     callback_data=f"shop:prod:{p['id']}",
                     style=btn_style,
                 )
@@ -746,7 +748,7 @@ async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"📱 {p['name']} • {fmt_price(p['price'])} (ស្តុក: {p['stock']})",
+                    f"{p['name']} • {fmt_price(p['price'])} (ស្តុក: {p['stock']})",
                     callback_data=f"admin:prod_detail:{p['id']}",
                     style=btn_style,
                 )
@@ -991,12 +993,19 @@ def build_brands_keyboard() -> InlineKeyboardMarkup:
     for i in range(0, len(brands), 2):
         pair = brands[i : i + 2]
         rows.append(
-            [InlineKeyboardButton(f"📱 {b}", callback_data=f"admin:brand:{b}") for b in pair]
+            [
+                InlineKeyboardButton(b, callback_data=f"admin:brand:{b}", style="primary")
+                for b in pair
+            ]
         )
-    rows.append([InlineKeyboardButton("➕ បន្ថែមម៉ាកថ្មី (Save ម៉ាកទុក)", callback_data="admin:new_brand")])
+    rows.append(
+        [InlineKeyboardButton("➕ បន្ថែមម៉ាកថ្មី (Save ម៉ាកទុក)", callback_data="admin:new_brand", style="success")]
+    )
     if brands:
-        rows.append([InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands")])
-    rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel")])
+        rows.append(
+            [InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands", style="primary")]
+        )
+    rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -1007,11 +1016,11 @@ def build_manage_brands_keyboard(context: ContextTypes.DEFAULT_TYPE) -> InlineKe
     for idx, b in enumerate(brands):
         rows.append(
             [
-                InlineKeyboardButton(f"✏️ {b}", callback_data=f"admin:brand_edit:{idx}"),
-                InlineKeyboardButton("🗑️ លុប", callback_data=f"admin:brand_del:{idx}"),
+                InlineKeyboardButton(f"✏️ {b}", callback_data=f"admin:brand_edit:{idx}", style="primary"),
+                InlineKeyboardButton("🗑️ លុប", callback_data=f"admin:brand_del:{idx}", style="danger"),
             ]
         )
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:add_prod")])
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:add_prod", style="danger")])
     return InlineKeyboardMarkup(rows)
 
 
