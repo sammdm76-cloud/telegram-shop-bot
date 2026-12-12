@@ -146,6 +146,7 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
 
 
 _LAST_BOT_MSG: dict[int, int] = {}
+_EXTRA_BOT_MSGS: dict[int, list[int]] = {}
 
 
 async def _safe_delete(msg: object) -> None:
@@ -157,7 +158,19 @@ async def _safe_delete(msg: object) -> None:
         pass
 
 
+async def _delete_extra_bot_msgs(bot: object, chat_id: int, keep_id: int | None = None) -> None:
+    extra_ids = _EXTRA_BOT_MSGS.pop(chat_id, [])
+    for mid in extra_ids:
+        if keep_id is not None and mid == keep_id:
+            continue
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=mid)  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
 async def _delete_prev_bot_msg(bot: object, chat_id: int) -> None:
+    await _delete_extra_bot_msgs(bot, chat_id)
     prev_id = _LAST_BOT_MSG.pop(chat_id, None)
     if prev_id:
         try:
@@ -176,6 +189,10 @@ async def send_or_edit(
     query = update.callback_query
     chat = update.effective_chat
     if query:
+        if query.message:
+            await _delete_extra_bot_msgs(
+                update.get_bot(), query.message.chat.id, keep_id=query.message.message_id
+            )
         if query.message and (
             query.message.photo
             or query.message.video
@@ -815,68 +832,65 @@ async def show_free_resource_detail(
             attachments = json.loads(r["url"])
         except Exception:
             attachments = []
-        links = [a for a in attachments if a.get("type") == "link" and a.get("url")]
-        media = [a for a in attachments if a.get("type") in ("video", "document", "photo") and a.get("file_id")]
+        valid_items = [
+            a
+            for a in attachments
+            if (a.get("type") == "link" and a.get("url"))
+            or (a.get("type") in ("video", "document", "photo") and a.get("file_id"))
+        ]
+        if not valid_items:
+            await send_or_edit(update, caption, reply_markup=back_kb)
+            return
 
-        if media and chat:
-            if query and query.message:
-                await _safe_delete(query.message)
-            for idx, m in enumerate(media):
-                is_last_only = (idx == len(media) - 1) and not links
-                note = (m.get("note") or "").strip()
-                if idx == 0:
+        if not chat:
+            return
+        if query and query.message:
+            await _safe_delete(query.message)
+        await _delete_extra_bot_msgs(update.get_bot(), chat.id)
+
+        sent_ids: list[int] = []
+        total = len(valid_items)
+        for idx, item in enumerate(valid_items):
+            is_first = idx == 0
+            is_last = idx == total - 1
+            note = (item.get("note") or "").strip()
+
+            if item["type"] == "link":
+                lbl = "🔗 <b>Link</b>" if total == 1 else f"🔗 <b>Link {idx + 1}</b>"
+                body = f"{lbl}៖ {note}" if note else lbl
+                msg_text = f"{caption}\n\n{body}" if is_first else body
+                btn_lbl = "🔗 បើក Link / Download" if total == 1 else f"🔗 Link {idx + 1}"
+                btn_rows = [[InlineKeyboardButton(btn_lbl, url=item["url"], style="success")]]
+                if is_last:
+                    btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")])
+                sent = await chat.send_message(
+                    msg_text,
+                    reply_markup=InlineKeyboardMarkup(btn_rows),
+                    parse_mode="HTML",
+                )
+            else:
+                if is_first:
                     m_cap = f"{caption}\n\n{note}" if note else caption
                 else:
                     m_cap = note or None
-                m_kb = back_kb if is_last_only else None
-                if m["type"] == "video":
+                m_kb = back_kb if is_last else None
+                if item["type"] == "video":
                     sent = await chat.send_video(
-                        video=m["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
+                        video=item["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
                     )
-                elif m["type"] == "document":
+                elif item["type"] == "document":
                     sent = await chat.send_document(
-                        document=m["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
+                        document=item["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
                     )
                 else:
                     sent = await chat.send_photo(
-                        photo=m["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
+                        photo=item["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
                     )
-                if is_last_only:
-                    _LAST_BOT_MSG[chat.id] = sent.message_id
-            if not links:
-                return
+            sent_ids.append(sent.message_id)
 
-        link_lines = [caption]
-        for idx, lk in enumerate(links, start=1):
-            note = (lk.get("note") or "").strip()
-            if note:
-                lbl = "Link" if len(links) == 1 else f"Link {idx}"
-                link_lines.append(f"🔗 <b>{lbl}៖</b> {note}")
-        link_text = "\n\n".join(link_lines)
-
-        btn_rows = []
-        for i in range(0, len(links), 2):
-            pair = links[i : i + 2]
-            btn_rows.append(
-                [
-                    InlineKeyboardButton(
-                        "🔗 បើក Link / Download" if len(links) == 1 else f"🔗 Link {i + j + 1}",
-                        url=lk["url"],
-                        style="success",
-                    )
-                    for j, lk in enumerate(pair)
-                ]
-            )
-        btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")])
-        if media and chat:
-            sent = await chat.send_message(
-                link_text,
-                reply_markup=InlineKeyboardMarkup(btn_rows),
-                parse_mode="HTML",
-            )
-            _LAST_BOT_MSG[chat.id] = sent.message_id
-        else:
-            await send_or_edit(update, link_text, reply_markup=InlineKeyboardMarkup(btn_rows))
+        if sent_ids:
+            _LAST_BOT_MSG[chat.id] = sent_ids[-1]
+            _EXTRA_BOT_MSGS[chat.id] = sent_ids[:-1]
         return
 
     if r["res_type"] == "link" and r.get("url"):
