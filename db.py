@@ -606,3 +606,27 @@ def add_free_resource(
 def delete_free_resource(res_id: int, db_path: Path = DB_PATH) -> None:
     with get_conn(db_path) as conn:
         conn.execute("DELETE FROM free_resources WHERE id = ?", (res_id,))
+
+
+def update_free_resource_title(res_id: int, title: str, db_path: Path = DB_PATH) -> None:
+    with get_conn(db_path) as conn:
+        conn.execute("UPDATE free_resources SET title = ? WHERE id = ?", (title.strip(), res_id))
+
+
+def update_free_resource_content(
+    res_id: int,
+    res_type: str,
+    file_id: str | None = None,
+    url: str | None = None,
+    description: str = "",
+    db_path: Path = DB_PATH,
+) -> None:
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE free_resources
+            SET res_type = ?, file_id = ?, url = ?, description = ?
+            WHERE id = ?
+            """,
+            (res_type, file_id, url, description, res_id),
+        )

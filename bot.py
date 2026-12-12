@@ -68,7 +68,7 @@ CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 
 # Conversation states for Admin Payment & Stock Settings
 SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = range(20, 26)
-FREE_TITLE, FREE_CONTENT = range(30, 32)
+FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT = range(30, 34)
 
 BTN_SHOP = "🛍️ មើលទំនិញ"
 BTN_CART = "🛒 កន្ត្រកទំនិញ"
@@ -836,18 +836,161 @@ async def show_admin_free_menu(update: Update, context: ContextTypes.DEFAULT_TYP
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"🗑️ លុប៖ {icon} {r['title']}",
-                    callback_data=f"admin:free_del:{r['id']}",
-                    style="danger",
+                    f"{icon} {r['title']}",
+                    callback_data=f"admin:free_detail:{r['id']}",
+                    style="primary",
                 )
             ]
         )
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     msg = (
         "🎁 <b>គ្រប់គ្រងបន្ទប់ Free (Link / Video / File)</b>\n"
-        "ចុច <b>➕ បន្ថែម</b> ដើម្បីដាក់ឯកសារថ្មី ឬចុច <b>🗑️ លុប</b> ដើម្បីដកចេញ៖"
+        "ចុច <b>➕ បន្ថែម</b> ដើម្បីដាក់ឯកសារថ្មី ឬចុចលើឈ្មោះណាមួយដើម្បី <b>កែ ឬ លុប</b>៖"
     )
     await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_admin_free_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, res_id: int, notice: str = ""
+) -> None:
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return
+    icon = _FREE_ICONS.get(r["res_type"], "📦")
+    extra = r.get("url") or r.get("description") or "<i>(ឯកសារ / វីដេអូ)</i>"
+    text = (
+        f"{notice}"
+        f"🎁 <b>កែសម្រួលបន្ទប់ Free</b>\n"
+        f"📌 ចំណងជើង៖ <b>{r['title']}</b>\n"
+        f"📂 ប្រភេទ៖ {icon} <b>{r['res_type']}</b>\n"
+        f"📝 ព័ត៌មាន៖ {extra}\n\n"
+        "សូមជ្រើសរើសមុខងារខាងក្រោម៖"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    "✏️ កែចំណងជើង", callback_data=f"admin:free_edit_title:{res_id}", style="primary"
+                ),
+                InlineKeyboardButton(
+                    "📦 កែ Link / File / វីដេអូ",
+                    callback_data=f"admin:free_edit_content:{res_id}",
+                    style="primary",
+                ),
+            ],
+            [InlineKeyboardButton("🗑️ លុបចេញ", callback_data=f"admin:free_del:{res_id}", style="danger")],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, text, reply_markup=kb)
+    elif update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+
+
+async def admin_free_edit_title_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    res_id = int(query.data.split("admin:free_edit_title:", 1)[1])
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return ConversationHandler.END
+    context.user_data["free_edit_id"] = res_id
+    await send_or_edit(
+        update,
+        f"✏️ <b>កែចំណងជើង៖ {r['title']}</b>\n\nសូមវាយបញ្ចូល <b>ចំណងជើងថ្មី</b>៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_detail:{res_id}")]]
+        ),
+    )
+    return FREE_EDIT_TITLE
+
+
+async def admin_free_edit_title_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.get("free_edit_id")
+    if not res_id:
+        return ConversationHandler.END
+    new_title = update.message.text.strip()
+    if not new_title:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំណងជើងថ្មី៖")
+        return FREE_EDIT_TITLE
+    if hasattr(db, "update_free_resource_title"):
+        db.update_free_resource_title(res_id, new_title)
+    else:
+        with db.get_conn() as conn:
+            conn.execute("UPDATE free_resources SET title = ? WHERE id = ?", (new_title, res_id))
+    context.user_data.pop("free_edit_id", None)
+    await show_admin_free_detail(update, context, res_id, notice="✅ បានកែចំណងជើងរួចរាល់!\n\n")
+    return ConversationHandler.END
+
+
+async def admin_free_edit_content_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    res_id = int(query.data.split("admin:free_edit_content:", 1)[1])
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return ConversationHandler.END
+    context.user_data["free_edit_id"] = res_id
+    await send_or_edit(
+        update,
+        f"📦 <b>កែទិន្នន័យ៖ {r['title']}</b>\n\n"
+        "សូមផ្ញើ <b>Link (https://...)</b>, <b>វីដេអូ</b>, <b>File</b>, <b>រូបភាព</b>, ឬ <b>អក្សរ</b> ថ្មីមកទីនេះ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_detail:{res_id}")]]
+        ),
+    )
+    return FREE_EDIT_CONTENT
+
+
+async def admin_free_edit_content_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.get("free_edit_id")
+    if not res_id:
+        return ConversationHandler.END
+    msg = update.message
+    caption = (msg.caption or "").strip()
+    file_id = None
+    url = None
+    description = caption
+
+    if msg.video:
+        res_type, file_id = "video", msg.video.file_id
+    elif msg.document:
+        res_type, file_id = "document", msg.document.file_id
+    elif msg.photo:
+        res_type, file_id = "photo", msg.photo[-1].file_id
+    elif msg.animation:
+        res_type, file_id = "video", msg.animation.file_id
+    elif msg.text:
+        txt = msg.text.strip()
+        if txt.startswith("http://") or txt.startswith("https://"):
+            res_type, url, description = "link", txt, ""
+        else:
+            res_type, description = "text", txt
+    else:
+        await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, រូបភាព, ឬអក្សរ៖")
+        return FREE_EDIT_CONTENT
+
+    if hasattr(db, "update_free_resource_content"):
+        db.update_free_resource_content(res_id, res_type, file_id=file_id, url=url, description=description)
+    else:
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE free_resources SET res_type = ?, file_id = ?, url = ?, description = ? WHERE id = ?",
+                (res_type, file_id, url, description, res_id),
+            )
+    context.user_data.pop("free_edit_id", None)
+    await show_admin_free_detail(update, context, res_id, notice="✅ បានកែទិន្នន័យរួចរាល់!\n\n")
+    return ConversationHandler.END
 
 
 async def admin_free_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -1669,6 +1812,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await show_admin_orders(update, context)
         elif data == "admin:free_menu":
             await show_admin_free_menu(update, context)
+        elif data.startswith("admin:free_detail:"):
+            res_id = int(data.split("admin:free_detail:", 1)[1])
+            await show_admin_free_detail(update, context, res_id)
         elif data.startswith("admin:free_del:"):
             res_id = int(data.split("admin:free_del:", 1)[1])
             db.delete_free_resource(res_id)
@@ -1798,7 +1944,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|free:|admin:menu|admin:list_prod|admin:orders|admin:free_menu)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|admin:menu|admin:list_prod|admin:orders|admin:free_menu|admin:free_detail:)",
         ),
     ]
 
@@ -1870,7 +2016,11 @@ def main() -> None:
     )
 
     free_add_conv = ConversationHandler(
-        entry_points=[CallbackQueryHandler(admin_free_add_start, pattern="^admin:free_add$")],
+        entry_points=[
+            CallbackQueryHandler(admin_free_add_start, pattern="^admin:free_add$"),
+            CallbackQueryHandler(admin_free_edit_title_start, pattern="^admin:free_edit_title:"),
+            CallbackQueryHandler(admin_free_edit_content_start, pattern="^admin:free_edit_content:"),
+        ],
         states={
             FREE_TITLE: [
                 MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_add_title),
@@ -1882,6 +2032,15 @@ def main() -> None:
                     admin_free_add_content,
                 ),
                 CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
+            ],
+            FREE_EDIT_TITLE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_edit_title_save),
+            ],
+            FREE_EDIT_CONTENT: [
+                MessageHandler(
+                    filters.TEXT | filters.VIDEO | filters.Document.ALL | filters.PHOTO | filters.ANIMATION,
+                    admin_free_edit_content_save,
+                ),
             ],
         },
         fallbacks=common_fallbacks,
