@@ -1,5 +1,6 @@
 """Telegram Mini Shop Bot (Khmer UI) with Customer Cart, Checkout, and Admin Panel."""
 
+import json
 import logging
 import os
 import re
@@ -69,7 +70,7 @@ CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 
 # Conversation states for Admin Payment & Stock Settings
 SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = range(20, 26)
-FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK, FREE_EDIT_DESC = range(30, 36)
+FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK, FREE_EDIT_DESC, FREE_DESC = range(30, 37)
 
 BTN_SHOP = "🛍️ មើលទំនិញ"
 BTN_CART = "🛒 កន្ត្រកទំនិញ"
@@ -748,6 +749,7 @@ _FREE_ICONS = {
     "document": "📄",
     "photo": "🖼️",
     "text": "📝",
+    "bundle": "📦",
 }
 
 
@@ -806,6 +808,63 @@ async def show_free_resource_detail(
                 photo=r["file_id"], caption=caption, reply_markup=back_kb, parse_mode="HTML"
             )
         _LAST_BOT_MSG[chat.id] = sent.message_id
+        return
+
+    if r["res_type"] == "bundle" and r.get("url"):
+        try:
+            attachments = json.loads(r["url"])
+        except Exception:
+            attachments = []
+        links = [a["url"] for a in attachments if a.get("type") == "link" and a.get("url")]
+        media = [a for a in attachments if a.get("type") in ("video", "document", "photo") and a.get("file_id")]
+
+        if media and chat:
+            if query and query.message:
+                await _safe_delete(query.message)
+            for idx, m in enumerate(media):
+                is_last_only = (idx == len(media) - 1) and not links
+                m_cap = caption if idx == 0 else None
+                m_kb = back_kb if is_last_only else None
+                if m["type"] == "video":
+                    sent = await chat.send_video(
+                        video=m["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
+                    )
+                elif m["type"] == "document":
+                    sent = await chat.send_document(
+                        document=m["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
+                    )
+                else:
+                    sent = await chat.send_photo(
+                        photo=m["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
+                    )
+                if is_last_only:
+                    _LAST_BOT_MSG[chat.id] = sent.message_id
+            if not links:
+                return
+
+        btn_rows = []
+        for i in range(0, len(links), 2):
+            pair = links[i : i + 2]
+            btn_rows.append(
+                [
+                    InlineKeyboardButton(
+                        "🔗 បើក Link / Download" if len(links) == 1 else f"🔗 Link {i + j + 1}",
+                        url=u,
+                        style="success",
+                    )
+                    for j, u in enumerate(pair)
+                ]
+            )
+        btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")])
+        if media and chat:
+            sent = await chat.send_message(
+                f"🔗 <b>តំណភ្ជាប់សម្រាប់ {r['title']}៖</b>",
+                reply_markup=InlineKeyboardMarkup(btn_rows),
+                parse_mode="HTML",
+            )
+            _LAST_BOT_MSG[chat.id] = sent.message_id
+        else:
+            await send_or_edit(update, caption, reply_markup=InlineKeyboardMarkup(btn_rows))
         return
 
     if r["res_type"] == "link" and r.get("url"):
@@ -1114,10 +1173,13 @@ async def admin_free_add_start(update: Update, context: ContextTypes.DEFAULT_TYP
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+    context.user_data.pop("free_title", None)
+    context.user_data.pop("free_desc", None)
+    context.user_data["free_attachments"] = []
     await send_or_edit(
         update,
-        "🎁 <b>បន្ថែមទិន្នន័យចូលបន្ទប់ Free (ជំហាន ១/២)</b>\n\n"
-        "សូមវាយបញ្ចូល <b>ចំណងជើង</b> (ឧទាហរណ៍៖ <code>កម្មវិធី Unlock</code> ឬ <code>វីដេអូរបៀបប្រើ</code>)៖",
+        "🎁 <b>បន្ថែមទិន្នន័យចូលបន្ទប់ Free (ជំហាន ១/៣)</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ចំណងជើង</b> (ឧទាហរណ៍៖ <code>Silver Pro</code> ឬ <code>Unlocktool</code>)៖",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")]]
         ),
@@ -1133,42 +1195,134 @@ async def admin_free_add_title(update: Update, context: ContextTypes.DEFAULT_TYP
     context.user_data["free_title"] = title
     await update.message.reply_text(
         f"📌 ចំណងជើង៖ <b>{title}</b>\n\n"
-        "<b>(ជំហាន ២/២)</b> សូមផ្ញើ <b>Link (https://...)</b>, <b>វីដេអូ</b>, <b>ឯកសារ (File/APK/ZIP/PDF)</b>, <b>រូបភាព</b>, ឬ <b>អក្សរ</b> មកទីនេះ៖",
+        "<b>(ជំហាន ២/៣)</b> សូមសរសេរ <b>ខ្លឹមសារ / ព័ត៌មានលម្អិត</b> (ឧទាហរណ៍៖ Password, របៀបប្រើ...)\n"
+        "<i>(ឬចុច រំលង បើមិនចង់ដាក់ខ្លឹមសារ)</i>",
         reply_markup=InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")]]
+            [
+                [InlineKeyboardButton("⏭️ រំលង (គ្មានខ្លឹមសារ)", callback_data="admin:free_skip_desc", style="primary")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")],
+            ]
         ),
         parse_mode="HTML",
     )
+    return FREE_DESC
+
+
+def _free_content_prompt_kb(has_items: bool) -> InlineKeyboardMarkup:
+    rows = []
+    if has_items:
+        rows.append([InlineKeyboardButton("✅ រក្សាទុក (Save)", callback_data="admin:free_save", style="success")])
+    else:
+        rows.append([InlineKeyboardButton("✅ រក្សាទុកតែខ្លឹមសារ", callback_data="admin:free_save", style="success")])
+    rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="admin:free_menu", style="danger")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def admin_free_add_desc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        context.user_data["free_desc"] = ""
+    else:
+        context.user_data["free_desc"] = (update.message.text or "").strip()
+
+    title = context.user_data.get("free_title", "")
+    prompt = (
+        f"📌 ចំណងជើង៖ <b>{title}</b>\n\n"
+        "<b>(ជំហាន ៣/៣)</b> សូមផ្ញើ <b>Link</b> (១ ឬច្រើន Link), <b>វីដេអូ</b>, <b>ឯកសារ (File)</b>, ឬ <b>រូបភាព</b> ចូលម្តងមួយៗ ឬច្រើនដងជាប់គ្នា៖\n"
+        "<i>(ពេលផ្ញើរួច អាចផ្ញើថែមទៀត ឬចុច ✅ រក្សាទុក)</i>"
+    )
+    if update.callback_query:
+        await send_or_edit(update, prompt, reply_markup=_free_content_prompt_kb(False))
+    else:
+        await update.message.reply_text(
+            prompt, reply_markup=_free_content_prompt_kb(False), parse_mode="HTML"
+        )
     return FREE_CONTENT
 
 
 async def admin_free_add_content(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     msg = update.message
-    title = context.user_data.pop("free_title", "ឯកសារ")
-    caption = (msg.caption or "").strip()
+    attachments = context.user_data.setdefault("free_attachments", [])
+    added_labels: list[str] = []
 
     if msg.video:
-        db.add_free_resource(title, "video", file_id=msg.video.file_id, description=caption)
+        attachments.append({"type": "video", "file_id": msg.video.file_id})
+        added_labels.append("🎬 វីដេអូ")
     elif msg.document:
-        db.add_free_resource(title, "document", file_id=msg.document.file_id, description=caption)
+        attachments.append({"type": "document", "file_id": msg.document.file_id})
+        added_labels.append("📄 File")
     elif msg.photo:
-        db.add_free_resource(title, "photo", file_id=msg.photo[-1].file_id, description=caption)
+        attachments.append({"type": "photo", "file_id": msg.photo[-1].file_id})
+        added_labels.append("🖼️ រូបភាព")
     elif msg.animation:
-        db.add_free_resource(title, "video", file_id=msg.animation.file_id, description=caption)
+        attachments.append({"type": "video", "file_id": msg.animation.file_id})
+        added_labels.append("🎬 GIF/វីដេអូ")
     elif msg.text:
-        res_type, url, description = _parse_free_text(msg.text.strip())
-        db.add_free_resource(title, res_type, url=url, description=description)
+        urls = re.findall(r"https?://\S+", msg.text.strip())
+        if urls:
+            for u in urls:
+                attachments.append({"type": "link", "url": u})
+            added_labels.append(f"🔗 {len(urls)} Link")
+        else:
+            existing_desc = context.user_data.get("free_desc", "")
+            context.user_data["free_desc"] = (
+                f"{existing_desc}\n{msg.text.strip()}".strip() if existing_desc else msg.text.strip()
+            )
+            added_labels.append("📝 ខ្លឹមសារបន្ថែម")
     else:
-        await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, រូបភាព, ឬអក្សរ៖")
-        context.user_data["free_title"] = title
+        await msg.reply_text(
+            "⚠️ សូមផ្ញើ Link, វីដេអូ, File, រូបភាព, ឬអក្សរ៖",
+            reply_markup=_free_content_prompt_kb(bool(attachments)),
+        )
         return FREE_CONTENT
 
+    n_links = sum(1 for a in attachments if a["type"] == "link")
+    n_videos = sum(1 for a in attachments if a["type"] == "video")
+    n_files = sum(1 for a in attachments if a["type"] == "document")
+    n_photos = sum(1 for a in attachments if a["type"] == "photo")
+    summary_parts = []
+    if n_links:
+        summary_parts.append(f"🔗 Link: {n_links}")
+    if n_videos:
+        summary_parts.append(f"🎬 Video: {n_videos}")
+    if n_files:
+        summary_parts.append(f"📄 File: {n_files}")
+    if n_photos:
+        summary_parts.append(f"🖼️ Photo: {n_photos}")
+    summary = " | ".join(summary_parts) or "📝 ខ្លឹមសារ"
+
     await msg.reply_text(
-        f"✅ បានបន្ថែម <b>{title}</b> ចូលបន្ទប់ Free រួចរាល់!",
+        f"✅ បានទទួល {', '.join(added_labels)}!\n"
+        f"📦 សរុបបច្ចុប្បន្ន៖ <b>{summary}</b>\n\n"
+        "តើអ្នកចង់ <b>ផ្ញើ Link / វីដេអូ / File បន្ថែមទៀត</b> ឬចុច <b>✅ រក្សាទុក</b>?",
+        reply_markup=_free_content_prompt_kb(bool(attachments)),
+        parse_mode="HTML",
+    )
+    return FREE_CONTENT
+
+
+async def admin_free_save_bundle(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    title = context.user_data.pop("free_title", "ឯកសារ")
+    desc = context.user_data.pop("free_desc", "")
+    attachments = context.user_data.pop("free_attachments", [])
+
+    if not attachments:
+        db.add_free_resource(title, "text", description=desc)
+    else:
+        db.add_free_resource(
+            title,
+            "bundle",
+            url=json.dumps(attachments, ensure_ascii=False),
+            description=desc,
+        )
+
+    await send_or_edit(
+        update,
+        f"✅ បានរក្សាទុក <b>{title}</b> ចូលបន្ទប់ Free រួចរាល់!",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🎁 ត្រឡប់ទៅបន្ទប់ Free", callback_data="admin:free_menu", style="success")]]
         ),
-        parse_mode="HTML",
     )
     return ConversationHandler.END
 
@@ -2142,11 +2296,17 @@ def main() -> None:
                 MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_add_title),
                 CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
             ],
+            FREE_DESC: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_add_desc),
+                CallbackQueryHandler(admin_free_add_desc, pattern="^admin:free_skip_desc$"),
+                CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
+            ],
             FREE_CONTENT: [
                 MessageHandler(
                     filters.TEXT | filters.VIDEO | filters.Document.ALL | filters.PHOTO | filters.ANIMATION,
                     admin_free_add_content,
                 ),
+                CallbackQueryHandler(admin_free_save_bundle, pattern="^admin:free_save$"),
                 CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
             ],
             FREE_EDIT_TITLE: [
