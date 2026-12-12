@@ -151,6 +151,17 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     name TEXT UNIQUE NOT NULL
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS free_resources (
+                    id SERIAL PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    res_type TEXT NOT NULL,
+                    file_id TEXT,
+                    url TEXT,
+                    description TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                )
+                """,
             ]
             for stmt in ddl_statements:
                 conn.execute(stmt)
@@ -206,6 +217,16 @@ def init_db(db_path: Path = DB_PATH) -> None:
 
                 CREATE TABLE IF NOT EXISTS brands (
                     name TEXT PRIMARY KEY
+                );
+
+                CREATE TABLE IF NOT EXISTS free_resources (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    res_type TEXT NOT NULL,
+                    file_id TEXT,
+                    url TEXT,
+                    description TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
                 );
                 """
             )
@@ -538,3 +559,50 @@ def delete_brand(name: str, db_path: Path = DB_PATH) -> None:
             (name,),
         )
         conn.execute("UPDATE products SET is_active = 0 WHERE category = ?", (name,))
+
+
+def get_free_resources(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute("SELECT * FROM free_resources ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_free_resource(res_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM free_resources WHERE id = ?", (res_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def add_free_resource(
+    title: str,
+    res_type: str,
+    file_id: str | None = None,
+    url: str | None = None,
+    description: str = "",
+    db_path: Path = DB_PATH,
+) -> int:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO free_resources (title, res_type, file_id, url, description, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                RETURNING id
+                """,
+                (title, res_type, file_id, url, description, now),
+            )
+            return cur.fetchone()[0]
+        cur = conn.execute(
+            """
+            INSERT INTO free_resources (title, res_type, file_id, url, description, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (title, res_type, file_id, url, description, now),
+        )
+        return cur.lastrowid
+
+
+def delete_free_resource(res_id: int, db_path: Path = DB_PATH) -> None:
+    with get_conn(db_path) as conn:
+        conn.execute("DELETE FROM free_resources WHERE id = ?", (res_id,))

@@ -68,6 +68,7 @@ CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 
 # Conversation states for Admin Payment & Stock Settings
 SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = range(20, 26)
+FREE_TITLE, FREE_CONTENT = range(30, 32)
 
 BTN_SHOP = "🛍️ មើលទំនិញ"
 BTN_CART = "🛒 កន្ត្រកទំនិញ"
@@ -125,6 +126,7 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
 
     rows = [
         [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
+        [InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free)", callback_data="free:list", style="primary")],
         [
             InlineKeyboardButton(cart_label, callback_data="cart:view", style="primary"),
             InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine", style="primary"),
@@ -689,6 +691,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("🏦 កែលេខគណនី", callback_data="admin:set_pay", style="primary"),
             ],
             [InlineKeyboardButton("🌟 ដាក់រូប Banner ស្វាគមន៍", callback_data="admin:set_banner", style="primary")],
+            [InlineKeyboardButton("🎁 គ្រប់គ្រងបន្ទប់ Free (Link/File/Video)", callback_data="admin:free_menu", style="success")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
     )
@@ -731,6 +734,192 @@ async def admin_set_banner_save(update: Update, context: ContextTypes.DEFAULT_TY
         "✅ បានរក្សាទុក Banner ស្វាគមន៍ដោយជោគជ័យ!",
         reply_markup=main_menu_keyboard(update.effective_user.id),
     )
+    return ConversationHandler.END
+
+
+# ---------------------------------------------------------------------------
+# Free Resources Room (Links, Videos, Files, Photos)
+# ---------------------------------------------------------------------------
+
+_FREE_ICONS = {
+    "link": "🔗",
+    "video": "🎬",
+    "document": "📄",
+    "photo": "🖼️",
+    "text": "📝",
+}
+
+
+async def show_free_resources(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.get_free_resources()
+    rows = [
+        [
+            InlineKeyboardButton(
+                f"{_FREE_ICONS.get(r['res_type'], '📦')} {r['title']}",
+                callback_data=f"free:view:{r['id']}",
+                style="primary",
+            )
+        ]
+        for r in items
+    ]
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
+    msg = (
+        "🎁 <b>ឯកសារ & វីដេអូឥតគិតថ្លៃ</b>\n"
+        "សូមចុចលើមុខងារណាមួយខាងក្រោមដើម្បីមើល ឬទាញយកដោយសេរី៖"
+        if items
+        else "🎁 <b>ឯកសារ & វីដេអូឥតគិតថ្លៃ</b>\n\nមិនទាន់មានឯកសារ ឬ Link នៅឡើយទេ។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_free_resource_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, res_id: int
+) -> None:
+    r = db.get_free_resource(res_id)
+    back_kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")]]
+    )
+    if not r:
+        await send_or_edit(update, "រកមិនឃើញទិន្នន័យនេះទេ។", reply_markup=back_kb)
+        return
+
+    caption = f"🎁 <b>{r['title']}</b>"
+    if r.get("description"):
+        caption += f"\n\n{r['description']}"
+
+    query = update.callback_query
+    chat = update.effective_chat
+    if r["res_type"] in ("video", "document", "photo") and r.get("file_id") and chat:
+        if query and query.message:
+            await _safe_delete(query.message)
+        if r["res_type"] == "video":
+            sent = await chat.send_video(
+                video=r["file_id"], caption=caption, reply_markup=back_kb, parse_mode="HTML"
+            )
+        elif r["res_type"] == "document":
+            sent = await chat.send_document(
+                document=r["file_id"], caption=caption, reply_markup=back_kb, parse_mode="HTML"
+            )
+        else:
+            sent = await chat.send_photo(
+                photo=r["file_id"], caption=caption, reply_markup=back_kb, parse_mode="HTML"
+            )
+        _LAST_BOT_MSG[chat.id] = sent.message_id
+        return
+
+    if r["res_type"] == "link" and r.get("url"):
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🔗 បើក Link / Download", url=r["url"], style="success")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")],
+            ]
+        )
+        await send_or_edit(update, caption, reply_markup=kb)
+        return
+
+    await send_or_edit(update, caption, reply_markup=back_kb)
+
+
+async def show_admin_free_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.get_free_resources()
+    rows = [
+        [
+            InlineKeyboardButton(
+                "➕ បន្ថែម (Link / Video / File / Photo)",
+                callback_data="admin:free_add",
+                style="success",
+            )
+        ]
+    ]
+    for r in items:
+        icon = _FREE_ICONS.get(r["res_type"], "📦")
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"🗑️ លុប៖ {icon} {r['title']}",
+                    callback_data=f"admin:free_del:{r['id']}",
+                    style="danger",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    msg = (
+        "🎁 <b>គ្រប់គ្រងបន្ទប់ Free (Link / Video / File)</b>\n"
+        "ចុច <b>➕ បន្ថែម</b> ដើម្បីដាក់ឯកសារថ្មី ឬចុច <b>🗑️ លុប</b> ដើម្បីដកចេញ៖"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def admin_free_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    await send_or_edit(
+        update,
+        "🎁 <b>បន្ថែមទិន្នន័យចូលបន្ទប់ Free (ជំហាន ១/២)</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ចំណងជើង</b> (ឧទាហរណ៍៖ <code>កម្មវិធី Unlock</code> ឬ <code>វីដេអូរបៀបប្រើ</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")]]
+        ),
+    )
+    return FREE_TITLE
+
+
+async def admin_free_add_title(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    title = update.message.text.strip()
+    if not title:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំណងជើង៖")
+        return FREE_TITLE
+    context.user_data["free_title"] = title
+    await update.message.reply_text(
+        f"📌 ចំណងជើង៖ <b>{title}</b>\n\n"
+        "<b>(ជំហាន ២/២)</b> សូមផ្ញើ <b>Link (https://...)</b>, <b>វីដេអូ</b>, <b>ឯកសារ (File/APK/ZIP/PDF)</b>, <b>រូបភាព</b>, ឬ <b>អក្សរ</b> មកទីនេះ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")]]
+        ),
+        parse_mode="HTML",
+    )
+    return FREE_CONTENT
+
+
+async def admin_free_add_content(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    msg = update.message
+    title = context.user_data.pop("free_title", "ឯកសារ")
+    caption = (msg.caption or "").strip()
+
+    if msg.video:
+        db.add_free_resource(title, "video", file_id=msg.video.file_id, description=caption)
+    elif msg.document:
+        db.add_free_resource(title, "document", file_id=msg.document.file_id, description=caption)
+    elif msg.photo:
+        db.add_free_resource(title, "photo", file_id=msg.photo[-1].file_id, description=caption)
+    elif msg.animation:
+        db.add_free_resource(title, "video", file_id=msg.animation.file_id, description=caption)
+    elif msg.text:
+        txt = msg.text.strip()
+        if txt.startswith("http://") or txt.startswith("https://"):
+            db.add_free_resource(title, "link", url=txt)
+        else:
+            db.add_free_resource(title, "text", description=txt)
+    else:
+        await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, រូបភាព, ឬអក្សរ៖")
+        context.user_data["free_title"] = title
+        return FREE_CONTENT
+
+    await msg.reply_text(
+        f"✅ បានបន្ថែម <b>{title}</b> ចូលបន្ទប់ Free រួចរាល់!",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🎁 ត្រឡប់ទៅបន្ទប់ Free", callback_data="admin:free_menu", style="success")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+async def admin_free_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    context.user_data.pop("free_title", None)
+    await show_admin_free_menu(update, context)
     return ConversationHandler.END
 
 
@@ -1437,6 +1626,11 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await show_cart(update, context)
     elif data == "orders:mine":
         await show_my_orders(update, context)
+    elif data == "free:list":
+        await show_free_resources(update, context)
+    elif data.startswith("free:view:"):
+        res_id = int(data.split("free:view:", 1)[1])
+        await show_free_resource_detail(update, context, res_id)
     elif data.startswith("admin:"):
         if not is_admin(user_id):
             await query.answer("⛔ សម្រាប់តែ Admin ប៉ុណ្ណោះ!", show_alert=True)
@@ -1473,6 +1667,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await show_admin_products(update, context)
         elif data == "admin:orders":
             await show_admin_orders(update, context)
+        elif data == "admin:free_menu":
+            await show_admin_free_menu(update, context)
+        elif data.startswith("admin:free_del:"):
+            res_id = int(data.split("admin:free_del:", 1)[1])
+            db.delete_free_resource(res_id)
+            await query.answer("🗑️ បានលុបរួចរាល់!", show_alert=False)
+            await show_admin_free_menu(update, context)
         elif data.startswith("admin:ord_status:"):
             _, _, ord_id_str, new_status = data.split(":")
             ord_id = int(ord_id_str)
@@ -1597,7 +1798,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|admin:menu|admin:list_prod|admin:orders)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|admin:menu|admin:list_prod|admin:orders|admin:free_menu)",
         ),
     ]
 
@@ -1668,6 +1869,25 @@ def main() -> None:
         allow_reentry=True,
     )
 
+    free_add_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_free_add_start, pattern="^admin:free_add$")],
+        states={
+            FREE_TITLE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_add_title),
+                CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
+            ],
+            FREE_CONTENT: [
+                MessageHandler(
+                    filters.TEXT | filters.VIDEO | filters.Document.ALL | filters.PHOTO | filters.ANIMATION,
+                    admin_free_add_content,
+                ),
+                CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
     set_pay_conv = ConversationHandler(
         entry_points=[CallbackQueryHandler(admin_set_pay_start, pattern="^admin:set_pay$")],
         states={
@@ -1704,6 +1924,7 @@ def main() -> None:
     app.add_handler(add_prod_conv)
     app.add_handler(set_qr_conv)
     app.add_handler(set_banner_conv)
+    app.add_handler(free_add_conv)
     app.add_handler(set_pay_conv)
     app.add_handler(edit_stock_conv)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
