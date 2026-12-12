@@ -858,7 +858,7 @@ async def show_free_resource_detail(
             if item["type"] == "link":
                 lbl = "🔗 <b>Link</b>" if total == 1 else f"🔗 <b>Link {idx + 1}</b>"
                 body = f"{lbl}៖ {note}" if note else lbl
-                msg_text = f"{caption}\n\n{body}" if is_first else body
+                msg_text = body
                 btn_lbl = "🔗 បើក Link / Download" if total == 1 else f"🔗 Link {idx + 1}"
                 btn_rows = [[InlineKeyboardButton(btn_lbl, url=item["url"], style="success")]]
                 if is_last:
