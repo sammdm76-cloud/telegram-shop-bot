@@ -69,7 +69,7 @@ CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 
 # Conversation states for Admin Payment & Stock Settings
 SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = range(20, 26)
-FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK = range(30, 35)
+FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK, FREE_EDIT_DESC = range(30, 36)
 
 BTN_SHOP = "🛍️ មើលទំនិញ"
 BTN_CART = "🛒 កន្ត្រកទំនិញ"
@@ -871,13 +871,15 @@ async def show_admin_free_detail(
         await show_admin_free_menu(update, context)
         return
     icon = _FREE_ICONS.get(r["res_type"], "📦")
-    extra = r.get("url") or r.get("description") or "<i>(ឯកសារ / វីដេអូ)</i>"
+    extra = r.get("url") or "<i>(ឯកសារ / វីដេអូ)</i>"
+    desc_txt = r.get("description") or "<i>(មិនទាន់មាន)</i>"
     text = (
         f"{notice}"
         f"🎁 <b>កែសម្រួលបន្ទប់ Free</b>\n"
         f"📌 ចំណងជើង៖ <b>{r['title']}</b>\n"
         f"📂 ប្រភេទ៖ {icon} <b>{r['res_type']}</b>\n"
-        f"📝 ព័ត៌មាន៖ {extra}\n\n"
+        f"🔗 ទិន្នន័យ៖ {extra}\n"
+        f"📝 ខ្លឹមសារ៖ {desc_txt}\n\n"
         "សូមជ្រើសរើសមុខងារខាងក្រោម៖"
     )
     rows = [
@@ -890,6 +892,13 @@ async def show_admin_free_detail(
                 callback_data=f"admin:free_edit_content:{res_id}",
                 style="primary",
             ),
+        ],
+        [
+            InlineKeyboardButton(
+                "📝 កែ / សរសេរខ្លឹមសារ",
+                callback_data=f"admin:free_edit_desc:{res_id}",
+                style="primary",
+            )
         ],
     ]
     if r["res_type"] == "link":
@@ -977,8 +986,44 @@ async def admin_free_edit_content_start(update: Update, context: ContextTypes.DE
 def _parse_free_text(txt: str) -> tuple[str, str | None, str]:
     urls = re.findall(r"https?://\S+", txt)
     if urls:
-        return "link", "\n".join(urls), ""
+        desc_text = re.sub(r"https?://\S+", "", txt).strip()
+        desc_lines = [line.strip() for line in desc_text.splitlines() if line.strip()]
+        return "link", "\n".join(urls), "\n".join(desc_lines)
     return "text", None, txt
+
+
+async def admin_free_edit_desc_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    res_id = int(query.data.split("admin:free_edit_desc:", 1)[1])
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return ConversationHandler.END
+    context.user_data["free_edit_id"] = res_id
+    await send_or_edit(
+        update,
+        f"📝 <b>សរសេរ / កែខ្លឹមសារ៖ {r['title']}</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ព័ត៌មាន ឬការណែនាំ</b> ដែលអ្នកចង់បង្ហាញដល់ភ្ញៀវ (ឧទាហរណ៍៖ Password, របៀបប្រើ...)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_detail:{res_id}")]]
+        ),
+    )
+    return FREE_EDIT_DESC
+
+
+async def admin_free_edit_desc_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.get("free_edit_id")
+    if not res_id:
+        return ConversationHandler.END
+    desc = (update.message.text or "").strip()
+    with db.get_conn() as conn:
+        conn.execute("UPDATE free_resources SET description = ? WHERE id = ?", (desc, res_id))
+    context.user_data.pop("free_edit_id", None)
+    await show_admin_free_detail(update, context, res_id, notice="✅ បានរក្សាទុកខ្លឹមសាររួចរាល់!\n\n")
+    return ConversationHandler.END
 
 
 async def admin_free_add_link_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -2090,6 +2135,7 @@ def main() -> None:
             CallbackQueryHandler(admin_free_edit_title_start, pattern="^admin:free_edit_title:"),
             CallbackQueryHandler(admin_free_edit_content_start, pattern="^admin:free_edit_content:"),
             CallbackQueryHandler(admin_free_add_link_start, pattern="^admin:free_add_link:"),
+            CallbackQueryHandler(admin_free_edit_desc_start, pattern="^admin:free_edit_desc:"),
         ],
         states={
             FREE_TITLE: [
@@ -2114,6 +2160,9 @@ def main() -> None:
             ],
             FREE_ADD_LINK: [
                 MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_add_link_save),
+            ],
+            FREE_EDIT_DESC: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_edit_desc_save),
             ],
         },
         fallbacks=common_fallbacks,
