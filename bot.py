@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from dotenv import load_dotenv
@@ -68,7 +69,7 @@ CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 
 # Conversation states for Admin Payment & Stock Settings
 SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = range(20, 26)
-FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT = range(30, 34)
+FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK = range(30, 35)
 
 BTN_SHOP = "🛍️ មើលទំនិញ"
 BTN_CART = "🛒 កន្ត្រកទំនិញ"
@@ -808,13 +809,25 @@ async def show_free_resource_detail(
         return
 
     if r["res_type"] == "link" and r.get("url"):
-        kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("🔗 បើក Link / Download", url=r["url"], style="success")],
-                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")],
-            ]
-        )
-        await send_or_edit(update, caption, reply_markup=kb)
+        urls = [u.strip() for u in r["url"].splitlines() if u.strip()]
+        btn_rows = []
+        if len(urls) == 1:
+            btn_rows.append(
+                [InlineKeyboardButton("🔗 បើក Link / Download", url=urls[0], style="success")]
+            )
+        else:
+            for i in range(0, len(urls), 2):
+                pair = urls[i : i + 2]
+                btn_rows.append(
+                    [
+                        InlineKeyboardButton(
+                            f"🔗 Link {i + j + 1}", url=u, style="success"
+                        )
+                        for j, u in enumerate(pair)
+                    ]
+                )
+        btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")])
+        await send_or_edit(update, caption, reply_markup=InlineKeyboardMarkup(btn_rows))
         return
 
     await send_or_edit(update, caption, reply_markup=back_kb)
@@ -867,22 +880,31 @@ async def show_admin_free_detail(
         f"📝 ព័ត៌មាន៖ {extra}\n\n"
         "សូមជ្រើសរើសមុខងារខាងក្រោម៖"
     )
-    kb = InlineKeyboardMarkup(
+    rows = [
         [
+            InlineKeyboardButton(
+                "✏️ កែចំណងជើង", callback_data=f"admin:free_edit_title:{res_id}", style="primary"
+            ),
+            InlineKeyboardButton(
+                "📦 កែ Link / File / វីដេអូ",
+                callback_data=f"admin:free_edit_content:{res_id}",
+                style="primary",
+            ),
+        ],
+    ]
+    if r["res_type"] == "link":
+        rows.append(
             [
                 InlineKeyboardButton(
-                    "✏️ កែចំណងជើង", callback_data=f"admin:free_edit_title:{res_id}", style="primary"
-                ),
-                InlineKeyboardButton(
-                    "📦 កែ Link / File / វីដេអូ",
-                    callback_data=f"admin:free_edit_content:{res_id}",
-                    style="primary",
-                ),
-            ],
-            [InlineKeyboardButton("🗑️ លុបចេញ", callback_data=f"admin:free_del:{res_id}", style="danger")],
-            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")],
-        ]
-    )
+                    "➕ បន្ថែម Link ទៀត",
+                    callback_data=f"admin:free_add_link:{res_id}",
+                    style="success",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🗑️ លុបចេញ", callback_data=f"admin:free_del:{res_id}", style="danger")])
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")])
+    kb = InlineKeyboardMarkup(rows)
     if update.callback_query:
         await send_or_edit(update, text, reply_markup=kb)
     elif update.effective_chat:
@@ -952,6 +974,60 @@ async def admin_free_edit_content_start(update: Update, context: ContextTypes.DE
     return FREE_EDIT_CONTENT
 
 
+def _parse_free_text(txt: str) -> tuple[str, str | None, str]:
+    urls = re.findall(r"https?://\S+", txt)
+    if urls:
+        return "link", "\n".join(urls), ""
+    return "text", None, txt
+
+
+async def admin_free_add_link_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    res_id = int(query.data.split("admin:free_add_link:", 1)[1])
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return ConversationHandler.END
+    context.user_data["free_edit_id"] = res_id
+    await send_or_edit(
+        update,
+        f"🔗 <b>បន្ថែម Link ទៀតក្នុង៖ {r['title']}</b>\n\n"
+        "សូមផ្ញើ Link ថ្មី (https://...) មកទីនេះ (អាចផ្ញើច្រើន Link ក្នុងសារតែមួយក៏បាន)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_detail:{res_id}")]]
+        ),
+    )
+    return FREE_ADD_LINK
+
+
+async def admin_free_add_link_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.get("free_edit_id")
+    if not res_id:
+        return ConversationHandler.END
+    txt = (update.message.text or "").strip()
+    new_urls = re.findall(r"https?://\S+", txt)
+    if not new_urls:
+        await update.message.reply_text("⚠️ សូមផ្ញើ Link ដែលផ្តើមដោយ https:// ឬ http:// ៖")
+        return FREE_ADD_LINK
+    r = db.get_free_resource(res_id)
+    existing = [u.strip() for u in (r.get("url") or "").splitlines() if u.strip()] if r else []
+    combined = "\n".join(existing + new_urls)
+    if hasattr(db, "update_free_resource_content"):
+        db.update_free_resource_content(res_id, "link", file_id=None, url=combined, description="")
+    else:
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE free_resources SET res_type = ?, file_id = ?, url = ?, description = ? WHERE id = ?",
+                ("link", None, combined, "", res_id),
+            )
+    context.user_data.pop("free_edit_id", None)
+    await show_admin_free_detail(update, context, res_id, notice="✅ បានបន្ថែម Link ថ្មីរួចរាល់!\n\n")
+    return ConversationHandler.END
+
+
 async def admin_free_edit_content_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     res_id = context.user_data.get("free_edit_id")
     if not res_id:
@@ -971,11 +1047,7 @@ async def admin_free_edit_content_save(update: Update, context: ContextTypes.DEF
     elif msg.animation:
         res_type, file_id = "video", msg.animation.file_id
     elif msg.text:
-        txt = msg.text.strip()
-        if txt.startswith("http://") or txt.startswith("https://"):
-            res_type, url, description = "link", txt, ""
-        else:
-            res_type, description = "text", txt
+        res_type, url, description = _parse_free_text(msg.text.strip())
     else:
         await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, រូបភាព, ឬអក្សរ៖")
         return FREE_EDIT_CONTENT
@@ -1039,11 +1111,8 @@ async def admin_free_add_content(update: Update, context: ContextTypes.DEFAULT_T
     elif msg.animation:
         db.add_free_resource(title, "video", file_id=msg.animation.file_id, description=caption)
     elif msg.text:
-        txt = msg.text.strip()
-        if txt.startswith("http://") or txt.startswith("https://"):
-            db.add_free_resource(title, "link", url=txt)
-        else:
-            db.add_free_resource(title, "text", description=txt)
+        res_type, url, description = _parse_free_text(msg.text.strip())
+        db.add_free_resource(title, res_type, url=url, description=description)
     else:
         await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, រូបភាព, ឬអក្សរ៖")
         context.user_data["free_title"] = title
@@ -2020,6 +2089,7 @@ def main() -> None:
             CallbackQueryHandler(admin_free_add_start, pattern="^admin:free_add$"),
             CallbackQueryHandler(admin_free_edit_title_start, pattern="^admin:free_edit_title:"),
             CallbackQueryHandler(admin_free_edit_content_start, pattern="^admin:free_edit_content:"),
+            CallbackQueryHandler(admin_free_add_link_start, pattern="^admin:free_add_link:"),
         ],
         states={
             FREE_TITLE: [
@@ -2041,6 +2111,9 @@ def main() -> None:
                     filters.TEXT | filters.VIDEO | filters.Document.ALL | filters.PHOTO | filters.ANIMATION,
                     admin_free_edit_content_save,
                 ),
+            ],
+            FREE_ADD_LINK: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_add_link_save),
             ],
         },
         fallbacks=common_fallbacks,
