@@ -803,9 +803,7 @@ async def show_free_resource_detail(
         await send_or_edit(update, "រកមិនឃើញទិន្នន័យនេះទេ។", reply_markup=back_kb)
         return
 
-    caption = f"🎁 <b>{r['title']}</b>"
-    if r.get("description"):
-        caption += f"\n\n{r['description']}"
+    caption = (r.get("description") or "").strip()
 
     query = update.callback_query
     chat = update.effective_chat
@@ -814,15 +812,15 @@ async def show_free_resource_detail(
             await _safe_delete(query.message)
         if r["res_type"] == "video":
             sent = await chat.send_video(
-                video=r["file_id"], caption=caption, reply_markup=back_kb, parse_mode="HTML"
+                video=r["file_id"], caption=caption or None, reply_markup=back_kb, parse_mode="HTML"
             )
         elif r["res_type"] == "document":
             sent = await chat.send_document(
-                document=r["file_id"], caption=caption, reply_markup=back_kb, parse_mode="HTML"
+                document=r["file_id"], caption=caption or None, reply_markup=back_kb, parse_mode="HTML"
             )
         else:
             sent = await chat.send_photo(
-                photo=r["file_id"], caption=caption, reply_markup=back_kb, parse_mode="HTML"
+                photo=r["file_id"], caption=caption or None, reply_markup=back_kb, parse_mode="HTML"
             )
         _LAST_BOT_MSG[chat.id] = sent.message_id
         return
@@ -839,7 +837,7 @@ async def show_free_resource_detail(
             or (a.get("type") in ("video", "document", "photo") and a.get("file_id"))
         ]
         if not valid_items:
-            await send_or_edit(update, caption, reply_markup=back_kb)
+            await send_or_edit(update, caption or "📭", reply_markup=back_kb)
             return
 
         if not chat:
@@ -869,10 +867,7 @@ async def show_free_resource_detail(
                     parse_mode="HTML",
                 )
             else:
-                if is_first:
-                    m_cap = f"{caption}\n\n{note}" if note else caption
-                else:
-                    m_cap = note or None
+                m_cap = note or None
                 m_kb = back_kb if is_last else None
                 if item["type"] == "video":
                     sent = await chat.send_video(
@@ -912,10 +907,10 @@ async def show_free_resource_detail(
                     ]
                 )
         btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")])
-        await send_or_edit(update, caption, reply_markup=InlineKeyboardMarkup(btn_rows))
+        await send_or_edit(update, caption or "🔗", reply_markup=InlineKeyboardMarkup(btn_rows))
         return
 
-    await send_or_edit(update, caption, reply_markup=back_kb)
+    await send_or_edit(update, caption or "📝", reply_markup=back_kb)
 
 
 async def show_admin_free_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
