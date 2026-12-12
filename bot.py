@@ -126,7 +126,7 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
 
     rows = [
         [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
-        [InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free)", callback_data="free:list", style="primary")],
+        [InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free+Paid)", callback_data="free:list", style="primary")],
         [
             InlineKeyboardButton(cart_label, callback_data="cart:view", style="primary"),
             InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine", style="primary"),
