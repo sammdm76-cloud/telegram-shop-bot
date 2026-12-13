@@ -71,6 +71,9 @@ CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 # Conversation states for Admin Payment & Stock Settings
 SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = range(20, 26)
 FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK, FREE_EDIT_DESC, FREE_DESC, FREE_ITEM_INFO, FREE_IEDIT_VAL, FREE_IEDIT_NOTE, FREE_BADD_VAL, FREE_BADD_NOTE = range(30, 42)
+SET_STOCK_MSG = 42
+
+DEFAULT_STOCK_LIMIT_MSG = "⚠️ សូមអភ័យទោស! ទំនិញ {name} នៅសល់ក្នុងស្តុកតែ {stock} ប៉ុណ្ណោះ។"
 
 BTN_SHOP = "🛍️ មើលទំនិញ"
 BTN_CART = "🛒 កន្ត្រកទំនិញ"
@@ -101,6 +104,21 @@ def get_payment_info() -> str:
 
 def get_qr_file_id() -> str | None:
     return db.get_setting("payment_qr_file_id")
+
+
+def get_stock_limit_msg(product: dict) -> str:
+    tpl = db.get_setting("stock_limit_msg", DEFAULT_STOCK_LIMIT_MSG) or DEFAULT_STOCK_LIMIT_MSG
+    return (
+        tpl.replace("{name}", str(product.get("name", "")))
+        .replace("{stock}", str(product.get("stock", 0)))
+    )
+
+
+def _get_cart_qty(user_id: int, prod_id: int) -> int:
+    for item in db.get_cart(user_id):
+        if item["product_id"] == prod_id:
+            return int(item["quantity"])
+    return 0
 
 
 def start_reply_keyboard() -> ReplyKeyboardMarkup:
@@ -519,11 +537,22 @@ async def show_shop_info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 async def checkout_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
-    await query.answer()
     cart = db.get_cart(update.effective_user.id)
     if not cart:
+        await query.answer()
         await show_cart(update, context)
         return ConversationHandler.END
+
+    for item in cart:
+        if item["stock"] <= 0 or item["quantity"] > item["stock"]:
+            await query.answer(
+                get_stock_limit_msg({"name": item["name"], "stock": item["stock"]}),
+                show_alert=True,
+            )
+            await show_cart(update, context)
+            return ConversationHandler.END
+
+    await query.answer()
 
     await send_or_edit(
         update,
@@ -709,12 +738,49 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("🖼️ ដាក់រូប QR ធនាគារ", callback_data="admin:set_qr", style="primary"),
                 InlineKeyboardButton("🏦 កែលេខគណនី", callback_data="admin:set_pay", style="primary"),
             ],
-            [InlineKeyboardButton("🌟 ដាក់រូប Banner ស្វាគមន៍", callback_data="admin:set_banner", style="primary")],
+            [
+                InlineKeyboardButton("🌟 ដាក់រូប Banner ស្វាគមន៍", callback_data="admin:set_banner", style="primary"),
+                InlineKeyboardButton("🔔 សារជូនដំណឹងស្តុក", callback_data="admin:set_stock_msg", style="primary"),
+            ],
             [InlineKeyboardButton("🎁 គ្រប់គ្រងបន្ទប់ Free (Link/File/Video)", callback_data="admin:free_menu", style="success")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
     )
     await send_or_edit(update, "🔧 <b>ផ្ទាំងគ្រប់គ្រងហាង (Admin Panel)</b>", reply_markup=kb)
+
+
+async def admin_set_stock_msg_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    current = db.get_setting("stock_limit_msg", DEFAULT_STOCK_LIMIT_MSG) or DEFAULT_STOCK_LIMIT_MSG
+    await send_or_edit(
+        update,
+        "🔔 <b>កែសារជូនដំណឹង (ពេលភ្ញៀវចុចលើសស្តុក)</b>\n\n"
+        f"សារបច្ចុប្បន្ន៖\n<code>{current}</code>\n\n"
+        "សូមវាយបញ្ចូល <b>សារជូនដំណឹងថ្មី</b> មកទីនេះ៖\n"
+        "<i>(អាចប្រើ <code>{name}</code> សម្រាប់ឈ្មោះទំនិញ និង <code>{stock}</code> សម្រាប់ចំនួនស្តុក ឬវាយអក្សរធម្មតាក៏បាន)</i>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")]]
+        ),
+    )
+    return SET_STOCK_MSG
+
+
+async def admin_set_stock_msg_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    new_msg = (update.message.text or "").strip()
+    if not new_msg:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលសារជូនដំណឹង៖")
+        return SET_STOCK_MSG
+    db.set_setting("stock_limit_msg", new_msg)
+    await update.message.reply_text(
+        f"✅ បានរក្សាទុកសារជូនដំណឹងថ្មីរួចរាល់!\n\n<code>{new_msg}</code>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
 
 
 async def admin_set_banner_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -2365,8 +2431,9 @@ async def admin_skip_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
     data = query.data
+    if not data.startswith(("cart:add:", "cart:inc:")):
+        await query.answer()
     user_id = update.effective_user.id
 
     if data == "menu:home":
@@ -2392,12 +2459,27 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await show_cart(update, context)
     elif data.startswith("cart:add:"):
         prod_id = int(data.split("cart:add:", 1)[1])
+        p = db.get_product(prod_id)
+        if not p or p["stock"] <= 0:
+            await query.answer("😔 ទំនិញនេះអស់ស្តុកហើយ!", show_alert=True)
+            return
+        if _get_cart_qty(user_id, prod_id) >= p["stock"]:
+            await query.answer(get_stock_limit_msg(p), show_alert=True)
+            return
         db.add_to_cart(user_id, prod_id, 1)
         await query.answer("✅ បានដាក់ចូលកន្ត្រក!", show_alert=False)
         await show_cart(update, context)
     elif data.startswith("cart:inc:"):
         prod_id = int(data.split("cart:inc:", 1)[1])
+        p = db.get_product(prod_id)
+        if not p or p["stock"] <= 0:
+            await query.answer("😔 ទំនិញនេះអស់ស្តុកហើយ!", show_alert=True)
+            return
+        if _get_cart_qty(user_id, prod_id) >= p["stock"]:
+            await query.answer(get_stock_limit_msg(p), show_alert=True)
+            return
         db.update_cart_qty(user_id, prod_id, 1)
+        await query.answer()
         await show_cart(update, context)
     elif data.startswith("cart:dec:"):
         prod_id = int(data.split("cart:dec:", 1)[1])
@@ -2757,6 +2839,15 @@ def main() -> None:
         allow_reentry=True,
     )
 
+    set_stock_msg_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_stock_msg_start, pattern="^admin:set_stock_msg$")],
+        states={
+            SET_STOCK_MSG: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_set_stock_msg_save)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
     edit_stock_conv = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(admin_edit_field_start, pattern="^admin:edit_field:"),
@@ -2786,6 +2877,7 @@ def main() -> None:
     app.add_handler(set_banner_conv)
     app.add_handler(free_add_conv)
     app.add_handler(set_pay_conv)
+    app.add_handler(set_stock_msg_conv)
     app.add_handler(edit_stock_conv)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(CallbackQueryHandler(callback_router))
