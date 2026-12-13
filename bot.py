@@ -72,6 +72,7 @@ CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
 SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = range(20, 26)
 FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK, FREE_EDIT_DESC, FREE_DESC, FREE_ITEM_INFO, FREE_IEDIT_VAL, FREE_IEDIT_NOTE, FREE_BADD_VAL, FREE_BADD_NOTE = range(30, 42)
 SET_STOCK_MSG = 42
+SET_SHOP_NOTICE, BROADCAST_MSG = range(43, 45)
 
 DEFAULT_STOCK_LIMIT_MSG = "⚠️ សូមអភ័យទោស! ទំនិញ {name} នៅសល់ក្នុងស្តុកតែ {stock} ប៉ុណ្ណោះ។"
 
@@ -245,12 +246,26 @@ async def send_or_edit(
 # ---------------------------------------------------------------------------
 
 
+def _record_user_safe(user: object) -> None:
+    if not user:
+        return
+    try:
+        if hasattr(db, "record_user"):
+            db.record_user(user.id, getattr(user, "first_name", "") or "")  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
+    _record_user_safe(user)
     banner_id = db.get_setting("welcome_banner_file_id")
+    shop_notice = (db.get_setting("shop_notice", "") or "").strip()
+    notice_block = f"📢 <b>ដំណឹង៖</b> {shop_notice}\n━━━━━━━━━━━━━━━━━━━━\n" if shop_notice else ""
     welcome_caption = (
         f"✨ <b>សូមស្វាគមន៍, {user.first_name}!</b> 👋\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
+        f"{notice_block}"
         "📱 ទិញទំនិញងាយស្រួល រហ័ស និងទំនុកចិត្តខ្ពស់\n"
         "👇 សូមជ្រើសរើសមុខងារខាងក្រោម៖"
     )
@@ -445,6 +460,7 @@ async def show_product_detail(
 
 async def show_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user_id = update.effective_user.id
+    _record_user_safe(update.effective_user)
     items = db.get_cart(user_id)
     if not items:
         kb = InlineKeyboardMarkup(
@@ -495,6 +511,7 @@ async def show_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def show_my_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user_id = update.effective_user.id
+    _record_user_safe(update.effective_user)
     orders = db.get_user_orders(user_id)
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")]])
     if not orders:
@@ -713,6 +730,7 @@ async def checkout_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if update.callback_query:
         await update.callback_query.answer()
     user_id = update.effective_user.id
+    _record_user_safe(update.effective_user)
     await send_or_edit(
         update,
         "❌ បានបោះបង់ការកម្ម៉ង់។",
@@ -742,6 +760,10 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("🌟 ដាក់រូប Banner ស្វាគមន៍", callback_data="admin:set_banner", style="primary"),
                 InlineKeyboardButton("🔔 សារជូនដំណឹងស្តុក", callback_data="admin:set_stock_msg", style="primary"),
             ],
+            [
+                InlineKeyboardButton("📌 ដាក់សារលើទំព័រដើម", callback_data="admin:set_notice", style="primary"),
+                InlineKeyboardButton("📢 ផ្ញើដំណឹងទៅភ្ញៀវ", callback_data="admin:broadcast", style="success"),
+            ],
             [InlineKeyboardButton("🎁 គ្រប់គ្រងបន្ទប់ Free (Link/File/Video)", callback_data="admin:free_menu", style="success")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
@@ -767,11 +789,219 @@ async def admin_set_stock_msg_start(update: Update, context: ContextTypes.DEFAUL
     return SET_STOCK_MSG
 
 
+async def admin_set_notice_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    current = (db.get_setting("shop_notice", "") or "").strip() or "(មិនទាន់មាន)"
+    await send_or_edit(
+        update,
+        "📌 <b>ដាក់សារជូនដំណឹងលើទំព័រដើម (/start)</b>\n\n"
+        f"បច្ចុប្បន្ន៖ <code>{current}</code>\n\n"
+        "សូមវាយបញ្ចូល <b>សារជូនដំណឹង</b> (ឧ. <code>🔴 ហាងបិទសម្រាកថ្ងៃនេះ</code> ឬ <code>🆕 ទើបចូលស្តុក iPhone ថ្មី!</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🗑️ លុបសារលើទំព័រដើម", callback_data="admin:clear_notice", style="danger")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")],
+            ]
+        ),
+    )
+    return SET_SHOP_NOTICE
+
+
+async def admin_set_notice_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        db.set_setting("shop_notice", "")
+        await send_or_edit(
+            update,
+            "🗑️ បានលុបសារជូនដំណឹងលើទំព័រដើមរួចរាល់!",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+            ),
+        )
+        return ConversationHandler.END
+
+    notice = (update.message.text or "").strip()
+    db.set_setting("shop_notice", notice)
+    await update.message.reply_text(
+        f"✅ បានដាក់សារជូនដំណឹងលើទំព័រដើមរួចរាល់!\n\n📢 {notice}",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+async def admin_broadcast_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+    await send_or_edit(
+        update,
+        "📢 <b>ផ្ញើសារជូនដំណឹងទៅភ្ញៀវទាំងអស់ (Broadcast)</b>\n"
+        f"👥 ចំនួនភ្ញៀវក្នុងប្រព័ន្ធ៖ <b>{len(user_ids)}</b> នាក់\n\n"
+        "សូមផ្ញើ <b>អក្សរ</b>, <b>រូបភាព</b>, ឬ <b>វីដេអូ</b> (អាចដាក់អក្សរ Caption ភ្ជាប់មកជាមួយ) ដែលអ្នកចង់ផ្ញើជូនភ្ញៀវ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger")]]
+        ),
+    )
+    return BROADCAST_MSG
+
+
+async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    msg = update.message
+    user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+    sent_ok = 0
+    for uid in user_ids:
+        try:
+            if msg.photo:
+                await context.bot.send_photo(
+                    chat_id=uid,
+                    photo=msg.photo[-1].file_id,
+                    caption=msg.caption or "",
+                    parse_mode="HTML",
+                )
+            elif msg.video:
+                await context.bot.send_video(
+                    chat_id=uid,
+                    video=msg.video.file_id,
+                    caption=msg.caption or "",
+                    parse_mode="HTML",
+                )
+            elif msg.text:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=f"📢 <b>ដំណឹងពី {SHOP_NAME}</b>\n\n{msg.text}",
+                    parse_mode="HTML",
+                )
+            else:
+                continue
+            sent_ok += 1
+        except Exception:
+            pass
+
+    await msg.reply_text(
+        f"✅ បានផ្ញើសារជូនដំណឹងទៅកាន់ភ្ញៀវចំនួន <b>{sent_ok}/{len(user_ids)}</b> នាក់រួចរាល់!",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
 async def admin_set_stock_msg_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     new_msg = (update.message.text or "").strip()
     if not new_msg:
         await update.message.reply_text("⚠️ សូមវាយបញ្ចូលសារជូនដំណឹង៖")
         return SET_STOCK_MSG
+
+
+async def admin_set_notice_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    current = (db.get_setting("shop_notice", "") or "").strip() or "(មិនទាន់មាន)"
+    await send_or_edit(
+        update,
+        "📌 <b>ដាក់សារជូនដំណឹងលើទំព័រដើម (/start)</b>\n\n"
+        f"បច្ចុប្បន្ន៖ <code>{current}</code>\n\n"
+        "សូមវាយបញ្ចូល <b>សារជូនដំណឹង</b> (ឧ. <code>🔴 ហាងបិទសម្រាកថ្ងៃនេះ</code> ឬ <code>🆕 ទើបចូលស្តុក iPhone ថ្មី!</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🗑️ លុបសារលើទំព័រដើម", callback_data="admin:clear_notice", style="danger")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")],
+            ]
+        ),
+    )
+    return SET_SHOP_NOTICE
+
+
+async def admin_set_notice_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        db.set_setting("shop_notice", "")
+        await send_or_edit(
+            update,
+            "🗑️ បានលុបសារជូនដំណឹងលើទំព័រដើមរួចរាល់!",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+            ),
+        )
+        return ConversationHandler.END
+
+    notice = (update.message.text or "").strip()
+    db.set_setting("shop_notice", notice)
+    await update.message.reply_text(
+        f"✅ បានដាក់សារជូនដំណឹងលើទំព័រដើមរួចរាល់!\n\n📢 {notice}",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+async def admin_broadcast_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+    await send_or_edit(
+        update,
+        "📢 <b>ផ្ញើសារជូនដំណឹងទៅភ្ញៀវទាំងអស់ (Broadcast)</b>\n"
+        f"👥 ចំនួនភ្ញៀវក្នុងប្រព័ន្ធ៖ <b>{len(user_ids)}</b> នាក់\n\n"
+        "សូមផ្ញើ <b>អក្សរ</b>, <b>រូបភាព</b>, ឬ <b>វីដេអូ</b> (អាចដាក់អក្សរ Caption ភ្ជាប់មកជាមួយ) ដែលអ្នកចង់ផ្ញើជូនភ្ញៀវ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger")]]
+        ),
+    )
+    return BROADCAST_MSG
+
+
+async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    msg = update.message
+    user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+    sent_ok = 0
+    for uid in user_ids:
+        try:
+            if msg.photo:
+                await context.bot.send_photo(
+                    chat_id=uid,
+                    photo=msg.photo[-1].file_id,
+                    caption=msg.caption or "",
+                    parse_mode="HTML",
+                )
+            elif msg.video:
+                await context.bot.send_video(
+                    chat_id=uid,
+                    video=msg.video.file_id,
+                    caption=msg.caption or "",
+                    parse_mode="HTML",
+                )
+            elif msg.text:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=f"📢 <b>ដំណឹងពី {SHOP_NAME}</b>\n\n{msg.text}",
+                    parse_mode="HTML",
+                )
+            else:
+                continue
+            sent_ok += 1
+        except Exception:
+            pass
+
+    await msg.reply_text(
+        f"✅ បានផ្ញើសារជូនដំណឹងទៅកាន់ភ្ញៀវចំនួន <b>{sent_ok}/{len(user_ids)}</b> នាក់រួចរាល់!",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
     db.set_setting("stock_limit_msg", new_msg)
     await update.message.reply_text(
         f"✅ បានរក្សាទុកសារជូនដំណឹងថ្មីរួចរាល់!\n\n<code>{new_msg}</code>",
@@ -2435,6 +2665,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not data.startswith(("cart:add:", "cart:inc:")):
         await query.answer()
     user_id = update.effective_user.id
+    _record_user_safe(update.effective_user)
 
     if data == "menu:home":
         await start_cmd(update, context)
@@ -2848,6 +3079,29 @@ def main() -> None:
         allow_reentry=True,
     )
 
+    set_notice_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_notice_start, pattern="^admin:set_notice$")],
+        states={
+            SET_SHOP_NOTICE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_set_notice_save),
+                CallbackQueryHandler(admin_set_notice_save, pattern="^admin:clear_notice$"),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    broadcast_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_broadcast_start, pattern="^admin:broadcast$")],
+        states={
+            BROADCAST_MSG: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND | filters.PHOTO | filters.VIDEO, admin_broadcast_send),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
     edit_stock_conv = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(admin_edit_field_start, pattern="^admin:edit_field:"),
@@ -2878,6 +3132,8 @@ def main() -> None:
     app.add_handler(free_add_conv)
     app.add_handler(set_pay_conv)
     app.add_handler(set_stock_msg_conv)
+    app.add_handler(set_notice_conv)
+    app.add_handler(broadcast_conv)
     app.add_handler(edit_stock_conv)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(CallbackQueryHandler(callback_router))

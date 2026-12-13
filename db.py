@@ -162,6 +162,13 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     created_at TEXT NOT NULL
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS bot_users (
+                    user_id BIGINT PRIMARY KEY,
+                    first_name TEXT NOT NULL DEFAULT '',
+                    last_seen TEXT NOT NULL
+                )
+                """,
             ]
             for stmt in ddl_statements:
                 conn.execute(stmt)
@@ -227,6 +234,12 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     url TEXT,
                     description TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS bot_users (
+                    user_id INTEGER PRIMARY KEY,
+                    first_name TEXT NOT NULL DEFAULT '',
+                    last_seen TEXT NOT NULL
                 );
                 """
             )
@@ -611,6 +624,35 @@ def delete_free_resource(res_id: int, db_path: Path = DB_PATH) -> None:
 def update_free_resource_title(res_id: int, title: str, db_path: Path = DB_PATH) -> None:
     with get_conn(db_path) as conn:
         conn.execute("UPDATE free_resources SET title = ? WHERE id = ?", (title.strip(), res_id))
+
+
+def record_user(user_id: int, first_name: str = "", db_path: Path = DB_PATH) -> None:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_users (user_id, first_name, last_seen)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                first_name = EXCLUDED.first_name,
+                last_seen = EXCLUDED.last_seen
+            """,
+            (user_id, first_name, now),
+        )
+
+
+def get_all_user_ids(db_path: Path = DB_PATH) -> list[int]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT user_id FROM bot_users
+            UNION
+            SELECT DISTINCT user_id FROM orders
+            UNION
+            SELECT DISTINCT user_id FROM cart_items
+            """
+        ).fetchall()
+        return [int(r[0]) for r in rows]
 
 
 def update_free_resource_content(
