@@ -585,46 +585,54 @@ async def checkout_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     await send_or_edit(
         update,
-        "📝 <b>បំពេញព័ត៌មានដឹកជញ្ជូន (ជំហាន ១/៤)</b>\n\n"
-        "សូមវាយបញ្ចូល <b>ឈ្មោះអ្នកទទួល</b>៖\n"
-        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+        "📝 <b>បំពេញព័ត៌មានដឹកជញ្ជូន (ជំហាន ១/២)</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ឈ្មោះ, លេខទូរស័ព្ទ, ទីតាំង</b> ក្នុងសារតែមួយ៖\n"
+        "ឧទាហរណ៍៖ <code>ហ៊ន 09712345678 កោះកុង</code>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")]]
+        ),
     )
     return CHK_NAME
 
 
+def _parse_checkout_info(raw: str) -> tuple[str, str, str]:
+    m = re.search(r"\+?\d[\d\s\-]{6,14}\d", raw)
+    if m:
+        phone = re.sub(r"\s+", "", m.group(0))
+        before = raw[: m.start()].strip(" ,-\n\t")
+        after = raw[m.end() :].strip(" ,-\n\t")
+        name = before or after or raw
+        address = after if before and after else "-"
+        return name, phone, address
+    parts = [p.strip() for p in re.split(r"[\n,]+", raw) if p.strip()]
+    if len(parts) >= 2:
+        return parts[0], "-", ", ".join(parts[1:])
+    return raw, "-", "-"
+
+
 async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    context.user_data["chk_name"] = update.message.text.strip()
-    await update.message.reply_text(
-        "📞 <b>(ជំហាន ២/៤)</b> សូមវាយបញ្ចូល <b>លេខទូរស័ព្ទ</b> ទំនាក់ទំនង៖",
-        parse_mode="HTML",
-    )
-    return CHK_PHONE
+    raw = (update.message.text or "").strip()
+    if not raw:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូល ឈ្មោះ, លេខទូរស័ព្ទ, ទីតាំង៖")
+        return CHK_NAME
+    name, phone, address = _parse_checkout_info(raw)
+    context.user_data["chk_name"] = name
+    context.user_data["chk_phone"] = phone
+    context.user_data["chk_address"] = address
 
-
-async def checkout_phone(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    context.user_data["chk_phone"] = update.message.text.strip()
-    await update.message.reply_text(
-        "📍 <b>(ជំហាន ៣/៤)</b> សូមវាយបញ្ចូល <b>ទីតាំង / អាសយដ្ឋានដឹកជញ្ជូន</b>៖",
-        parse_mode="HTML",
-    )
-    return CHK_ADDRESS
-
-
-async def checkout_address(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    context.user_data["chk_address"] = update.message.text.strip()
     cart = db.get_cart(update.effective_user.id)
     total = sum(i["subtotal"] for i in cart)
-
     kb = InlineKeyboardMarkup(
         [
-             
-            [InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel")],
+            [InlineKeyboardButton("💵 បង់ប្រាក់ពេលទទួលទំនិញ (COD)", callback_data="checkout:cod", style="success")],
+            [InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")],
         ]
     )
     pay_info = get_payment_info()
     qr_id = get_qr_file_id()
     pay_text = (
-        f"💳 <b>(ជំហាន ៤/៤) ការទូទាត់ប្រាក់</b>\n\n"
+        f"💳 <b>(ជំហាន ២/២) ការទូទាត់ប្រាក់</b>\n\n"
+        f"👤 {name} | 📞 {phone} | 📍 {address}\n"
         f"💰 ទឹកប្រាក់ត្រូវបង់៖ <b>{fmt_price(total)}</b>\n"
         f"🏦 {pay_info}\n\n"
         "សូមផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ ឬចុចប៊ូតុងខាងក្រោមដើម្បីបង់ពេលទទួលទំនិញ៖"
@@ -634,9 +642,7 @@ async def checkout_address(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             photo=qr_id, caption=pay_text, reply_markup=kb, parse_mode="HTML"
         )
     else:
-        await update.message.reply_text(
-            pay_text, reply_markup=kb, parse_mode="HTML"
-        )
+        await update.message.reply_text(pay_text, reply_markup=kb, parse_mode="HTML")
     return CHK_PAYMENT
 
 
@@ -3177,8 +3183,6 @@ def main() -> None:
         entry_points=[CallbackQueryHandler(checkout_start, pattern="^checkout:start$")],
         states={
             CHK_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, checkout_name)],
-            CHK_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, checkout_phone)],
-            CHK_ADDRESS: [MessageHandler(filters.TEXT & ~filters.COMMAND, checkout_address)],
             CHK_PAYMENT: [
                 MessageHandler(filters.PHOTO, checkout_payment_photo),
                 CallbackQueryHandler(checkout_cod, pattern="^checkout:cod$"),
