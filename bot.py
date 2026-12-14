@@ -74,6 +74,7 @@ SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = 
 FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK, FREE_EDIT_DESC, FREE_DESC, FREE_ITEM_INFO, FREE_IEDIT_VAL, FREE_IEDIT_NOTE, FREE_BADD_VAL, FREE_BADD_NOTE = range(30, 42)
 SET_STOCK_MSG = 42
 SET_SHOP_NOTICE, BROADCAST_MSG = range(43, 45)
+AR_KEYWORDS, AR_REPLY = range(45, 47)
 
 DEFAULT_STOCK_LIMIT_MSG = "⚠️ សូមអភ័យទោស! ទំនិញ {name} នៅសល់ក្នុងស្តុកតែ {stock} ប៉ុណ្ណោះ។"
 
@@ -569,6 +570,7 @@ async def checkout_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await show_cart(update, context)
         return ConversationHandler.END
 
+
     for item in cart:
         if item["stock"] <= 0 or item["quantity"] > item["stock"]:
             await query.answer(
@@ -577,6 +579,7 @@ async def checkout_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             )
             await show_cart(update, context)
             return ConversationHandler.END
+
 
     await query.answer()
 
@@ -664,6 +667,7 @@ async def finalize_order(
         )
         return ConversationHandler.END
 
+
     item_lines = "\n".join(
         f"  • {i['name']} x{i['quantity']} = {fmt_price(i['price'] * i['quantity'])}"
         for i in items
@@ -725,6 +729,7 @@ async def finalize_order(
     return ConversationHandler.END
 
 
+
 async def checkout_payment_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     file_id = update.message.photo[-1].file_id
     return await finalize_order(update, context, payment_proof_file_id=file_id)
@@ -746,6 +751,7 @@ async def checkout_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         reply_markup=main_menu_keyboard(user_id),
     )
     return ConversationHandler.END
+
 
 
 # ---------------------------------------------------------------------------
@@ -774,6 +780,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("📢 ផ្ញើដំណឹងទៅភ្ញៀវ", callback_data="admin:broadcast", style="success"),
             ],
             [InlineKeyboardButton("🎁 គ្រប់គ្រងបន្ទប់ Free (Link/File/Video)", callback_data="admin:free_menu", style="success")],
+            [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
     )
@@ -784,6 +791,7 @@ async def admin_set_stock_msg_start(update: Update, context: ContextTypes.DEFAUL
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     current = db.get_setting("stock_limit_msg", DEFAULT_STOCK_LIMIT_MSG) or DEFAULT_STOCK_LIMIT_MSG
     await send_or_edit(
         update,
@@ -802,6 +810,7 @@ async def admin_set_notice_start(update: Update, context: ContextTypes.DEFAULT_T
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     current = (db.get_setting("shop_notice", "") or "").strip() or "(មិនទាន់មាន)"
     await send_or_edit(
         update,
@@ -831,6 +840,7 @@ async def admin_set_notice_save(update: Update, context: ContextTypes.DEFAULT_TY
         )
         return ConversationHandler.END
 
+
     notice = (update.message.text or "").strip()
     db.set_setting("shop_notice", notice)
     await update.message.reply_text(
@@ -843,10 +853,12 @@ async def admin_set_notice_save(update: Update, context: ContextTypes.DEFAULT_TY
     return ConversationHandler.END
 
 
+
 async def admin_broadcast_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
     await send_or_edit(
         update,
@@ -900,6 +912,161 @@ async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYP
         parse_mode="HTML",
     )
     return ConversationHandler.END
+
+async def show_admin_ar_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.get_auto_replies() if hasattr(db, "get_auto_replies") else []
+    rows = [
+        [InlineKeyboardButton("➕ បន្ថែម Auto-Reply ថ្មី", callback_data="admin:ar_add", style="success")]
+    ]
+    for it in items:
+        kw = it["keywords"]
+        if len(kw) > 28:
+            kw = kw[:28] + "..."
+        rows.append(
+            [InlineKeyboardButton(f"🗑️ លុប៖ {kw}", callback_data=f"admin:ar_del:{it['id']}", style="danger")]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    msg = (
+        "🤖 <b>គ្រប់គ្រង Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)</b>\n\n"
+        "• Bot នឹងស្វែងរកឈ្មោះទំនិញ/ម៉ាកក្នុងហាងដោយស្វ័យប្រវត្តិជូនភ្ញៀវ។\n"
+        "• អ្នកអាចបន្ថែមពាក្យគន្លឹះ (ឧ. <code>ទីតាំង,អាសយដ្ឋាន</code>) និងចម្លើយខាងក្រោម៖"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def admin_ar_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    await send_or_edit(
+        update,
+        "🤖 <b>បន្ថែម Auto-Reply ថ្មី (ជំហាន ១/២)</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ពាក្យគន្លឹះ</b> (បើមានច្រើនពាក្យ សូមខណ្ឌដោយសញ្ញាក្បៀស <code>,</code>)\n"
+        "ឧទាហរណ៍៖ <code>ទីតាំង,អាសយដ្ឋាន,នៅណា</code>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:ar_menu")]]
+        ),
+    )
+    return AR_KEYWORDS
+
+
+async def admin_ar_add_keywords(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    kw = (update.message.text or "").strip()
+    if not kw:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលពាក្យគន្លឹះ៖")
+        return AR_KEYWORDS
+    context.user_data["ar_keywords"] = kw
+    await update.message.reply_text(
+        f"🔑 ពាក្យគន្លឹះ៖ <code>{kw}</code>\n\n"
+        "<b>(ជំហាន ២/២)</b> សូមវាយបញ្ចូល <b>ចម្លើយស្វ័យប្រវត្តិ</b> ដែល Bot ត្រូវតបទៅភ្ញៀវ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:ar_menu")]]
+        ),
+        parse_mode="HTML",
+    )
+    return AR_REPLY
+
+
+async def admin_ar_add_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    kw = context.user_data.pop("ar_keywords", "")
+    reply_txt = (update.message.text or "").strip()
+    if not reply_txt:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចម្លើយ៖")
+        context.user_data["ar_keywords"] = kw
+        return AR_REPLY
+    if hasattr(db, "add_auto_reply"):
+        db.add_auto_reply(kw, reply_txt)
+    await update.message.reply_text(
+        f"✅ បានរក្សាទុក Auto-Reply!\n🔑 <code>{kw}</code>\n💬 {reply_txt}",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🤖 ត្រឡប់ទៅ Auto-Reply", callback_data="admin:ar_menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+async def auto_reply_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Auto-reply to customer free-text questions (products, keywords, or forward to Admin)."""
+    if not update.message or not update.message.text:
+        return
+    user = update.effective_user
+    _record_user_safe(user)
+    raw = update.message.text.strip()
+    q_low = raw.lower()
+
+    # 1) Check configured keyword auto-replies
+    if hasattr(db, "get_auto_replies"):
+        for ar in db.get_auto_replies():
+            kws = [k.strip().lower() for k in ar["keywords"].replace("،", ",").split(",") if k.strip()]
+            if any(k in q_low for k in kws):
+                kb = InlineKeyboardMarkup(
+                    [
+                        [
+                            InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success"),
+                            InlineKeyboardButton("💬 ឆាតសួរ Admin", url=ADMIN_CONTACT_URL, style="primary"),
+                        ]
+                    ]
+                )
+                await update.message.reply_text(ar["reply"], reply_markup=kb, parse_mode="HTML")
+                return
+
+    # 2) Check matching products or categories
+    products = db.get_all_products(active_only=True)
+    tokens = [t for t in re.split(r"\s+", q_low) if len(t) >= 2]
+    matches = [
+        p
+        for p in products
+        if any(t in p["name"].lower() or t in p["category"].lower() for t in tokens)
+    ]
+    if matches:
+        rows = []
+        for p in matches[:6]:
+            st = "" if p["stock"] > 0 else " (អស់)"
+            style = "success" if p["stock"] > 0 else "danger"
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"{p['name']} • {fmt_price(p['price'])}{st}",
+                        callback_data=f"shop:prod:{p['id']}",
+                        style=style,
+                    )
+                ]
+            )
+        rows.append([InlineKeyboardButton("💬 ឆាតសួរ Admin បន្ថែម", url=ADMIN_CONTACT_URL, style="primary")])
+        await update.message.reply_text(
+            "🔎 <b>ទំនិញដែលត្រូវនឹងសំណួររបស់អ្នក៖</b>\nសូមចុចលើទំនិញខាងក្រោមដើម្បីមើលព័ត៌មានលម្អិត៖",
+            reply_markup=InlineKeyboardMarkup(rows),
+            parse_mode="HTML",
+        )
+        return
+
+    # 3) Fallback: reply politely and forward question to Admin
+    for admin_id in ADMIN_IDS:
+        try:
+            uname = f"@{user.username}" if user and user.username else (user.first_name if user else "Guest")
+            await context.bot.send_message(
+                chat_id=admin_id,
+                text=f"📩 <b>សំណួរពីភ្ញៀវ</b> ({uname}):\n\n{raw}",
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("💬 ឆាតសួរ Admin ផ្ទាល់", url=ADMIN_CONTACT_URL, style="primary"),
+                InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success"),
+            ]
+        ]
+    )
+    await update.message.reply_text(
+        "🙏 សូមអរគុណសម្រាប់សាររបស់អ្នក!\n"
+        "Bot បានបញ្ជូនសំណួរទៅកាន់ Admin រួចហើយ ឬអ្នកអាចចុចប៊ូតុងខាងក្រោមដើម្បីឆាតផ្ទាល់៖",
+        reply_markup=kb,
+    )
+
 
 
 async def admin_set_stock_msg_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -913,6 +1080,7 @@ async def admin_set_notice_start(update: Update, context: ContextTypes.DEFAULT_T
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     current = (db.get_setting("shop_notice", "") or "").strip() or "(មិនទាន់មាន)"
     await send_or_edit(
         update,
@@ -942,6 +1110,7 @@ async def admin_set_notice_save(update: Update, context: ContextTypes.DEFAULT_TY
         )
         return ConversationHandler.END
 
+
     notice = (update.message.text or "").strip()
     db.set_setting("shop_notice", notice)
     await update.message.reply_text(
@@ -954,10 +1123,12 @@ async def admin_set_notice_save(update: Update, context: ContextTypes.DEFAULT_TY
     return ConversationHandler.END
 
 
+
 async def admin_broadcast_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
     await send_or_edit(
         update,
@@ -1011,6 +1182,7 @@ async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYP
         parse_mode="HTML",
     )
     return ConversationHandler.END
+
     db.set_setting("stock_limit_msg", new_msg)
     await update.message.reply_text(
         f"✅ បានរក្សាទុកសារជូនដំណឹងថ្មីរួចរាល់!\n\n<code>{new_msg}</code>",
@@ -1022,10 +1194,12 @@ async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYP
     return ConversationHandler.END
 
 
+
 async def admin_set_banner_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     await send_or_edit(
         update,
         "🌟 <b>កំណត់ Banner ស្វាគមន៍ (/start)</b>\n\n"
@@ -1059,6 +1233,7 @@ async def admin_set_banner_save(update: Update, context: ContextTypes.DEFAULT_TY
         reply_markup=main_menu_keyboard(update.effective_user.id),
     )
     return ConversationHandler.END
+
 
 
 # ---------------------------------------------------------------------------
@@ -1431,11 +1606,13 @@ async def admin_free_badd_start(update: Update, context: ContextTypes.DEFAULT_TY
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     res_id = int(query.data.split("admin:free_badd:", 1)[1])
     r = db.get_free_resource(res_id)
     if not r:
         await show_admin_free_menu(update, context)
         return ConversationHandler.END
+
     context.user_data["free_badd_id"] = res_id
     context.user_data.pop("free_badd_items", None)
     await send_or_edit(
@@ -1453,6 +1630,7 @@ async def admin_free_badd_val(update: Update, context: ContextTypes.DEFAULT_TYPE
     res_id = context.user_data.get("free_badd_id")
     if not res_id:
         return ConversationHandler.END
+
     msg = update.message
     new_items: list[dict] = []
     if msg.video:
@@ -1502,12 +1680,14 @@ async def admin_free_badd_note(update: Update, context: ContextTypes.DEFAULT_TYP
 
     if not res_id or not new_items:
         return ConversationHandler.END
+
     for it in new_items:
         it["note"] = note
 
     r = db.get_free_resource(res_id)
     if not r:
         return ConversationHandler.END
+
     try:
         existing = json.loads(r.get("url") or "[]")
     except Exception:
@@ -1527,11 +1707,13 @@ async def admin_free_badd_note(update: Update, context: ContextTypes.DEFAULT_TYP
     return ConversationHandler.END
 
 
+
 async def admin_free_iedit_val_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     _, _, res_id_s, idx_s = query.data.split(":", 3)
     res_id, idx = int(res_id_s), int(idx_s)
     context.user_data["free_iedit"] = (res_id, idx)
@@ -1550,16 +1732,19 @@ async def admin_free_iedit_val_save(update: Update, context: ContextTypes.DEFAUL
     pair = context.user_data.get("free_iedit")
     if not pair:
         return ConversationHandler.END
+
     res_id, idx = pair
     r = db.get_free_resource(res_id)
     if not r:
         return ConversationHandler.END
+
     try:
         items = json.loads(r.get("url") or "[]")
     except Exception:
         items = []
     if idx < 0 or idx >= len(items):
         return ConversationHandler.END
+
 
     msg = update.message
     old_note = items[idx].get("note", "")
@@ -1592,11 +1777,13 @@ async def admin_free_iedit_val_save(update: Update, context: ContextTypes.DEFAUL
     return ConversationHandler.END
 
 
+
 async def admin_free_iedit_note_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     _, _, res_id_s, idx_s = query.data.split(":", 3)
     res_id, idx = int(res_id_s), int(idx_s)
     context.user_data["free_iedit"] = (res_id, idx)
@@ -1614,16 +1801,19 @@ async def admin_free_iedit_note_save(update: Update, context: ContextTypes.DEFAU
     pair = context.user_data.get("free_iedit")
     if not pair:
         return ConversationHandler.END
+
     res_id, idx = pair
     r = db.get_free_resource(res_id)
     if not r:
         return ConversationHandler.END
+
     try:
         items = json.loads(r.get("url") or "[]")
     except Exception:
         items = []
     if idx < 0 or idx >= len(items):
         return ConversationHandler.END
+
 
     items[idx]["note"] = (update.message.text or "").strip()
     new_url = json.dumps(items, ensure_ascii=False)
@@ -1637,16 +1827,19 @@ async def admin_free_iedit_note_save(update: Update, context: ContextTypes.DEFAU
     return ConversationHandler.END
 
 
+
 async def admin_free_edit_title_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     res_id = int(query.data.split("admin:free_edit_title:", 1)[1])
     r = db.get_free_resource(res_id)
     if not r:
         await show_admin_free_menu(update, context)
         return ConversationHandler.END
+
     context.user_data["free_edit_id"] = res_id
     await send_or_edit(
         update,
@@ -1662,6 +1855,7 @@ async def admin_free_edit_title_save(update: Update, context: ContextTypes.DEFAU
     res_id = context.user_data.get("free_edit_id")
     if not res_id:
         return ConversationHandler.END
+
     new_title = update.message.text.strip()
     if not new_title:
         await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំណងជើងថ្មី៖")
@@ -1676,16 +1870,19 @@ async def admin_free_edit_title_save(update: Update, context: ContextTypes.DEFAU
     return ConversationHandler.END
 
 
+
 async def admin_free_edit_content_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     res_id = int(query.data.split("admin:free_edit_content:", 1)[1])
     r = db.get_free_resource(res_id)
     if not r:
         await show_admin_free_menu(update, context)
         return ConversationHandler.END
+
     context.user_data["free_edit_id"] = res_id
     await send_or_edit(
         update,
@@ -1712,11 +1909,13 @@ async def admin_free_edit_desc_start(update: Update, context: ContextTypes.DEFAU
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     res_id = int(query.data.split("admin:free_edit_desc:", 1)[1])
     r = db.get_free_resource(res_id)
     if not r:
         await show_admin_free_menu(update, context)
         return ConversationHandler.END
+
     context.user_data["free_edit_id"] = res_id
     await send_or_edit(
         update,
@@ -1733,6 +1932,7 @@ async def admin_free_edit_desc_save(update: Update, context: ContextTypes.DEFAUL
     res_id = context.user_data.get("free_edit_id")
     if not res_id:
         return ConversationHandler.END
+
     desc = (update.message.text or "").strip()
     with db.get_conn() as conn:
         conn.execute("UPDATE free_resources SET description = ? WHERE id = ?", (desc, res_id))
@@ -1741,16 +1941,19 @@ async def admin_free_edit_desc_save(update: Update, context: ContextTypes.DEFAUL
     return ConversationHandler.END
 
 
+
 async def admin_free_add_link_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     res_id = int(query.data.split("admin:free_add_link:", 1)[1])
     r = db.get_free_resource(res_id)
     if not r:
         await show_admin_free_menu(update, context)
         return ConversationHandler.END
+
     context.user_data["free_edit_id"] = res_id
     await send_or_edit(
         update,
@@ -1767,6 +1970,7 @@ async def admin_free_add_link_save(update: Update, context: ContextTypes.DEFAULT
     res_id = context.user_data.get("free_edit_id")
     if not res_id:
         return ConversationHandler.END
+
     txt = (update.message.text or "").strip()
     new_urls = re.findall(r"https?://\S+", txt)
     if not new_urls:
@@ -1788,10 +1992,12 @@ async def admin_free_add_link_save(update: Update, context: ContextTypes.DEFAULT
     return ConversationHandler.END
 
 
+
 async def admin_free_edit_content_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     res_id = context.user_data.get("free_edit_id")
     if not res_id:
         return ConversationHandler.END
+
     msg = update.message
     caption = (msg.caption or "").strip()
     file_id = None
@@ -1825,10 +2031,12 @@ async def admin_free_edit_content_save(update: Update, context: ContextTypes.DEF
     return ConversationHandler.END
 
 
+
 async def admin_free_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     context.user_data.pop("free_title", None)
     context.user_data.pop("free_desc", None)
     context.user_data.pop("free_pending_count", None)
@@ -2003,6 +2211,7 @@ async def admin_free_save_bundle(update: Update, context: ContextTypes.DEFAULT_T
     return ConversationHandler.END
 
 
+
 async def admin_free_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.callback_query.answer()
     context.user_data.pop("free_title", None)
@@ -2010,10 +2219,12 @@ async def admin_free_back(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     return ConversationHandler.END
 
 
+
 async def admin_set_qr_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     await send_or_edit(
         update,
         "🖼️ <b>កំណត់រូបភាព QR ធនាគារ / KHQR</b>\n\n"
@@ -2033,10 +2244,12 @@ async def admin_set_qr_save(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     return ConversationHandler.END
 
 
+
 async def admin_set_pay_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     current = get_payment_info()
     await send_or_edit(
         update,
@@ -2056,6 +2269,7 @@ async def admin_set_pay_save(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reply_markup=main_menu_keyboard(update.effective_user.id),
     )
     return ConversationHandler.END
+
 
 
 async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2187,6 +2401,7 @@ async def admin_edit_field_start(update: Update, context: ContextTypes.DEFAULT_T
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
 
+
     data = query.data
     if data.startswith("admin:edit_stock:"):
         prod_id = int(data.split("admin:edit_stock:", 1)[1])
@@ -2199,6 +2414,7 @@ async def admin_edit_field_start(update: Update, context: ContextTypes.DEFAULT_T
     if not p:
         await send_or_edit(update, "រកមិនឃើញទំនិញនេះទេ។")
         return ConversationHandler.END
+
 
     context.user_data["edit_prod_id"] = prod_id
     context.user_data["edit_prod_field"] = field
@@ -2246,6 +2462,7 @@ async def admin_edit_field_save_text(update: Update, context: ContextTypes.DEFAU
     if not prod_id or not field:
         return ConversationHandler.END
 
+
     raw = update.message.text.strip()
     back_kb = InlineKeyboardMarkup(
         [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:prod_detail:{prod_id}")]]
@@ -2288,11 +2505,13 @@ async def admin_edit_field_save_text(update: Update, context: ContextTypes.DEFAU
     return ConversationHandler.END
 
 
+
 async def admin_edit_field_save_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     prod_id = context.user_data.pop("edit_prod_id", None)
     context.user_data.pop("edit_prod_field", None)
     if not prod_id:
         return ConversationHandler.END
+
 
     file_id = update.message.photo[-1].file_id
     _update_product_field(prod_id, "image_file_id", file_id)
@@ -2300,6 +2519,7 @@ async def admin_edit_field_save_photo(update: Update, context: ContextTypes.DEFA
         update, context, prod_id, notice="✅ បានប្តូររូបភាពរួចរាល់!\n\n"
     )
     return ConversationHandler.END
+
 
 
 async def admin_edit_back_to_prod(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -2310,6 +2530,7 @@ async def admin_edit_back_to_prod(update: Update, context: ContextTypes.DEFAULT_
     context.user_data.pop("edit_prod_field", None)
     await show_admin_product_detail(update, context, prod_id)
     return ConversationHandler.END
+
 
 
 async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2388,6 +2609,7 @@ async def admin_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
 
+
     await send_or_edit(
         update,
         "➕ <b>បន្ថែមទំនិញថ្មី</b>\n\nសូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម ដើម្បីបន្ថែម Model៖",
@@ -2401,6 +2623,7 @@ async def admin_brand_selected(update: Update, context: ContextTypes.DEFAULT_TYP
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
 
     data = query.data
     if data.startswith("admin:brand_idx:"):
@@ -2458,6 +2681,7 @@ async def admin_manage_brands(update: Update, context: ContextTypes.DEFAULT_TYPE
     await update.callback_query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     await send_or_edit(
         update,
         "✏️ <b>កែ ឬ លុប ម៉ាក / ប្រភេទទំនិញ</b>\n\n"
@@ -2472,6 +2696,7 @@ async def admin_brand_edit_prompt(update: Update, context: ContextTypes.DEFAULT_
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     idx = int(query.data.split("admin:brand_edit:", 1)[1])
     brands = context.user_data.get("manage_brands") or db.get_brands()
     if idx < 0 or idx >= len(brands):
@@ -2539,6 +2764,7 @@ async def admin_brand_delete_confirm(update: Update, context: ContextTypes.DEFAU
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     idx = int(query.data.split("admin:brand_del:", 1)[1])
     brands = context.user_data.get("manage_brands") or db.get_brands()
     if idx < 0 or idx >= len(brands):
@@ -2566,6 +2792,7 @@ async def admin_brand_delete_exec(update: Update, context: ContextTypes.DEFAULT_
     await query.answer()
     if not is_admin(update.effective_user.id):
         return ConversationHandler.END
+
     idx = int(query.data.split("admin:brand_del_ok:", 1)[1])
     brands = context.user_data.get("manage_brands") or db.get_brands()
     if 0 <= idx < len(brands):
@@ -2652,6 +2879,7 @@ async def admin_save_product(
         parse_mode="HTML",
     )
     return ConversationHandler.END
+
 
 
 async def admin_add_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -2773,6 +3001,14 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await show_admin_orders(update, context)
         elif data == "admin:free_menu":
             await show_admin_free_menu(update, context)
+        elif data == "admin:ar_menu":
+            await show_admin_ar_menu(update, context)
+        elif data.startswith("admin:ar_del:"):
+            ar_id = int(data.split("admin:ar_del:", 1)[1])
+            if hasattr(db, "delete_auto_reply"):
+                db.delete_auto_reply(ar_id)
+            await query.answer("🗑️ បានលុប Auto-Reply!", show_alert=False)
+            await show_admin_ar_menu(update, context)
         elif data.startswith("admin:free_detail:"):
             res_id = int(data.split("admin:free_detail:", 1)[1])
             await show_admin_free_detail(update, context, res_id)
@@ -2841,14 +3077,17 @@ async def quick_reply_router(update: Update, context: ContextTypes.DEFAULT_TYPE)
     return ConversationHandler.END
 
 
+
 async def start_cmd_end_conv(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await start_cmd(update, context)
     return ConversationHandler.END
 
 
+
 async def end_conv_and_route(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await callback_router(update, context)
     return ConversationHandler.END
+
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2930,7 +3169,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|free:|admin:menu|admin:list_prod|admin:orders|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|admin:menu|admin:list_prod|admin:orders|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu)",
         ),
     ]
 
@@ -3111,6 +3350,16 @@ def main() -> None:
         allow_reentry=True,
     )
 
+    ar_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_ar_add_start, pattern="^admin:ar_add$")],
+        states={
+            AR_KEYWORDS: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_ar_add_keywords)],
+            AR_REPLY: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_ar_add_reply)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
     edit_stock_conv = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(admin_edit_field_start, pattern="^admin:edit_field:"),
@@ -3143,8 +3392,10 @@ def main() -> None:
     app.add_handler(set_stock_msg_conv)
     app.add_handler(set_notice_conv)
     app.add_handler(broadcast_conv)
+    app.add_handler(ar_conv)
     app.add_handler(edit_stock_conv)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
     app.add_handler(CallbackQueryHandler(callback_router))
     app.add_error_handler(error_handler)
 

@@ -169,6 +169,13 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     last_seen TEXT NOT NULL
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS auto_replies (
+                    id SERIAL PRIMARY KEY,
+                    keywords TEXT NOT NULL,
+                    reply TEXT NOT NULL
+                )
+                """,
             ]
             for stmt in ddl_statements:
                 conn.execute(stmt)
@@ -240,6 +247,12 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     user_id INTEGER PRIMARY KEY,
                     first_name TEXT NOT NULL DEFAULT '',
                     last_seen TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS auto_replies (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    keywords TEXT NOT NULL,
+                    reply TEXT NOT NULL
                 );
                 """
             )
@@ -653,6 +666,32 @@ def get_all_user_ids(db_path: Path = DB_PATH) -> list[int]:
             """
         ).fetchall()
         return [int(r[0]) for r in rows]
+
+
+def get_auto_replies(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute("SELECT * FROM auto_replies ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+
+
+def add_auto_reply(keywords: str, reply: str, db_path: Path = DB_PATH) -> int:
+    with get_conn(db_path) as conn:
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                "INSERT INTO auto_replies (keywords, reply) VALUES (?, ?) RETURNING id",
+                (keywords.strip(), reply.strip()),
+            )
+            return cur.fetchone()[0]
+        cur = conn.execute(
+            "INSERT INTO auto_replies (keywords, reply) VALUES (?, ?)",
+            (keywords.strip(), reply.strip()),
+        )
+        return cur.lastrowid
+
+
+def delete_auto_reply(ar_id: int, db_path: Path = DB_PATH) -> None:
+    with get_conn(db_path) as conn:
+        conn.execute("DELETE FROM auto_replies WHERE id = ?", (ar_id,))
 
 
 def update_free_resource_content(
