@@ -6,6 +6,7 @@ import os
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import quote
 from dotenv import load_dotenv
 from telegram import (
     BotCommand,
@@ -437,7 +438,15 @@ async def show_product_detail(
         rows.append(
             [InlineKeyboardButton("➕ ដាក់ចូលកន្ត្រក", callback_data=f"cart:add:{p['id']}", style="success")]
         )
-    rows.append([InlineKeyboardButton("🛒 មើលកន្ត្រក", callback_data="cart:view", style="primary")])
+    ask_text = quote(f"សួស្តី Admin! ខ្ញុំចង់សួរអំពី {p['name']} ({fmt_price(p['price'])})")
+    sep = "&" if "?" in ADMIN_CONTACT_URL else "?"
+    ask_url = f"{ADMIN_CONTACT_URL}{sep}text={ask_text}"
+    rows.append(
+        [
+            InlineKeyboardButton("🛒 មើលកន្ត្រក", callback_data="cart:view", style="primary"),
+            InlineKeyboardButton("💬 ឆាតសួរ Admin", url=ask_url, style="primary"),
+        ]
+    )
     brands = db.get_brands()
     if p["category"] in brands:
         context.user_data["shop_cats"] = brands
