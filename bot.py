@@ -623,10 +623,7 @@ async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     cart = db.get_cart(update.effective_user.id)
     total = sum(i["subtotal"] for i in cart)
     kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("💵 បង់ប្រាក់ពេលទទួលទំនិញ (COD)", callback_data="checkout:cod", style="success")],
-            [InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")],
-        ]
+        [[InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")]]
     )
     pay_info = get_payment_info()
     qr_id = get_qr_file_id()
@@ -635,7 +632,7 @@ async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
         f"👤 {name} | 📞 {phone} | 📍 {address}\n"
         f"💰 ទឹកប្រាក់ត្រូវបង់៖ <b>{fmt_price(total)}</b>\n"
         f"🏦 {pay_info}\n\n"
-        "សូមផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ ឬចុចប៊ូតុងខាងក្រោមដើម្បីបង់ពេលទទួលទំនិញ៖"
+        "សូមស្កេន QR ឬវេរប្រាក់តាមលេខគណនីខាងលើ រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះដើម្បីបញ្ជាក់ការកម្ម៉ង់៖"
     )
     if qr_id:
         await update.message.reply_photo(
