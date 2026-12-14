@@ -544,7 +544,7 @@ async def show_shop_info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     text = (
         f"🏪 <b>{SHOP_NAME}</b>\n\n"
         f"💳 <b>ព័ត៌មានទូទាត់ប្រាក់៖</b>\n{pay_info}\n\n"
-        "ប្រសិនបើមានចម្ងល់ សូមទាក់ទងមកកាន់យើងខ្ញុំផ្ទាល់​​ https://t.me/Chandarakk011"
+        ""
     )
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")]])
     query = update.callback_query
