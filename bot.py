@@ -782,7 +782,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("📌 ដាក់សារលើទំព័រដើម", callback_data="admin:set_notice", style="primary"),
                 InlineKeyboardButton("📢 ផ្ញើដំណឹងទៅភ្ញៀវ", callback_data="admin:broadcast", style="success"),
             ],
-            [InlineKeyboardButton("🎁 គ្រប់គ្រងបន្ទប់ Free (Link/File/Video)", callback_data="admin:free_menu", style="success")],
+            [InlineKeyboardButton("📂 គ្រប់គ្រងឯកសារ & Link", callback_data="admin:free_menu", style="success")],
             [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
@@ -1267,10 +1267,10 @@ async def show_free_resources(update: Update, context: ContextTypes.DEFAULT_TYPE
     ]
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
     msg = (
-        "🎁 <b>ឯកសារ & វីដេអូឥតគិតថ្លៃ</b>\n"
-        "សូមចុចលើមុខងារណាមួយខាងក្រោមដើម្បីមើល ឬទាញយកដោយសេរី៖"
+        "📂 <b>ឯកសារ វីដេអូ និងតំណភ្ជាប់</b>\n"
+        "សូមចុចលើមុខងារណាមួយខាងក្រោមដើម្បីមើល ឬទាញយក៖"
         if items
-        else "🎁 <b>ឯកសារ & វីដេអូឥតគិតថ្លៃ</b>\n\nមិនទាន់មានឯកសារ ឬ Link នៅឡើយទេ។"
+        else "📂 <b>ឯកសារ វីដេអូ និងតំណភ្ជាប់</b>\n\nមិនទាន់មានឯកសារ ឬ Link នៅឡើយទេ។"
     )
     await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
 
@@ -1402,7 +1402,7 @@ async def show_admin_free_menu(update: Update, context: ContextTypes.DEFAULT_TYP
     rows = [
         [
             InlineKeyboardButton(
-                "➕ បន្ថែម (Link / Video / File / Photo)",
+                "➕ បន្ថែម Link / Video / File / Photo",
                 callback_data="admin:free_add",
                 style="success",
             )
@@ -1421,7 +1421,7 @@ async def show_admin_free_menu(update: Update, context: ContextTypes.DEFAULT_TYP
         )
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     msg = (
-        "🎁 <b>គ្រប់គ្រងបន្ទប់ Free (Link / Video / File)</b>\n"
+        "📂 <b>គ្រប់គ្រងឯកសារ & Link</b>\n"
         "ចុច <b>➕ បន្ថែម</b> ដើម្បីដាក់ឯកសារថ្មី ឬចុចលើឈ្មោះណាមួយដើម្បី <b>កែ ឬ លុប</b>៖"
     )
     await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
@@ -1652,9 +1652,9 @@ async def admin_free_badd_val(update: Update, context: ContextTypes.DEFAULT_TYPE
         new_items.append({"type": "video", "file_id": msg.animation.file_id, "note": ""})
         label = "🎬 GIF/វីដេអូ"
     elif msg.text:
-        urls = re.findall(r"https?://\S+", msg.text.strip())
+        urls = _extract_urls(msg.text.strip())
         if not urls:
-            await msg.reply_text("⚠️ សូមផ្ញើ Link (https://...), វីដេអូ, File, ឬរូបភាព៖")
+            await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, ឬរូបភាព៖")
             return FREE_BADD_VAL
         for u in urls:
             new_items.append({"type": "link", "url": u, "note": ""})
@@ -1763,9 +1763,9 @@ async def admin_free_iedit_val_save(update: Update, context: ContextTypes.DEFAUL
     elif msg.animation:
         items[idx] = {"type": "video", "file_id": msg.animation.file_id, "note": old_note}
     elif msg.text:
-        urls = re.findall(r"https?://\S+", msg.text.strip())
+        urls = _extract_urls(msg.text.strip())
         if not urls:
-            await msg.reply_text("⚠️ សូមផ្ញើ Link (https://...), វីដេអូ, File, ឬរូបភាព៖")
+            await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, ឬរូបភាព៖")
             return FREE_IEDIT_VAL
         items[idx] = {"type": "link", "url": urls[0], "note": old_note}
     else:
@@ -1901,10 +1901,26 @@ async def admin_free_edit_content_start(update: Update, context: ContextTypes.DE
     return FREE_EDIT_CONTENT
 
 
+_URL_PATTERN = re.compile(
+    r"(?:https?://|www\.|(?:t\.me|mega\.nz|drive\.google\.com|mediafire\.com|youtu\.be|youtube\.com|bit\.ly)/)\S+",
+    re.IGNORECASE,
+)
+
+
+def _extract_urls(txt: str) -> list[str]:
+    found: list[str] = []
+    for raw in _URL_PATTERN.findall(txt):
+        u = raw.rstrip(".,;)>]}")
+        if not u.lower().startswith(("http://", "https://")):
+            u = f"https://{u}"
+        found.append(u)
+    return found
+
+
 def _parse_free_text(txt: str) -> tuple[str, str | None, str]:
-    urls = re.findall(r"https?://\S+", txt)
+    urls = _extract_urls(txt)
     if urls:
-        desc_text = re.sub(r"https?://\S+", "", txt).strip()
+        desc_text = _URL_PATTERN.sub("", txt).strip()
         desc_lines = [line.strip() for line in desc_text.splitlines() if line.strip()]
         return "link", "\n".join(urls), "\n".join(desc_lines)
     return "text", None, txt
@@ -1978,9 +1994,9 @@ async def admin_free_add_link_save(update: Update, context: ContextTypes.DEFAULT
         return ConversationHandler.END
 
     txt = (update.message.text or "").strip()
-    new_urls = re.findall(r"https?://\S+", txt)
+    new_urls = _extract_urls(txt)
     if not new_urls:
-        await update.message.reply_text("⚠️ សូមផ្ញើ Link ដែលផ្តើមដោយ https:// ឬ http:// ៖")
+        await update.message.reply_text("⚠️ សូមផ្ញើ Link (ឧ. https://..., t.me/..., drive.google.com/...) ៖")
         return FREE_ADD_LINK
     r = db.get_free_resource(res_id)
     existing = [u.strip() for u in (r.get("url") or "").splitlines() if u.strip()] if r else []
@@ -2136,7 +2152,7 @@ async def admin_free_add_content(update: Update, context: ContextTypes.DEFAULT_T
         added_count = 1
         label = "🎬 GIF/វីដេអូ"
     elif msg.text:
-        urls = re.findall(r"https?://\S+", msg.text.strip())
+        urls = _extract_urls(msg.text.strip())
         if urls:
             for u in urls:
                 attachments.append({"type": "link", "url": u, "note": ""})
