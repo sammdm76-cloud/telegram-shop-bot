@@ -2066,7 +2066,7 @@ async def admin_free_add_title(update: Update, context: ContextTypes.DEFAULT_TYP
     context.user_data["free_title"] = title
     await update.message.reply_text(
         f"📌 ចំណងជើង៖ <b>{title}</b>\n\n"
-        "📝 <b>(មុន Link)</b> សូមសរសេរ <b>ខ្លឹមសារ / ព័ត៌មានណែនាំ</b> សម្រាប់បង្ហាញមុន Link ទី ១ (ឧ. របៀបប្រើ, Password...)\n"
+        "📝 សូមសរសេរ <b>ខ្លឹមសារ / ព័ត៌មានណែនាំ</b> (ឧ. របៀបប្រើ, Password...)\n"
         "<i>(ឬចុច Skip បើមិនចង់ដាក់)</i>",
         reply_markup=InlineKeyboardMarkup(
             [
@@ -2092,7 +2092,10 @@ async def admin_free_add_desc(update: Update, context: ContextTypes.DEFAULT_TYPE
         "<b>(ជំហាន ១)</b> សូមផ្ញើ <b>Link</b>, <b>វីដេអូ</b>, <b>File</b>, ឬ <b>រូបភាព</b> ទី ១ មកទីនេះ៖"
     )
     kb = InlineKeyboardMarkup(
-        [[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:free_menu", style="danger")]]
+        [
+            [InlineKeyboardButton("⏭️ Skip (រំលង & រក្សាទុក)", callback_data="admin:free_save", style="primary")],
+            [InlineKeyboardButton("❌ បោះបង់", callback_data="admin:free_menu", style="danger")],
+        ]
     )
     if update.callback_query:
         await send_or_edit(update, prompt, reply_markup=kb)
@@ -2208,6 +2211,7 @@ async def admin_free_more_prompt(update: Update, context: ContextTypes.DEFAULT_T
         f"សូមផ្ញើ <b>Link {next_num}</b>, <b>វីដេអូ</b>, <b>File</b>, ឬ <b>រូបភាព</b> មកទីនេះ៖",
         reply_markup=InlineKeyboardMarkup(
             [
+                [InlineKeyboardButton("⏭️ Skip (រំលង & រក្សាទុក)", callback_data="admin:free_save", style="primary")],
                 [InlineKeyboardButton("✅ Save (រក្សាទុក)", callback_data="admin:free_save", style="success")],
                 [InlineKeyboardButton("❌ បោះបង់", callback_data="admin:free_menu", style="danger")],
             ]
