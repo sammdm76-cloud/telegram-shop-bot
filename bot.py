@@ -15,6 +15,7 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
+    LinkPreviewOptions,
     MenuButtonCommands,
     ReplyKeyboardMarkup,
     Update,
@@ -26,6 +27,7 @@ from telegram.ext import (
     CommandHandler,
     ContextTypes,
     ConversationHandler,
+    Defaults,
     MessageHandler,
     filters,
 )
@@ -3204,6 +3206,7 @@ def main() -> None:
     app = (
         Application.builder()
         .token(BOT_TOKEN)
+        .defaults(Defaults(link_preview_options=LinkPreviewOptions(is_disabled=True)))
         .post_init(post_init)
         .connect_timeout(15.0)
         .read_timeout(20.0)
