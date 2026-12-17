@@ -77,6 +77,7 @@ FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK, FRE
 SET_STOCK_MSG = 42
 SET_SHOP_NOTICE, BROADCAST_MSG = range(43, 45)
 AR_KEYWORDS, AR_REPLY = range(45, 47)
+TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
 
 DEFAULT_STOCK_LIMIT_MSG = "⚠️ សូមអភ័យទោស! ទំនិញ {name} នៅសល់ក្នុងស្តុកតែ {stock} ប៉ុណ្ណោះ។"
 
@@ -151,7 +152,10 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
 
     rows = [
         [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
-        [InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free+Paid)", callback_data="free:list", style="primary")],
+        [
+            InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free+Paid)", callback_data="free:list", style="primary"),
+            InlineKeyboardButton("💰 ដាក់ប្រាក់ (Buy Credit)", callback_data="credit:topup", style="success"),
+        ],
         [
             InlineKeyboardButton(cart_label, callback_data="cart:view", style="primary"),
             InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine", style="primary"),
@@ -263,6 +267,7 @@ def _record_user_safe(user: object) -> None:
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     _record_user_safe(user)
+    credit = db.get_user_credit(user.id) if hasattr(db, "get_user_credit") else 0.0
     banner_id = db.get_setting("welcome_banner_file_id")
     shop_notice = (db.get_setting("shop_notice", "") or "").strip()
     notice_block = f"📢 <b>ដំណឹង៖</b> {shop_notice}\n━━━━━━━━━━━━━━━━━━━━\n" if shop_notice else ""
@@ -270,6 +275,7 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"✨ <b>សូមស្វាគមន៍, {user.first_name}!</b> 👋\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         f"{notice_block}"
+        f"💰 <b>ទឹកប្រាក់ Credit របស់អ្នក៖</b> <b>{fmt_price(credit)}</b>\n"
         "📱 ទិញទំនិញងាយស្រួល រហ័ស និងទំនុកចិត្តខ្ពស់\n"
         "👇 សូមជ្រើសរើសមុខងារខាងក្រោម៖"
     )
@@ -622,19 +628,32 @@ async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     context.user_data["chk_phone"] = phone
     context.user_data["chk_address"] = address
 
-    cart = db.get_cart(update.effective_user.id)
+    user_id = update.effective_user.id
+    cart = db.get_cart(user_id)
     total = sum(i["subtotal"] for i in cart)
-    kb = InlineKeyboardMarkup(
-        [[InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")]]
-    )
+    credit = db.get_user_credit(user_id) if hasattr(db, "get_user_credit") else 0.0
+    btn_rows = []
+    if credit + 1e-9 >= total:
+        btn_rows.append(
+            [
+                InlineKeyboardButton(
+                    f"💰 បង់ដោយ Credit ({fmt_price(credit)})",
+                    callback_data="checkout:credit",
+                    style="success",
+                )
+            ]
+        )
+    btn_rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")])
+    kb = InlineKeyboardMarkup(btn_rows)
     pay_info = get_payment_info()
     qr_id = get_qr_file_id()
     pay_text = (
         f"💳 <b>(ជំហាន ២/២) ការទូទាត់ប្រាក់</b>\n\n"
         f"👤 {name} | 📞 {phone} | 📍 {address}\n"
         f"💰 ទឹកប្រាក់ត្រូវបង់៖ <b>{fmt_price(total)}</b>\n"
+        f"🪙 Credit របស់អ្នក៖ <b>{fmt_price(credit)}</b>\n"
         f"🏦 {pay_info}\n\n"
-        "សូមស្កេន QR ឬវេរប្រាក់តាមលេខគណនីខាងលើ រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះដើម្បីបញ្ជាក់ការកម្ម៉ង់៖"
+        "សូមចុច <b>បង់ដោយ Credit</b> (បើមានទឹកប្រាក់គ្រប់) ឬស្កេន QR រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ៖"
     )
     if qr_id:
         await update.message.reply_photo(
@@ -649,6 +668,7 @@ async def finalize_order(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
     payment_proof_file_id: str | None = None,
+    paid_by_credit: bool = False,
 ) -> int:
     user = update.effective_user
     name = context.user_data.pop("chk_name", user.first_name)
@@ -672,12 +692,19 @@ async def finalize_order(
         )
         return ConversationHandler.END
 
+    if paid_by_credit:
+        db.update_order_status(order_id, "confirmed")
 
     item_lines = "\n".join(
         f"  • {i['name']} x{i['quantity']} = {fmt_price(i['price'] * i['quantity'])}"
         for i in items
     )
-    pay_method = "ផ្ញើវិក្កយបត្ររួចរាល់ 📸" if payment_proof_file_id else "បង់ពេលទទួលទំនិញ (COD) 💵"
+    if paid_by_credit:
+        pay_method = "បង់ដោយ Credit ក្នុង Bot រួចរាល់ 💰✅"
+    elif payment_proof_file_id:
+        pay_method = "ផ្ញើវិក្កយបត្ររួចរាល់ 📸"
+    else:
+        pay_method = "បង់ពេលទទួលទំនិញ (COD) 💵"
 
     customer_msg = (
         f"🎉 <b>ការកម្ម៉ង់ #{order_id} បានជោគជ័យ!</b>\n\n"
@@ -743,6 +770,156 @@ async def checkout_payment_photo(update: Update, context: ContextTypes.DEFAULT_T
 async def checkout_cod(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.callback_query.answer()
     return await finalize_order(update, context, payment_proof_file_id=None)
+
+
+async def checkout_credit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    user_id = update.effective_user.id
+    cart = db.get_cart(user_id)
+    if not cart:
+        await query.answer()
+        await show_cart(update, context)
+        return ConversationHandler.END
+    total = sum(i["subtotal"] for i in cart)
+    if not db.deduct_user_credit(user_id, total):
+        await query.answer("⚠️ ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!", show_alert=True)
+        return CHK_PAYMENT
+    await query.answer("💰 បានទូទាត់ដោយ Credit ជោគជ័យ!")
+    return await finalize_order(update, context, payment_proof_file_id=None, paid_by_credit=True)
+
+
+# ---------------------------------------------------------------------------
+# Buy Credit / Top-up Conversation
+# ---------------------------------------------------------------------------
+
+
+async def credit_topup_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    user = update.effective_user
+    _record_user_safe(user)
+    bal = db.get_user_credit(user.id)
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("$5", callback_data="credit:amt:5", style="primary"),
+                InlineKeyboardButton("$10", callback_data="credit:amt:10", style="primary"),
+                InlineKeyboardButton("$20", callback_data="credit:amt:20", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("$50", callback_data="credit:amt:50", style="primary"),
+                InlineKeyboardButton("$100", callback_data="credit:amt:100", style="primary"),
+            ],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")],
+        ]
+    )
+    await send_or_edit(
+        update,
+        f"💰 <b>ដាក់ប្រាក់ចូលគណនី (Buy Credit)</b>\n\n"
+        f"🪙 ទឹកប្រាក់បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(bal)}</b>\n\n"
+        "សូមជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម ឬ <b>វាយបញ្ចូលចំនួនទឹកប្រាក់</b> (ឧ. <code>15</code> ឬ <code>25.5</code>)៖",
+        reply_markup=kb,
+    )
+    return TOPUP_AMOUNT
+
+
+async def credit_topup_amount(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        raw = update.callback_query.data.split("credit:amt:", 1)[1]
+    else:
+        raw = (update.message.text or "").strip().replace("$", "")
+
+    try:
+        amount = float(raw)
+        if amount <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនទឹកប្រាក់ជាលេខវិជ្ជមាន (ឧ. 10)៖")
+        return TOPUP_AMOUNT
+
+    context.user_data["topup_amount"] = amount
+    pay_info = get_payment_info()
+    qr_id = get_qr_file_id()
+    kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("❌ បោះបង់", callback_data="menu:home", style="danger")]]
+    )
+    msg_text = (
+        f"💳 <b>ដាក់ប្រាក់ចំនួន {fmt_price(amount)}</b>\n\n"
+        f"🏦 {pay_info}\n\n"
+        "សូមស្កេន QR ឬវេរប្រាក់តាមលេខគណនីខាងលើ រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ៖"
+    )
+    if qr_id:
+        if update.callback_query and update.callback_query.message:
+            await _safe_delete(update.callback_query.message)
+            sent = await update.callback_query.message.chat.send_photo(
+                photo=qr_id, caption=msg_text, reply_markup=kb, parse_mode="HTML"
+            )
+            _LAST_BOT_MSG[update.callback_query.message.chat.id] = sent.message_id
+        elif update.effective_chat:
+            sent = await update.effective_chat.send_photo(
+                photo=qr_id, caption=msg_text, reply_markup=kb, parse_mode="HTML"
+            )
+            _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+    else:
+        await send_or_edit(update, msg_text, reply_markup=kb)
+    return TOPUP_PROOF
+
+
+async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    user = update.effective_user
+    amount = float(context.user_data.pop("topup_amount", 0.0))
+    if amount <= 0 or not update.message or not update.message.photo:
+        return ConversationHandler.END
+
+    proof_id = update.message.photo[-1].file_id
+    topup_id = db.create_topup(
+        user_id=user.id,
+        username=user.username,
+        customer_name=user.first_name,
+        amount=amount,
+        proof_file_id=proof_id,
+    )
+    await update.message.reply_text(
+        f"✅ បានផ្ញើសំណើដាក់ប្រាក់ <b>{fmt_price(amount)}</b> (#{topup_id}) ទៅកាន់ Admin រួចរាល់!\n"
+        "សូមរង់ចាំ Admin ពិនិត្យ និងអនុម័តក្នុងពេលឆាប់ៗនេះ។",
+        reply_markup=main_menu_keyboard(user.id),
+        parse_mode="HTML",
+    )
+
+    uname = f"@{user.username}" if user.username else f"ID: {user.id}"
+    admin_caption = (
+        f"💰 <b>សំណើដាក់ប្រាក់ថ្មី #{topup_id}</b>\n\n"
+        f"👤 ភ្ញៀវ៖ {user.first_name} ({uname})\n"
+        f"💵 ចំនួន៖ <b>{fmt_price(amount)}</b>"
+    )
+    admin_kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    f"✅ អនុម័ត (+{fmt_price(amount)})",
+                    callback_data=f"admin:topup_ok:{topup_id}",
+                    style="success",
+                ),
+                InlineKeyboardButton(
+                    "❌ បដិសេធ",
+                    callback_data=f"admin:topup_no:{topup_id}",
+                    style="danger",
+                ),
+            ]
+        ]
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            await context.bot.send_photo(
+                chat_id=admin_id,
+                photo=proof_id,
+                caption=admin_caption,
+                reply_markup=admin_kb,
+                parse_mode="HTML",
+            )
+        except Exception as exc:
+            logger.warning("Failed to notify admin %s for topup: %s", admin_id, exc)
+    return ConversationHandler.END
 
 
 async def checkout_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -3063,6 +3240,55 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 db.delete_auto_reply(ar_id)
             await query.answer("🗑️ បានលុប Auto-Reply!", show_alert=False)
             await show_admin_ar_menu(update, context)
+        elif data.startswith("admin:topup_ok:"):
+            topup_id = int(data.split("admin:topup_ok:", 1)[1])
+            tp = db.get_topup(topup_id)
+            if not tp or tp["status"] != "pending":
+                await query.answer("សំណើនេះត្រូវបានដោះស្រាយរួចហើយ។", show_alert=True)
+                return
+            new_bal = db.add_user_credit(tp["user_id"], tp["amount"])
+            db.set_topup_status(topup_id, "approved")
+            await query.answer(f"✅ បានបន្ថែម {fmt_price(tp['amount'])}!")
+            try:
+                await query.edit_message_caption(
+                    caption=f"✅ <b>បានអនុម័ត #{topup_id}</b> (+{fmt_price(tp['amount'])}) ជូន {tp['customer_name']}",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(
+                    chat_id=tp["user_id"],
+                    text=(
+                        f"🎉 <b>ការដាក់ប្រាក់ {fmt_price(tp['amount'])} (#{topup_id}) ត្រូវបានអនុម័ត!</b>\n\n"
+                        f"💰 ទឹកប្រាក់ Credit បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(new_bal)}</b>"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        elif data.startswith("admin:topup_no:"):
+            topup_id = int(data.split("admin:topup_no:", 1)[1])
+            tp = db.get_topup(topup_id)
+            if not tp or tp["status"] != "pending":
+                await query.answer("សំណើនេះត្រូវបានដោះស្រាយរួចហើយ។", show_alert=True)
+                return
+            db.set_topup_status(topup_id, "rejected")
+            await query.answer("❌ បានបដិសេធសំណើដាក់ប្រាក់!")
+            try:
+                await query.edit_message_caption(
+                    caption=f"❌ <b>បានបដិសេធ #{topup_id}</b> ({fmt_price(tp['amount'])}) របស់ {tp['customer_name']}",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(
+                    chat_id=tp["user_id"],
+                    text=f"❌ សំណើដាក់ប្រាក់ {fmt_price(tp['amount'])} (#{topup_id}) ត្រូវបានបដិសេធ។ សូមទាក់ទង Admin។",
+                )
+            except Exception:
+                pass
         elif data.startswith("admin:free_detail:"):
             res_id = int(data.split("admin:free_detail:", 1)[1])
             await show_admin_free_detail(update, context, res_id)
@@ -3235,6 +3461,7 @@ def main() -> None:
             CHK_PAYMENT: [
                 MessageHandler(filters.PHOTO, checkout_payment_photo),
                 CallbackQueryHandler(checkout_cod, pattern="^checkout:cod$"),
+                CallbackQueryHandler(checkout_credit, pattern="^checkout:credit$"),
             ],
         },
         fallbacks=common_fallbacks,
@@ -3418,6 +3645,21 @@ def main() -> None:
         allow_reentry=True,
     )
 
+    credit_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(credit_topup_start, pattern="^credit:topup$")],
+        states={
+            TOPUP_AMOUNT: [
+                CallbackQueryHandler(credit_topup_amount, pattern="^credit:amt:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, credit_topup_amount),
+            ],
+            TOPUP_PROOF: [
+                MessageHandler(filters.PHOTO, credit_topup_proof),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
     edit_stock_conv = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(admin_edit_field_start, pattern="^admin:edit_field:"),
@@ -3451,6 +3693,7 @@ def main() -> None:
     app.add_handler(set_notice_conv)
     app.add_handler(broadcast_conv)
     app.add_handler(ar_conv)
+    app.add_handler(credit_conv)
     app.add_handler(edit_stock_conv)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))

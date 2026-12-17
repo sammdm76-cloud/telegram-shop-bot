@@ -166,7 +166,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 CREATE TABLE IF NOT EXISTS bot_users (
                     user_id BIGINT PRIMARY KEY,
                     first_name TEXT NOT NULL DEFAULT '',
-                    last_seen TEXT NOT NULL
+                    last_seen TEXT NOT NULL,
+                    credit_balance DOUBLE PRECISION NOT NULL DEFAULT 0
                 )
                 """,
                 """
@@ -176,9 +177,24 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     reply TEXT NOT NULL
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS topups (
+                    id SERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL,
+                    username TEXT,
+                    customer_name TEXT,
+                    amount DOUBLE PRECISION NOT NULL,
+                    proof_file_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL
+                )
+                """,
             ]
             for stmt in ddl_statements:
                 conn.execute(stmt)
+            conn.execute(
+                "ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS credit_balance DOUBLE PRECISION NOT NULL DEFAULT 0"
+            )
         else:
             conn.executescript(
                 """
@@ -246,7 +262,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 CREATE TABLE IF NOT EXISTS bot_users (
                     user_id INTEGER PRIMARY KEY,
                     first_name TEXT NOT NULL DEFAULT '',
-                    last_seen TEXT NOT NULL
+                    last_seen TEXT NOT NULL,
+                    credit_balance REAL NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS auto_replies (
@@ -254,8 +271,22 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     keywords TEXT NOT NULL,
                     reply TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS topups (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    username TEXT,
+                    customer_name TEXT,
+                    amount REAL NOT NULL,
+                    proof_file_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
+            cols = [r["name"] for r in conn.execute("PRAGMA table_info(bot_users)").fetchall()]
+            if "credit_balance" not in cols:
+                conn.execute("ALTER TABLE bot_users ADD COLUMN credit_balance REAL NOT NULL DEFAULT 0")
 
         brand_count = conn.execute("SELECT COUNT(*) FROM brands").fetchone()[0]
         if brand_count == 0:
@@ -692,6 +723,90 @@ def add_auto_reply(keywords: str, reply: str, db_path: Path = DB_PATH) -> int:
 def delete_auto_reply(ar_id: int, db_path: Path = DB_PATH) -> None:
     with get_conn(db_path) as conn:
         conn.execute("DELETE FROM auto_replies WHERE id = ?", (ar_id,))
+
+
+def get_user_credit(user_id: int, db_path: Path = DB_PATH) -> float:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT credit_balance FROM bot_users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        return float(row["credit_balance"]) if row else 0.0
+
+
+def add_user_credit(user_id: int, amount: float, db_path: Path = DB_PATH) -> float:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_users (user_id, first_name, last_seen, credit_balance)
+            VALUES (?, '', ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                credit_balance = bot_users.credit_balance + EXCLUDED.credit_balance,
+                last_seen = EXCLUDED.last_seen
+            """,
+            (user_id, now, amount),
+        )
+        row = conn.execute(
+            "SELECT credit_balance FROM bot_users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        return float(row["credit_balance"]) if row else 0.0
+
+
+def deduct_user_credit(user_id: int, amount: float, db_path: Path = DB_PATH) -> bool:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT credit_balance FROM bot_users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        bal = float(row["credit_balance"]) if row else 0.0
+        if bal + 1e-9 < amount:
+            return False
+        new_bal = max(0.0, round(bal - amount, 4))
+        conn.execute(
+            "UPDATE bot_users SET credit_balance = ? WHERE user_id = ?",
+            (new_bal, user_id),
+        )
+        return True
+
+
+def create_topup(
+    user_id: int,
+    username: str | None,
+    customer_name: str,
+    amount: float,
+    proof_file_id: str | None,
+    db_path: Path = DB_PATH,
+) -> int:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO topups (user_id, username, customer_name, amount, proof_file_id, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'pending', ?)
+                RETURNING id
+                """,
+                (user_id, username, customer_name, amount, proof_file_id, now),
+            )
+            return cur.fetchone()[0]
+        cur = conn.execute(
+            """
+            INSERT INTO topups (user_id, username, customer_name, amount, proof_file_id, status, created_at)
+            VALUES (?, ?, ?, ?, ?, 'pending', ?)
+            """,
+            (user_id, username, customer_name, amount, proof_file_id, now),
+        )
+        return cur.lastrowid
+
+
+def get_topup(topup_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM topups WHERE id = ?", (topup_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def set_topup_status(topup_id: int, status: str, db_path: Path = DB_PATH) -> None:
+    with get_conn(db_path) as conn:
+        conn.execute("UPDATE topups SET status = ? WHERE id = ?", (status, topup_id))
 
 
 def update_free_resource_content(
