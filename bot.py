@@ -89,6 +89,7 @@ TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
     TOOL_ADD_TYPE,
     TOOL_ADD_NAME,
     TOOL_ADD_PRICE,
+    TOOL_ADD_STOCK,
     TOOL_ADD_DUR,
     TOOL_ADD_DESC,
     TOOL_ADD_PHOTO,
@@ -96,7 +97,7 @@ TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
     TOOL_EDIT_PHOTO,
     TOOL_ORDER_NOTE,
     TOOL_ORDER_PROOF,
-) = range(50, 60)
+) = range(50, 61)
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -1061,13 +1062,16 @@ async def show_tools_list(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     rows = []
     for it in items:
         dur = f" ({it['duration']})" if it.get("duration") else ""
+        stock = int(it.get("stock", 1))
+        st_txt = "" if stock > 0 else " (អស់)"
+        btn_style = "primary" if stock > 0 else "danger"
         icon = "⏳" if it.get("deal_type") == "rent" else ("🏷️" if it.get("deal_type") == "sale" else "🔄")
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"{icon} {it['name']} • {fmt_price(it['price'])}{dur}",
+                    f"{icon} {it['name']} • {fmt_price(it['price'])}{dur}{st_txt}",
                     callback_data=f"tools:view:{it['id']}",
-                    style="primary",
+                    style=btn_style,
                 )
             ]
         )
@@ -1090,25 +1094,28 @@ async def show_tool_detail(
         return
 
     deal_lbl = DEAL_TYPE_LABELS.get(it.get("deal_type", "rent"), it.get("deal_type", ""))
+    stock = int(it.get("stock", 1))
     dur_line = f"⏱️ រយៈពេល / ប្រភេទ៖ <b>{it['duration']}</b>\n" if it.get("duration") else ""
     desc_line = f"\n📝 {it['description']}\n" if it.get("description") else ""
     text = (
         f"🛠️ <b>{it['name']}</b>\n"
         f"📂 សេវាកម្ម៖ <b>{deal_lbl}</b>\n"
         f"💵 តម្លៃ៖ <b>{fmt_price(it['price'])}</b>\n"
+        f"📦 នៅសល់ក្នុងស្តុក៖ <b>{stock}</b>\n"
         f"{dur_line}"
         f"{desc_line}"
     )
     ask_text = quote(f"សួស្តី Admin! ខ្ញុំចង់សួរអំពី {it['name']} ({fmt_price(it['price'])})")
     sep = "&" if "?" in ADMIN_CONTACT_URL else "?"
     ask_url = f"{ADMIN_CONTACT_URL}{sep}text={ask_text}"
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("💳 ទិញ / ជួលឥឡូវ", callback_data=f"tools:order:{item_id}", style="success")],
-            [InlineKeyboardButton("💬 ឆាតសួរ Admin", url=ask_url, style="primary")],
-            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="tools:list")],
-        ]
-    )
+    btn_rows = []
+    if stock > 0:
+        btn_rows.append(
+            [InlineKeyboardButton("💳 ទិញ / ជួលឥឡូវ", callback_data=f"tools:order:{item_id}", style="success")]
+        )
+    btn_rows.append([InlineKeyboardButton("💬 ឆាតសួរ Admin", url=ask_url, style="primary")])
+    btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="tools:list")])
+    kb = InlineKeyboardMarkup(btn_rows)
     query = update.callback_query
     if it.get("image_file_id") and query and query.message:
         await _safe_delete(query.message)
@@ -1122,12 +1129,13 @@ async def show_tool_detail(
 
 async def tool_order_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
-    await query.answer()
     item_id = int(query.data.split("tools:order:", 1)[1])
     it = db.get_tool_rental(item_id)
-    if not it:
+    if not it or int(it.get("stock", 1)) <= 0:
+        await query.answer("😔 សូមអភ័យទោស! មុខទំនិញនេះអស់ស្តុកហើយ។", show_alert=True)
         await show_tools_list(update, context)
         return ConversationHandler.END
+    await query.answer()
     context.user_data["tool_order_id"] = item_id
     await send_or_edit(
         update,
@@ -1145,6 +1153,8 @@ async def tool_order_note(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     it = db.get_tool_rental(item_id) if item_id else None
     if not it:
         return ConversationHandler.END
+    if hasattr(db, "deduct_tool_stock"):
+        db.deduct_tool_stock(item_id, 1)
     note = (update.message.text or "").strip()
     if not note:
         await update.message.reply_text("⚠️ សូមវាយបញ្ចូលព័ត៌មានទំនាក់ទំនង ឬ Email Tool៖")
@@ -1197,6 +1207,8 @@ async def _finish_tool_order(
     it = db.get_tool_rental(item_id) if item_id else None
     if not it:
         return ConversationHandler.END
+    if hasattr(db, "deduct_tool_stock"):
+        db.deduct_tool_stock(item_id, 1)
 
     pay_txt = "បង់ដោយ Credit ក្នុង Bot រួចរាល់ 💰✅" if paid_by_credit else "ផ្ញើវិក្កយបត្ររួចរាល់ 📸"
     await send_or_edit(
@@ -1263,13 +1275,15 @@ async def show_admin_tools_menu(update: Update, context: ContextTypes.DEFAULT_TY
         ]
     ]
     for it in items:
+        stock = int(it.get("stock", 1))
+        btn_style = "success" if stock > 0 else "danger"
         icon = "⏳" if it.get("deal_type") == "rent" else ("🏷️" if it.get("deal_type") == "sale" else "🔄")
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"{icon} {it['name']} • {fmt_price(it['price'])}",
+                    f"{icon} {it['name']} • {fmt_price(it['price'])} (ស្តុក: {stock})",
                     callback_data=f"admin:tool_detail:{it['id']}",
-                    style="primary",
+                    style=btn_style,
                 )
             ]
         )
@@ -1290,11 +1304,13 @@ async def show_admin_tool_detail(
         await show_admin_tools_menu(update, context)
         return
     photo_st = "មានរូបភាព ✅" if it.get("image_file_id") else "មិនទាន់មាន ❌"
+    stock = int(it.get("stock", 1))
     text = (
         f"{notice}"
         f"🛠️ <b>កែសម្រួល៖ {it['name']}</b>\n"
         f"📂 សេវាកម្ម៖ <b>{DEAL_TYPE_LABELS.get(it['deal_type'], it['deal_type'])}</b>\n"
         f"💵 តម្លៃ៖ <b>{fmt_price(it['price'])}</b>\n"
+        f"📦 ស្តុក៖ <b>{stock}</b>\n"
         f"⏱️ រយៈពេល៖ <b>{it.get('duration') or '-'}</b>\n"
         f"🖼️ រូបភាព៖ <b>{photo_st}</b>\n"
         f"📝 ការពិពណ៌នា៖ {it.get('description') or '<i>(ទទេ)</i>'}"
@@ -1306,13 +1322,14 @@ async def show_admin_tool_detail(
                 InlineKeyboardButton("💵 កែតម្លៃ", callback_data=f"admin:tool_ef:{item_id}:price", style="primary"),
             ],
             [
+                InlineKeyboardButton("📦 កែស្តុក", callback_data=f"admin:tool_ef:{item_id}:stock", style="primary"),
                 InlineKeyboardButton("⏱️ កែរយៈពេល", callback_data=f"admin:tool_ef:{item_id}:duration", style="primary"),
-                InlineKeyboardButton("🖼️ កែរូបភាព", callback_data=f"admin:tool_ef:{item_id}:image_file_id", style="primary"),
             ],
             [
+                InlineKeyboardButton("🖼️ កែរូបភាព", callback_data=f"admin:tool_ef:{item_id}:image_file_id", style="primary"),
                 InlineKeyboardButton("📝 កែការពិពណ៌នា", callback_data=f"admin:tool_ef:{item_id}:description", style="primary"),
-                InlineKeyboardButton("🗑️ លុបចេញ", callback_data=f"admin:tool_del:{item_id}", style="danger"),
             ],
+            [InlineKeyboardButton("🗑️ លុបចេញ", callback_data=f"admin:tool_del:{item_id}", style="danger")],
             [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:tools_menu")],
         ]
     )
@@ -1374,7 +1391,23 @@ async def admin_tool_add_price(update: Update, context: ContextTypes.DEFAULT_TYP
         return TOOL_ADD_PRICE
     context.user_data["tool_price"] = price
     await update.message.reply_text(
-        "⏱️ <b>(ជំហាន ៣/៥)</b> សូមវាយបញ្ចូល <b>រយៈពេល</b> (ឧ. <code>៦ ម៉ោង</code>, <code>១ ឆ្នាំ</code>) ឬ /skip ដើម្បីរំលង៖",
+        "📦 <b>(ជំហាន ៣/៦)</b> សូមវាយបញ្ចូល <b>ចំនួនស្តុក</b> (ជាលេខគត់ ឧ. <code>5</code> ឬ <code>10</code>)៖",
+        parse_mode="HTML",
+    )
+    return TOOL_ADD_STOCK
+
+
+async def admin_tool_add_stock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        stock = int(update.message.text.strip())
+        if stock < 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់ (ឧ. 5)៖")
+        return TOOL_ADD_STOCK
+    context.user_data["tool_stock"] = stock
+    await update.message.reply_text(
+        "⏱️ <b>(ជំហាន ៤/៦)</b> សូមវាយបញ្ចូល <b>រយៈពេល</b> (ឧ. <code>៦ ម៉ោង</code>, <code>១ ឆ្នាំ</code>) ឬ /skip ដើម្បីរំលង៖",
         parse_mode="HTML",
     )
     return TOOL_ADD_DUR
@@ -1384,7 +1417,7 @@ async def admin_tool_add_dur(update: Update, context: ContextTypes.DEFAULT_TYPE)
     txt = update.message.text.strip()
     context.user_data["tool_dur"] = "" if txt == "/skip" else txt
     await update.message.reply_text(
-        "📝 <b>(ជំហាន ៤/៥)</b> សូមវាយបញ្ចូល <b>ការពិពណ៌នា / ព័ត៌មានបន្ថែម</b> (ឬ /skip)៖",
+        "📝 <b>(ជំហាន ៥/៦)</b> សូមវាយបញ្ចូល <b>ការពិពណ៌នា / ព័ត៌មានបន្ថែម</b> (ឬ /skip)៖",
         parse_mode="HTML",
     )
     return TOOL_ADD_DESC
@@ -1394,7 +1427,7 @@ async def admin_tool_add_desc(update: Update, context: ContextTypes.DEFAULT_TYPE
     txt = update.message.text.strip()
     context.user_data["tool_desc"] = "" if txt == "/skip" else txt
     await update.message.reply_text(
-        "🖼️ <b>(ជំហាន ៥/៥)</b> សូមផ្ញើ <b>រូបភាព</b> មកទីនេះ ឬវាយ /skip ដើម្បីរក្សាទុក៖",
+        "🖼️ <b>(ជំហាន ៦/៦)</b> សូមផ្ញើ <b>រូបភាព</b> មកទីនេះ ឬវាយ /skip ដើម្បីរក្សាទុក៖",
         parse_mode="HTML",
     )
     return TOOL_ADD_PHOTO
@@ -1404,9 +1437,10 @@ async def admin_tool_add_save(update: Update, context: ContextTypes.DEFAULT_TYPE
     name = context.user_data.pop("tool_name", "Tool")
     deal_type = context.user_data.pop("tool_type", "rent")
     price = float(context.user_data.pop("tool_price", 0.0))
+    stock = int(context.user_data.pop("tool_stock", 1))
     dur = context.user_data.pop("tool_dur", "")
     desc = context.user_data.pop("tool_desc", "")
-    db.add_tool_rental(name, deal_type, price, dur, desc, photo_id)
+    db.add_tool_rental(name, deal_type, price, dur, desc, photo_id, stock=stock)
     kb = InlineKeyboardMarkup(
         [[InlineKeyboardButton("🛠️ ត្រឡប់ទៅគ្រប់គ្រង Tool & Box", callback_data="admin:tools_menu", style="success")]]
     )
@@ -1452,6 +1486,14 @@ async def admin_tool_ef_save_text(update: Update, context: ContextTypes.DEFAULT_
                 raise ValueError
         except ValueError:
             await update.message.reply_text("⚠️ សូមវាយបញ្ចូលតម្លៃជាលេខ៖")
+            return TOOL_EDIT_TEXT
+    elif field == "stock":
+        try:
+            val = int(raw)
+            if val < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់៖")
             return TOOL_EDIT_TEXT
     else:
         if not raw:
@@ -4314,6 +4356,7 @@ def main() -> None:
             TOOL_ADD_TYPE: [CallbackQueryHandler(admin_tool_add_type, pattern="^admin:tool_type:")],
             TOOL_ADD_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_tool_add_name)],
             TOOL_ADD_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_tool_add_price)],
+            TOOL_ADD_STOCK: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_tool_add_stock)],
             TOOL_ADD_DUR: [MessageHandler(filters.TEXT, admin_tool_add_dur)],
             TOOL_ADD_DESC: [MessageHandler(filters.TEXT, admin_tool_add_desc)],
             TOOL_ADD_PHOTO: [

@@ -198,6 +198,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     duration TEXT NOT NULL DEFAULT '',
                     description TEXT NOT NULL DEFAULT '',
                     image_file_id TEXT,
+                    stock INTEGER NOT NULL DEFAULT 1,
                     is_active INTEGER NOT NULL DEFAULT 1
                 )
                 """,
@@ -206,6 +207,9 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 conn.execute(stmt)
             conn.execute(
                 "ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS credit_balance DOUBLE PRECISION NOT NULL DEFAULT 0"
+            )
+            conn.execute(
+                "ALTER TABLE tool_rentals ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 1"
             )
         else:
             conn.executescript(
@@ -303,6 +307,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     duration TEXT NOT NULL DEFAULT '',
                     description TEXT NOT NULL DEFAULT '',
                     image_file_id TEXT,
+                    stock INTEGER NOT NULL DEFAULT 1,
                     is_active INTEGER NOT NULL DEFAULT 1
                 );
                 """
@@ -310,6 +315,9 @@ def init_db(db_path: Path = DB_PATH) -> None:
             cols = [r["name"] for r in conn.execute("PRAGMA table_info(bot_users)").fetchall()]
             if "credit_balance" not in cols:
                 conn.execute("ALTER TABLE bot_users ADD COLUMN credit_balance REAL NOT NULL DEFAULT 0")
+            tcols = [r["name"] for r in conn.execute("PRAGMA table_info(tool_rentals)").fetchall()]
+            if "stock" not in tcols:
+                conn.execute("ALTER TABLE tool_rentals ADD COLUMN stock INTEGER NOT NULL DEFAULT 1")
 
         brand_count = conn.execute("SELECT COUNT(*) FROM brands").fetchone()[0]
         if brand_count == 0:
@@ -855,30 +863,31 @@ def add_tool_rental(
     duration: str = "",
     description: str = "",
     image_file_id: str | None = None,
+    stock: int = 1,
     db_path: Path = DB_PATH,
 ) -> int:
     with get_conn(db_path) as conn:
         if getattr(conn, "is_postgres", False):
             cur = conn.execute(
                 """
-                INSERT INTO tool_rentals (name, deal_type, price, duration, description, image_file_id)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO tool_rentals (name, deal_type, price, duration, description, image_file_id, stock)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """,
-                (name, deal_type, price, duration, description, image_file_id),
+                (name, deal_type, price, duration, description, image_file_id, stock),
             )
             return cur.fetchone()[0]
         cur = conn.execute(
             """
-            INSERT INTO tool_rentals (name, deal_type, price, duration, description, image_file_id)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO tool_rentals (name, deal_type, price, duration, description, image_file_id, stock)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (name, deal_type, price, duration, description, image_file_id),
+            (name, deal_type, price, duration, description, image_file_id, stock),
         )
         return cur.lastrowid
 
 
-_ALLOWED_TOOL_FIELDS = {"name", "deal_type", "price", "duration", "description", "image_file_id"}
+_ALLOWED_TOOL_FIELDS = {"name", "deal_type", "price", "duration", "description", "image_file_id", "stock"}
 
 
 def update_tool_rental_field(
@@ -888,6 +897,15 @@ def update_tool_rental_field(
         raise ValueError(f"Invalid tool_rentals field: {field}")
     with get_conn(db_path) as conn:
         conn.execute(f"UPDATE tool_rentals SET {field} = ? WHERE id = ?", (value, item_id))
+
+
+def deduct_tool_stock(item_id: int, qty: int = 1, db_path: Path = DB_PATH) -> bool:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT stock FROM tool_rentals WHERE id = ?", (item_id,)).fetchone()
+        if not row or int(row["stock"]) < qty:
+            return False
+        conn.execute("UPDATE tool_rentals SET stock = stock - ? WHERE id = ?", (qty, item_id))
+        return True
 
 
 def delete_tool_rental(item_id: int, db_path: Path = DB_PATH) -> None:
