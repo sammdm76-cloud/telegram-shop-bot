@@ -1153,8 +1153,6 @@ async def tool_order_note(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     it = db.get_tool_rental(item_id) if item_id else None
     if not it:
         return ConversationHandler.END
-    if hasattr(db, "deduct_tool_stock"):
-        db.deduct_tool_stock(item_id, 1)
     note = (update.message.text or "").strip()
     if not note:
         await update.message.reply_text("⚠️ សូមវាយបញ្ចូលព័ត៌មានទំនាក់ទំនង ឬ Email Tool៖")
@@ -1207,8 +1205,13 @@ async def _finish_tool_order(
     it = db.get_tool_rental(item_id) if item_id else None
     if not it:
         return ConversationHandler.END
-    if hasattr(db, "deduct_tool_stock"):
-        db.deduct_tool_stock(item_id, 1)
+    if hasattr(db, "deduct_tool_stock") and not db.deduct_tool_stock(item_id, 1):
+        await send_or_edit(
+            update,
+            "😔 សូមអភ័យទោស! មុខទំនិញនេះអស់ស្តុកហើយ។",
+            reply_markup=main_menu_keyboard(user.id),
+        )
+        return ConversationHandler.END
 
     pay_txt = "បង់ដោយ Credit ក្នុង Bot រួចរាល់ 💰✅" if paid_by_credit else "ផ្ញើវិក្កយបត្ររួចរាល់ 📸"
     await send_or_edit(
