@@ -189,6 +189,18 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     created_at TEXT NOT NULL
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS tool_rentals (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    deal_type TEXT NOT NULL DEFAULT 'rent',
+                    price DOUBLE PRECISION NOT NULL,
+                    duration TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    image_file_id TEXT,
+                    is_active INTEGER NOT NULL DEFAULT 1
+                )
+                """,
             ]
             for stmt in ddl_statements:
                 conn.execute(stmt)
@@ -281,6 +293,17 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     proof_file_id TEXT,
                     status TEXT NOT NULL DEFAULT 'pending',
                     created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS tool_rentals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    deal_type TEXT NOT NULL DEFAULT 'rent',
+                    price REAL NOT NULL,
+                    duration TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    image_file_id TEXT,
+                    is_active INTEGER NOT NULL DEFAULT 1
                 );
                 """
             )
@@ -807,6 +830,69 @@ def get_topup(topup_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
 def set_topup_status(topup_id: int, status: str, db_path: Path = DB_PATH) -> None:
     with get_conn(db_path) as conn:
         conn.execute("UPDATE topups SET status = ? WHERE id = ?", (status, topup_id))
+
+
+def get_tool_rentals(active_only: bool = True, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        q = "SELECT * FROM tool_rentals"
+        if active_only:
+            q += " WHERE is_active = 1"
+        q += " ORDER BY id DESC"
+        rows = conn.execute(q).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_tool_rental(item_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM tool_rentals WHERE id = ?", (item_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def add_tool_rental(
+    name: str,
+    deal_type: str,
+    price: float,
+    duration: str = "",
+    description: str = "",
+    image_file_id: str | None = None,
+    db_path: Path = DB_PATH,
+) -> int:
+    with get_conn(db_path) as conn:
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO tool_rentals (name, deal_type, price, duration, description, image_file_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                RETURNING id
+                """,
+                (name, deal_type, price, duration, description, image_file_id),
+            )
+            return cur.fetchone()[0]
+        cur = conn.execute(
+            """
+            INSERT INTO tool_rentals (name, deal_type, price, duration, description, image_file_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (name, deal_type, price, duration, description, image_file_id),
+        )
+        return cur.lastrowid
+
+
+_ALLOWED_TOOL_FIELDS = {"name", "deal_type", "price", "duration", "description", "image_file_id"}
+
+
+def update_tool_rental_field(
+    item_id: int, field: str, value: Any, db_path: Path = DB_PATH
+) -> None:
+    if field not in _ALLOWED_TOOL_FIELDS:
+        raise ValueError(f"Invalid tool_rentals field: {field}")
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE tool_rentals SET {field} = ? WHERE id = ?", (value, item_id))
+
+
+def delete_tool_rental(item_id: int, db_path: Path = DB_PATH) -> None:
+    with get_conn(db_path) as conn:
+        conn.execute("UPDATE tool_rentals SET is_active = 0 WHERE id = ?", (item_id,))
 
 
 def update_free_resource_content(
