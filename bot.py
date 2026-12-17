@@ -97,7 +97,8 @@ TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
     TOOL_EDIT_PHOTO,
     TOOL_ORDER_NOTE,
     TOOL_ORDER_PROOF,
-) = range(50, 61)
+    TOOL_ORDER_QTY,
+) = range(50, 62)
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -1127,6 +1128,33 @@ async def show_tool_detail(
         await send_or_edit(update, text, reply_markup=kb)
 
 
+async def _render_tool_qty_prompt(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, it: dict, qty: int
+) -> None:
+    stock = int(it.get("stock", 1))
+    total = float(it["price"]) * qty
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("➖", callback_data="tools:qty_dec"),
+                InlineKeyboardButton(f"ចំនួន៖ {qty}", callback_data="tools:qty_noop"),
+                InlineKeyboardButton("➕", callback_data="tools:qty_inc"),
+            ],
+            [InlineKeyboardButton(f"✅ បន្ត ({fmt_price(total)})", callback_data="tools:qty_ok", style="success")],
+            [InlineKeyboardButton("❌ បោះបង់", callback_data=f"tools:view:{it['id']}", style="danger")],
+        ]
+    )
+    await send_or_edit(
+        update,
+        f"🛠️ <b>បញ្ជាទិញ / ជួល៖ {it['name']}</b>\n\n"
+        f"📦 នៅសល់ក្នុងស្តុក៖ <b>{stock}</b>\n"
+        f"🔢 ចំនួនដែលរើស៖ <b>{qty}</b>\n"
+        f"💰 សរុបត្រូវបង់៖ <b>{fmt_price(total)}</b>\n\n"
+        "សូមចុច <b>➖ / ➕</b> ដើម្បីរើសចំនួន រួចចុច <b>✅ បន្ត</b>៖",
+        reply_markup=kb,
+    )
+
+
 async def tool_order_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     item_id = int(query.data.split("tools:order:", 1)[1])
@@ -1137,9 +1165,51 @@ async def tool_order_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return ConversationHandler.END
     await query.answer()
     context.user_data["tool_order_id"] = item_id
+    context.user_data["tool_order_qty"] = 1
+    await _render_tool_qty_prompt(update, context, it, 1)
+    return TOOL_ORDER_QTY
+
+
+async def tool_order_qty_action(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    data = query.data
+    item_id = context.user_data.get("tool_order_id")
+    it = db.get_tool_rental(item_id) if item_id else None
+    if not it:
+        await query.answer()
+        await show_tools_list(update, context)
+        return ConversationHandler.END
+
+    stock = int(it.get("stock", 1))
+    qty = int(context.user_data.get("tool_order_qty", 1))
+
+    if data == "tools:qty_inc":
+        if qty >= stock:
+            await query.answer(f"⚠️ នៅសល់ក្នុងស្តុកតែ {stock} ប៉ុណ្ណោះ!", show_alert=True)
+            return TOOL_ORDER_QTY
+        qty += 1
+        context.user_data["tool_order_qty"] = qty
+        await query.answer()
+        await _render_tool_qty_prompt(update, context, it, qty)
+        return TOOL_ORDER_QTY
+    if data == "tools:qty_dec":
+        if qty <= 1:
+            await query.answer()
+            return TOOL_ORDER_QTY
+        qty -= 1
+        context.user_data["tool_order_qty"] = qty
+        await query.answer()
+        await _render_tool_qty_prompt(update, context, it, qty)
+        return TOOL_ORDER_QTY
+    if data == "tools:qty_noop":
+        await query.answer()
+        return TOOL_ORDER_QTY
+
+    await query.answer()
+    total = float(it["price"]) * qty
     await send_or_edit(
         update,
-        f"🛠️ <b>បញ្ជាទិញ / ជួល៖ {it['name']}</b> ({fmt_price(it['price'])})\n\n"
+        f"🛠️ <b>បញ្ជាទិញ / ជួល៖ {it['name']}</b> x{qty} ({fmt_price(total)})\n\n"
         "សូមវាយបញ្ចូល <b>Email / Username Tool / លេខទូរស័ព្ទ ឬ ទីតាំង</b> សម្រាប់ Admin ដំណើរការជូន៖",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("❌ បោះបង់", callback_data=f"tools:view:{item_id}", style="danger")]]
@@ -1160,10 +1230,11 @@ async def tool_order_note(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     context.user_data["tool_order_note"] = note
 
     user_id = update.effective_user.id
-    price = float(it["price"])
+    qty = int(context.user_data.get("tool_order_qty", 1))
+    total = float(it["price"]) * qty
     credit = db.get_user_credit(user_id)
     rows = []
-    if credit + 1e-9 >= price:
+    if credit + 1e-9 >= total:
         rows.append(
             [
                 InlineKeyboardButton(
@@ -1179,9 +1250,9 @@ async def tool_order_note(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     pay_info = get_payment_info()
     qr_id = get_qr_file_id()
     pay_text = (
-        f"💳 <b>ទូទាត់សម្រាប់៖ {it['name']}</b>\n\n"
+        f"💳 <b>ទូទាត់សម្រាប់៖ {it['name']} x{qty}</b>\n\n"
         f"📝 ព័ត៌មានភ្ញៀវ៖ {note}\n"
-        f"💵 តម្លៃ៖ <b>{fmt_price(price)}</b>\n"
+        f"💵 សរុបត្រូវបង់៖ <b>{fmt_price(total)}</b>\n"
         f"🪙 Credit របស់អ្នក៖ <b>{fmt_price(credit)}</b>\n"
         f"🏦 {pay_info}\n\n"
         "សូមចុច <b>បង់ដោយ Credit</b> ឬស្កេន QR រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ៖"
@@ -1201,23 +1272,25 @@ async def _finish_tool_order(
 ) -> int:
     user = update.effective_user
     item_id = context.user_data.pop("tool_order_id", None)
+    qty = int(context.user_data.pop("tool_order_qty", 1))
     note = context.user_data.pop("tool_order_note", "-")
     it = db.get_tool_rental(item_id) if item_id else None
     if not it:
         return ConversationHandler.END
-    if hasattr(db, "deduct_tool_stock") and not db.deduct_tool_stock(item_id, 1):
+    if hasattr(db, "deduct_tool_stock") and not db.deduct_tool_stock(item_id, qty):
         await send_or_edit(
             update,
-            "😔 សូមអភ័យទោស! មុខទំនិញនេះអស់ស្តុកហើយ។",
+            "😔 សូមអភ័យទោស! ចំនួនស្តុកមិនគ្រប់គ្រាន់ទេ។",
             reply_markup=main_menu_keyboard(user.id),
         )
         return ConversationHandler.END
 
+    total = float(it["price"]) * qty
     pay_txt = "បង់ដោយ Credit ក្នុង Bot រួចរាល់ 💰✅" if paid_by_credit else "ផ្ញើវិក្កយបត្ររួចរាល់ 📸"
     await send_or_edit(
         update,
-        f"🎉 <b>បានទទួលការបញ្ជាទិញ/ជួល៖ {it['name']}</b>\n\n"
-        f"💵 តម្លៃ៖ <b>{fmt_price(it['price'])}</b>\n"
+        f"🎉 <b>បានទទួលការបញ្ជាទិញ/ជួល៖ {it['name']} x{qty}</b>\n\n"
+        f"💵 សរុប៖ <b>{fmt_price(total)}</b>\n"
         f"📝 ព័ត៌មាន៖ {note}\n"
         f"💳 ការទូទាត់៖ {pay_txt}\n\n"
         "Admin នឹងរៀបចំ Account / ផ្ញើជូនអ្នកក្នុងពេលឆាប់ៗនេះ!",
@@ -1227,8 +1300,8 @@ async def _finish_tool_order(
     uname = f"@{user.username}" if user.username else f"ID: {user.id}"
     admin_msg = (
         f"🛠️ <b>មានការទិញ / ជួល Tool ថ្មី!</b>\n\n"
-        f"📦 ឈ្មោះ៖ <b>{it['name']}</b> ({DEAL_TYPE_LABELS.get(it['deal_type'], it['deal_type'])})\n"
-        f"💵 តម្លៃ៖ <b>{fmt_price(it['price'])}</b>\n"
+        f"📦 ឈ្មោះ៖ <b>{it['name']} x{qty}</b> ({DEAL_TYPE_LABELS.get(it['deal_type'], it['deal_type'])})\n"
+        f"💵 សរុប៖ <b>{fmt_price(total)}</b>\n"
         f"👤 ភ្ញៀវ៖ {user.first_name} ({uname})\n"
         f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{note}</code>\n"
         f"💳 ការទូទាត់៖ {pay_txt}"
@@ -1250,11 +1323,13 @@ async def tool_order_pay_credit(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     user_id = update.effective_user.id
     item_id = context.user_data.get("tool_order_id")
+    qty = int(context.user_data.get("tool_order_qty", 1))
     it = db.get_tool_rental(item_id) if item_id else None
     if not it:
         await query.answer()
         return ConversationHandler.END
-    if not db.deduct_user_credit(user_id, float(it["price"])):
+    total = float(it["price"]) * qty
+    if not db.deduct_user_credit(user_id, total):
         await query.answer("⚠️ ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!", show_alert=True)
         return TOOL_ORDER_PROOF
     await query.answer("💰 បានទូទាត់ដោយ Credit ជោគជ័យ!")
@@ -4351,6 +4426,9 @@ def main() -> None:
             CallbackQueryHandler(admin_tool_ef_start, pattern="^admin:tool_ef:"),
         ],
         states={
+            TOOL_ORDER_QTY: [
+                CallbackQueryHandler(tool_order_qty_action, pattern="^tools:qty_"),
+            ],
             TOOL_ORDER_NOTE: [MessageHandler(filters.TEXT & ~filters.COMMAND, tool_order_note)],
             TOOL_ORDER_PROOF: [
                 MessageHandler(filters.PHOTO, tool_order_proof),
