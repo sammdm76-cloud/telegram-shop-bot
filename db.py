@@ -168,7 +168,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     user_id BIGINT PRIMARY KEY,
                     first_name TEXT NOT NULL DEFAULT '',
                     last_seen TEXT NOT NULL,
-                    credit_balance DOUBLE PRECISION NOT NULL DEFAULT 0
+                    credit_balance DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    is_frozen INTEGER NOT NULL DEFAULT 0
                 )
                 """,
                 """
@@ -217,6 +218,9 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 conn.execute(stmt)
             conn.execute(
                 "ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS credit_balance DOUBLE PRECISION NOT NULL DEFAULT 0"
+            )
+            conn.execute(
+                "ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS is_frozen INTEGER NOT NULL DEFAULT 0"
             )
             conn.execute(
                 "ALTER TABLE tool_rentals ADD COLUMN IF NOT EXISTS stock INTEGER NOT NULL DEFAULT 1"
@@ -289,7 +293,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     user_id INTEGER PRIMARY KEY,
                     first_name TEXT NOT NULL DEFAULT '',
                     last_seen TEXT NOT NULL,
-                    credit_balance REAL NOT NULL DEFAULT 0
+                    credit_balance REAL NOT NULL DEFAULT 0,
+                    is_frozen INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS auto_replies (
@@ -333,6 +338,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
             cols = [r["name"] for r in conn.execute("PRAGMA table_info(bot_users)").fetchall()]
             if "credit_balance" not in cols:
                 conn.execute("ALTER TABLE bot_users ADD COLUMN credit_balance REAL NOT NULL DEFAULT 0")
+            if "is_frozen" not in cols:
+                conn.execute("ALTER TABLE bot_users ADD COLUMN is_frozen INTEGER NOT NULL DEFAULT 0")
             tcols = [r["name"] for r in conn.execute("PRAGMA table_info(tool_rentals)").fetchall()]
             if "stock" not in tcols:
                 conn.execute("ALTER TABLE tool_rentals ADD COLUMN stock INTEGER NOT NULL DEFAULT 1")
@@ -751,10 +758,46 @@ def get_all_user_ids(db_path: Path = DB_PATH) -> list[int]:
 def get_recent_users(limit: int = 15, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
     with get_conn(db_path) as conn:
         rows = conn.execute(
-            "SELECT user_id, first_name, credit_balance, last_seen FROM bot_users ORDER BY last_seen DESC LIMIT ?",
+            "SELECT user_id, first_name, credit_balance, COALESCE(is_frozen, 0) AS is_frozen, last_seen FROM bot_users ORDER BY last_seen DESC LIMIT ?",
             (limit,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def is_user_frozen(user_id: int, db_path: Path = DB_PATH) -> bool:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT COALESCE(is_frozen, 0) AS is_frozen FROM bot_users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        return bool(row and row["is_frozen"])
+
+
+def set_user_frozen(user_id: int, frozen: int, db_path: Path = DB_PATH) -> None:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_users (user_id, first_name, last_seen, credit_balance, is_frozen)
+            VALUES (?, '', ?, 0, ?)
+            ON CONFLICT(user_id) DO UPDATE SET is_frozen = EXCLUDED.is_frozen
+            """,
+            (user_id, now, 1 if frozen else 0),
+        )
+
+
+def force_deduct_user_credit(user_id: int, amount: float, db_path: Path = DB_PATH) -> float:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT credit_balance FROM bot_users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        bal = float(row["credit_balance"]) if row else 0.0
+        new_bal = max(0.0, round(bal - amount, 4))
+        conn.execute(
+            "UPDATE bot_users SET credit_balance = ? WHERE user_id = ?",
+            (new_bal, user_id),
+        )
+        return new_bal
 
 
 def get_auto_replies(db_path: Path = DB_PATH) -> list[dict[str, Any]]:

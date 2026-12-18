@@ -616,8 +616,20 @@ async def show_shop_info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 # ---------------------------------------------------------------------------
 
 
+async def _is_frozen_alert(query: object, user_id: int) -> bool:
+    if hasattr(db, "is_user_frozen") and db.is_user_frozen(user_id):
+        await query.answer(  # type: ignore[attr-defined]
+            "🧊 គណនីរបស់អ្នកត្រូវបានបង្កកបណ្តោះអាសន្ន! សូមទាក់ទង Admin។",
+            show_alert=True,
+        )
+        return True
+    return False
+
+
 async def checkout_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
+    if await _is_frozen_alert(query, update.effective_user.id):
+        return ConversationHandler.END
     cart = db.get_cart(update.effective_user.id)
     if not cart:
         await query.answer()
@@ -944,6 +956,8 @@ async def checkout_cod(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
 async def checkout_credit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     user_id = update.effective_user.id
+    if await _is_frozen_alert(query, user_id):
+        return ConversationHandler.END
     cart = db.get_cart(user_id)
     if not cart:
         await query.answer()
@@ -1339,6 +1353,8 @@ async def _render_tool_qty_prompt(
 
 async def tool_order_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
+    if await _is_frozen_alert(query, update.effective_user.id):
+        return ConversationHandler.END
     item_id = int(query.data.split("tools:order:", 1)[1])
     it = db.get_tool_rental(item_id)
     if not it or int(it.get("stock", 1)) <= 0:
@@ -1515,6 +1531,8 @@ async def _finish_tool_order(
 async def tool_order_pay_credit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     user_id = update.effective_user.id
+    if await _is_frozen_alert(query, user_id):
+        return ConversationHandler.END
     item_id = context.user_data.get("tool_order_id")
     qty = int(context.user_data.get("tool_order_qty", 1))
     it = db.get_tool_rental(item_id) if item_id else None
@@ -2180,23 +2198,61 @@ async def admin_add_credit_start(update: Update, context: ContextTypes.DEFAULT_T
     for u in users:
         nm = u.get("first_name") or str(u["user_id"])
         bal = float(u.get("credit_balance", 0))
+        frz = "🧊 " if u.get("is_frozen") else "👤 "
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"👤 {nm} ({u['user_id']}) • {fmt_price(bal)}",
+                    f"{frz}{nm} ({u['user_id']}) • {fmt_price(bal)}",
                     callback_data=f"admin:ac_uid:{u['user_id']}",
-                    style="primary",
+                    style="danger" if u.get("is_frozen") else "primary",
                 )
             ]
         )
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     await send_or_edit(
         update,
-        "➕ <b>បន្ថែម Credit ឲ្យភ្ញៀវដោយផ្ទាល់</b>\n\n"
+        "💰 <b>គ្រប់គ្រង Credit / បង្កកគណនីភ្ញៀវ</b>\n\n"
         "សូមចុចលើឈ្មោះភ្ញៀវខាងក្រោម ឬ <b>វាយបញ្ចូល Telegram User ID</b> របស់ភ្ញៀវ៖",
         reply_markup=InlineKeyboardMarkup(rows),
     )
     return ADMIN_CREDIT_UID
+
+
+async def show_admin_user_credit_panel(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, uid: int, notice: str = ""
+) -> int:
+    bal = db.get_user_credit(uid)
+    frozen = db.is_user_frozen(uid) if hasattr(db, "is_user_frozen") else False
+    st = "បានបង្កក 🧊" if frozen else "សកម្ម ✅"
+    frz_btn = (
+        InlineKeyboardButton("🔓 ដោះបង្កកគណនី", callback_data=f"admin:freeze_toggle:{uid}:0", style="success")
+        if frozen
+        else InlineKeyboardButton("🧊 បង្កកគណនី", callback_data=f"admin:freeze_toggle:{uid}:1", style="danger")
+    )
+    msg = (
+        f"{notice}"
+        f"👤 <b>គណនី User ID:</b> <code>{uid}</code>\n"
+        f"📊 ស្ថានភាព៖ <b>{st}</b>\n"
+        f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(bal)}</b>\n\n"
+        "សូមជ្រើសរើសមុខងារខាងក្រោម៖"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("➕ បន្ថែម Credit", callback_data=f"admin:ac_mode:add:{uid}", style="success"),
+                InlineKeyboardButton("➖ ដក Credit វិញ", callback_data=f"admin:ac_mode:sub:{uid}", style="danger"),
+            ],
+            [frz_btn],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:add_credit")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, msg, reply_markup=kb)
+    elif update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(msg, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+    return ConversationHandler.END
 
 
 async def admin_add_credit_uid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -2209,24 +2265,34 @@ async def admin_add_credit_uid(update: Update, context: ContextTypes.DEFAULT_TYP
             await update.message.reply_text("⚠️ សូមវាយបញ្ចូល Telegram User ID ជាលេខ៖")
             return ADMIN_CREDIT_UID
         uid = int(raw)
+    return await show_admin_user_credit_panel(update, context, uid)
 
+
+async def admin_credit_mode_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    _, _, mode, uid_s = query.data.split(":", 3)
+    uid = int(uid_s)
     context.user_data["admin_credit_uid"] = uid
+    context.user_data["admin_credit_mode"] = mode
+    action_txt = "បន្ថែម" if mode == "add" else "ដកវិញ"
     bal = db.get_user_credit(uid)
-    msg = (
-        f"👤 User ID៖ <code>{uid}</code>\n"
-        f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(bal)}</b>\n\n"
-        "សូមវាយបញ្ចូល <b>ចំនួនទឹកប្រាក់ដែលចង់បន្ថែម</b> (ឧ. <code>10</code> ឬ <code>25.5</code>)៖"
+    await send_or_edit(
+        update,
+        f"👤 User ID៖ <code>{uid}</code> | 🪙 Credit: <b>{fmt_price(bal)}</b>\n\n"
+        f"សូមវាយបញ្ចូល <b>ចំនួនទឹកប្រាក់ដែលចង់{action_txt}</b> (ឧ. <code>10</code> ឬ <code>25.5</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ បោះបង់", callback_data=f"admin:ac_uid:{uid}", style="danger")]]
+        ),
     )
-    kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger")]])
-    if update.callback_query:
-        await send_or_edit(update, msg, reply_markup=kb)
-    else:
-        await update.message.reply_text(msg, reply_markup=kb, parse_mode="HTML")
     return ADMIN_CREDIT_AMT
 
 
 async def admin_add_credit_amt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     uid = context.user_data.get("admin_credit_uid")
+    mode = context.user_data.get("admin_credit_mode", "add")
     if not uid:
         return ConversationHandler.END
     try:
@@ -2237,25 +2303,20 @@ async def admin_add_credit_amt(update: Update, context: ContextTypes.DEFAULT_TYP
         await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនទឹកប្រាក់ជាលេខវិជ្ជមាន (ឧ. 10)៖")
         return ADMIN_CREDIT_AMT
 
-    new_bal = db.add_user_credit(uid, amt)
     context.user_data.pop("admin_credit_uid", None)
-    await update.message.reply_text(
-        f"✅ បានបន្ថែម <b>{fmt_price(amt)}</b> ជូន User ID <code>{uid}</code>!\n"
-        f"🪙 Credit ថ្មី៖ <b>{fmt_price(new_bal)}</b>",
-        reply_markup=InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
-        ),
-        parse_mode="HTML",
-    )
+    context.user_data.pop("admin_credit_mode", None)
+    if mode == "sub":
+        new_bal = db.force_deduct_user_credit(uid, amt)
+        notice = f"➖ បានដក Credit <b>{fmt_price(amt)}</b> វិញរួចរាល់!\n\n"
+        user_msg = f"⚠️ <b>Admin បានដកទឹកប្រាក់ {fmt_price(amt)} ចេញពីគណនីរបស់អ្នក!</b>\n\n🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+    else:
+        new_bal = db.add_user_credit(uid, amt)
+        notice = f"✅ បានបន្ថែម Credit <b>{fmt_price(amt)}</b> រួចរាល់!\n\n"
+        user_msg = f"🎉 <b>Admin បានបន្ថែមទឹកប្រាក់ {fmt_price(amt)} ចូលគណនីរបស់អ្នក!</b>\n\n🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+
+    await show_admin_user_credit_panel(update, context, uid, notice=notice)
     try:
-        await context.bot.send_message(
-            chat_id=uid,
-            text=(
-                f"🎉 <b>Admin បានបន្ថែមទឹកប្រាក់ {fmt_price(amt)} ចូលគណនីរបស់អ្នក!</b>\n\n"
-                f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
-            ),
-            parse_mode="HTML",
-        )
+        await context.bot.send_message(chat_id=uid, text=user_msg, parse_mode="HTML")
     except Exception:
         pass
     return ConversationHandler.END
@@ -2363,7 +2424,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("🔑 គ្រប់គ្រង Reseller API", callback_data="admin:resellers", style="primary"),
             ],
             [InlineKeyboardButton("🌐 នាំចូលទំនិញ CamStore KH", callback_data="admin:camstore_menu", style="success")],
-            [InlineKeyboardButton("➕ បន្ថែម Credit ឲ្យភ្ញៀវ", callback_data="admin:add_credit", style="success")],
+            [InlineKeyboardButton("💰 គ្រប់គ្រង Credit / បង្កកគណនី", callback_data="admin:add_credit", style="success")],
             [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
@@ -4766,6 +4827,22 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             try:
                 await query.edit_message_caption(
                     caption=f"✅ <b>បានអនុម័ត #{topup_id}</b> (+{fmt_price(tp['amount'])}) ជូន {tp['customer_name']}",
+                    reply_markup=InlineKeyboardMarkup(
+                        [
+                            [
+                                InlineKeyboardButton(
+                                    f"↩️ ដកលុយវិញ (-{fmt_price(tp['amount'])})",
+                                    callback_data=f"admin:topup_rev:{topup_id}",
+                                    style="danger",
+                                ),
+                                InlineKeyboardButton(
+                                    "🧊 បង្កកគណនី",
+                                    callback_data=f"admin:freeze_toggle:{tp['user_id']}:1",
+                                    style="danger",
+                                ),
+                            ]
+                        ]
+                    ),
                     parse_mode="HTML",
                 )
             except Exception:
@@ -4781,6 +4858,55 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 )
             except Exception:
                 pass
+        elif data.startswith("admin:topup_rev:"):
+            topup_id = int(data.split("admin:topup_rev:", 1)[1])
+            tp = db.get_topup(topup_id)
+            if not tp or tp["status"] != "approved":
+                await query.answer("សំណើនេះមិនអាចដកវិញបានទេ ឬបានដករួចហើយ។", show_alert=True)
+                return
+            new_bal = db.force_deduct_user_credit(tp["user_id"], float(tp["amount"]))
+            db.set_topup_status(topup_id, "reversed")
+            await query.answer(f"↩️ បានដក {fmt_price(tp['amount'])} វិញហើយ!")
+            try:
+                await query.edit_message_caption(
+                    caption=f"↩️ <b>បានដកលុយវិញ #{topup_id}</b> (-{fmt_price(tp['amount'])}) ពី {tp['customer_name']}",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(
+                    chat_id=tp["user_id"],
+                    text=(
+                        f"⚠️ <b>Admin បានដកទឹកប្រាក់ {fmt_price(tp['amount'])} (#{topup_id}) វិញហើយ!</b>\n\n"
+                        f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        elif data.startswith("admin:freeze_toggle:"):
+            _, _, uid_s, f_s = data.split(":", 3)
+            t_uid, f_val = int(uid_s), int(f_s)
+            db.set_user_frozen(t_uid, f_val)
+            await query.answer("🧊 បានបង្កកគណនី!" if f_val else "🔓 បានដោះបង្កកគណនី!")
+            try:
+                await context.bot.send_message(
+                    chat_id=t_uid,
+                    text=(
+                        "🧊 <b>គណនីរបស់អ្នកត្រូវបានបង្កកបណ្តោះអាសន្ន!</b> សូមទាក់ទង Admin។"
+                        if f_val
+                        else "🔓 <b>គណនីរបស់អ្នកត្រូវបានដោះបង្កកវិញហើយ!</b>"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            if query.message and not query.message.photo:
+                await show_admin_user_credit_panel(update, context, t_uid)
+        elif data.startswith("admin:ac_uid:"):
+            t_uid = int(data.split("admin:ac_uid:", 1)[1])
+            await show_admin_user_credit_panel(update, context, t_uid)
         elif data.startswith("admin:topup_no:"):
             topup_id = int(data.split("admin:topup_no:", 1)[1])
             tp = db.get_topup(topup_id)
@@ -5010,6 +5136,9 @@ def start_health_server() -> None:
                     _send_json(self, 401, {"ok": False, "error": "Invalid or missing X-API-Key"})
                     return
                 uid = int(reseller["user_id"])
+            if hasattr(db, "is_user_frozen") and db.is_user_frozen(uid):
+                _send_json(self, 403, {"ok": False, "error": "Account is frozen"})
+                return
                 disc = float(reseller["discount_pct"])
 
                 if parsed.path == "/api/balance":
@@ -5083,6 +5212,9 @@ def start_health_server() -> None:
             qty = max(1, int(data.get("qty", 1) or 1))
             note = str(data.get("note", "") or "-")
             uid = int(reseller["user_id"])
+            if hasattr(db, "is_user_frozen") and db.is_user_frozen(uid):
+                _send_json(self, 403, {"ok": False, "error": "Account is frozen"})
+                return
             mult = max(0.0, 1.0 - float(reseller["discount_pct"]) / 100.0)
 
             if item_type == "tool":
@@ -5457,6 +5589,7 @@ def main() -> None:
             CallbackQueryHandler(admin_camstore_import_start, pattern="^admin:cs_imp:"),
             CallbackQueryHandler(admin_camstore_search_start, pattern="^admin:cs_search$"),
             CallbackQueryHandler(admin_add_credit_start, pattern="^admin:add_credit$"),
+            CallbackQueryHandler(admin_credit_mode_start, pattern="^admin:ac_mode:"),
         ],
         states={
             RESELLER_SET_DISC: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_reseller_disc_save)],
