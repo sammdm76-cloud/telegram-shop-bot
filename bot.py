@@ -699,12 +699,18 @@ async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
         f"🏦 {pay_info}\n\n"
         "សូមចុច <b>បង់ដោយ Credit</b> (បើមានទឹកប្រាក់គ្រប់) ឬស្កេន QR រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ៖"
     )
-    if qr_id:
-        await update.message.reply_photo(
+    chat = update.effective_chat
+    await _safe_delete(update.message)
+    if chat:
+        await _delete_prev_bot_msg(update.get_bot(), chat.id)
+    if qr_id and chat:
+        sent = await chat.send_photo(
             photo=qr_id, caption=pay_text, reply_markup=kb, parse_mode="HTML"
         )
-    else:
-        await update.message.reply_text(pay_text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[chat.id] = sent.message_id
+    elif chat:
+        sent = await chat.send_message(pay_text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[chat.id] = sent.message_id
     return CHK_PAYMENT
 
 
@@ -846,9 +852,6 @@ async def finalize_order(
 
     if paid_by_credit:
         db.update_order_status(order_id, "confirmed")
-        await _deliver_camstore_items(
-            context.bot, user.id, order_id, items, refund_on_fail=True
-        )
 
     item_lines = "\n".join(
         f"  • {i['name']} x{i['quantity']} = {fmt_price(i['price'] * i['quantity'])}"
@@ -872,6 +875,11 @@ async def finalize_order(
         "សូមអរគុណ! ហាងនឹងទាក់ទងទៅអ្នកក្នុងពេលឆាប់ៗនេះ។"
     )
     await send_or_edit(update, customer_msg, reply_markup=main_menu_keyboard(user.id))
+
+    if paid_by_credit:
+        await _deliver_camstore_items(
+            context.bot, user.id, order_id, items, refund_on_fail=True
+        )
 
     # Notify all admins
     username_str = f"@{user.username}" if user.username else f"ID: {user.id}"
