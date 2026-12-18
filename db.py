@@ -1,6 +1,7 @@
 """Database layer for the Telegram mini shop bot (SQLite locally, PostgreSQL when DATABASE_URL is set)."""
 
 import os
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -202,6 +203,15 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     is_active INTEGER NOT NULL DEFAULT 1
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS resellers (
+                    user_id BIGINT PRIMARY KEY,
+                    api_key TEXT UNIQUE NOT NULL,
+                    discount_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                )
+                """,
             ]
             for stmt in ddl_statements:
                 conn.execute(stmt)
@@ -309,6 +319,14 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     image_file_id TEXT,
                     stock INTEGER NOT NULL DEFAULT 1,
                     is_active INTEGER NOT NULL DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS resellers (
+                    user_id INTEGER PRIMARY KEY,
+                    api_key TEXT UNIQUE NOT NULL,
+                    discount_pct REAL NOT NULL DEFAULT 0,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
                 );
                 """
             )
@@ -906,6 +924,68 @@ def deduct_tool_stock(item_id: int, qty: int = 1, db_path: Path = DB_PATH) -> bo
             return False
         conn.execute("UPDATE tool_rentals SET stock = stock - ? WHERE id = ?", (qty, item_id))
         return True
+
+
+def get_reseller(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM resellers WHERE user_id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_reseller_by_key(api_key: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM resellers WHERE api_key = ? AND is_active = 1", (api_key.strip(),)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def create_or_rotate_reseller_key(
+    user_id: int, discount_pct: float | None = None, db_path: Path = DB_PATH
+) -> str:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    new_key = "rk_" + secrets.token_hex(20)
+    with get_conn(db_path) as conn:
+        existing = conn.execute("SELECT discount_pct FROM resellers WHERE user_id = ?", (user_id,)).fetchone()
+        disc = float(existing["discount_pct"]) if (existing and discount_pct is None) else float(discount_pct or 0.0)
+        conn.execute(
+            """
+            INSERT INTO resellers (user_id, api_key, discount_pct, is_active, created_at)
+            VALUES (?, ?, ?, 1, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                api_key = EXCLUDED.api_key,
+                discount_pct = EXCLUDED.discount_pct,
+                is_active = 1
+            """,
+            (user_id, new_key, disc, now),
+        )
+    return new_key
+
+
+def set_reseller_discount(user_id: int, discount_pct: float, db_path: Path = DB_PATH) -> None:
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "UPDATE resellers SET discount_pct = ? WHERE user_id = ?",
+            (max(0.0, min(90.0, discount_pct)), user_id),
+        )
+
+
+def set_reseller_active(user_id: int, is_active: int, db_path: Path = DB_PATH) -> None:
+    with get_conn(db_path) as conn:
+        conn.execute("UPDATE resellers SET is_active = ? WHERE user_id = ?", (is_active, user_id))
+
+
+def list_resellers(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT r.*, COALESCE(u.first_name, '') AS first_name, COALESCE(u.credit_balance, 0) AS credit_balance
+            FROM resellers r
+            LEFT JOIN bot_users u ON u.user_id = r.user_id
+            ORDER BY r.created_at DESC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 def delete_tool_rental(item_id: int, db_path: Path = DB_PATH) -> None:

@@ -9,7 +9,7 @@ import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlparse
 from dotenv import load_dotenv
 from telegram import (
     BotCommand,
@@ -99,6 +99,7 @@ TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
     TOOL_ORDER_PROOF,
     TOOL_ORDER_QTY,
 ) = range(50, 62)
+RESELLER_SET_DISC = 62
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -179,7 +180,10 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
 
     rows = [
         [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
-        [InlineKeyboardButton("🛠️ លក់ / ជួល Tool & Box", callback_data="tools:list", style="primary")],
+        [
+            InlineKeyboardButton("🛠️ លក់ / ជួល Tool & Box", callback_data="tools:list", style="primary"),
+            InlineKeyboardButton("🔑 Reseller API", callback_data="reseller:menu", style="primary"),
+        ],
         [
             InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free+Paid)", callback_data="free:list", style="primary"),
             InlineKeyboardButton("💰 ដាក់ប្រាក់ (Buy Credit)", callback_data="credit:topup", style="success"),
@@ -1613,6 +1617,155 @@ async def admin_tool_ef_save_photo(update: Update, context: ContextTypes.DEFAULT
     return ConversationHandler.END
 
 
+# ---------------------------------------------------------------------------
+# Reseller API Panel (Customer & Admin)
+# ---------------------------------------------------------------------------
+
+
+def _api_base_url() -> str:
+    return (
+        os.getenv("RENDER_EXTERNAL_URL", "").strip()
+        or os.getenv("PUBLIC_URL", "").strip()
+        or "https://your-service.onrender.com"
+    ).rstrip("/")
+
+
+async def show_reseller_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    res = db.get_reseller(user.id) if hasattr(db, "get_reseller") else None
+    bal = db.get_user_credit(user.id)
+    if res and res.get("is_active"):
+        base = _api_base_url()
+        text = (
+            "🔑 <b>Reseller API របស់អ្នក</b>\n\n"
+            f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(bal)}</b>\n"
+            f"🏷️ បញ្ចុះតម្លៃពិសេស៖ <b>{res['discount_pct']:g}%</b>\n"
+            f"🔐 API Key៖\n<code>{res['api_key']}</code>\n\n"
+            f"🌐 <b>Base URL:</b> <code>{base}</code>\n"
+            "📌 <b>Endpoints (Header: <code>X-API-Key</code>):</b>\n"
+            "• <code>GET /api/balance</code> — មើលសមតុល្យ\n"
+            "• <code>GET /api/products</code> — បញ្ជីទំនិញ & តម្លៃ Reseller\n"
+            '• <code>POST /api/order</code> — <code>{"item_type":"tool","item_id":1,"qty":1,"note":"..."}</code>'
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🔄 ប្តូរ API Key ថ្មី", callback_data="reseller:rotate", style="primary")],
+                [InlineKeyboardButton("💰 ដាក់ប្រាក់ Credit", callback_data="credit:topup", style="success")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")],
+            ]
+        )
+    else:
+        text = (
+            "🔑 <b>Reseller API</b>\n\n"
+            "សេវាកម្មសម្រាប់ដៃគូលក់បន្ត (Reseller) ដើម្បីភ្ជាប់ API ទិញទំនិញ ឬ Tool ដោយស្វ័យប្រវត្តិជាមួយតម្លៃពិសេស។\n\n"
+            "👇 ចុចប៊ូតុងខាងក្រោមដើម្បីស្នើសុំបើកគណនី Reseller API៖"
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("📩 ស្នើសុំបើក Reseller API", callback_data="reseller:apply", style="success")],
+                [InlineKeyboardButton("💬 ឆាតសួរ Admin", url=ADMIN_CONTACT_URL, style="primary")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")],
+            ]
+        )
+    await send_or_edit(update, text, reply_markup=kb)
+
+
+async def show_admin_resellers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.list_resellers() if hasattr(db, "list_resellers") else []
+    rows = []
+    for r in items:
+        st = "✅" if r["is_active"] else "⛔"
+        nm = r.get("first_name") or str(r["user_id"])
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{st} {nm} • -{r['discount_pct']:g}% ({fmt_price(r['credit_balance'])})",
+                    callback_data=f"admin:reseller_detail:{r['user_id']}",
+                    style="primary" if r["is_active"] else "danger",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    msg = (
+        "🔑 <b>គ្រប់គ្រង Reseller API</b>\n"
+        "ចុចលើឈ្មោះ Reseller ដើម្បីកំណត់ភាគរយបញ្ចុះតម្លៃ ឬបិទ/បើកសិទ្ធិ៖"
+        if items
+        else "🔑 <b>គ្រប់គ្រង Reseller API</b>\n\nមិនទាន់មាន Reseller នៅឡើយទេ (ភ្ញៀវអាចចុច 🔑 Reseller API លើម៉ឺនុយដើមដើម្បីស្នើសុំ)។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_admin_reseller_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, target_uid: int, notice: str = ""
+) -> None:
+    res = db.get_reseller(target_uid)
+    if not res:
+        await show_admin_resellers(update, context)
+        return
+    bal = db.get_user_credit(target_uid)
+    st = "ដំណើរការ ✅" if res["is_active"] else "បានបិទ ⛔"
+    toggle_lbl = "⛔ បិទសិទ្ធិ" if res["is_active"] else "✅ បើកសិទ្ធិ"
+    toggle_val = 0 if res["is_active"] else 1
+    text = (
+        f"{notice}"
+        f"🔑 <b>Reseller ID:</b> <code>{target_uid}</code>\n"
+        f"📊 ស្ថានភាព៖ <b>{st}</b>\n"
+        f"🏷️ បញ្ចុះតម្លៃ៖ <b>{res['discount_pct']:g}%</b>\n"
+        f"💰 Credit៖ <b>{fmt_price(bal)}</b>\n"
+        f"🔐 Key: <code>{res['api_key']}</code>"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🏷️ កែ % បញ្ចុះតម្លៃ", callback_data=f"admin:reseller_disc:{target_uid}", style="primary"),
+                InlineKeyboardButton(toggle_lbl, callback_data=f"admin:reseller_toggle:{target_uid}:{toggle_val}", style="danger" if res["is_active"] else "success"),
+            ],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:resellers")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, text, reply_markup=kb)
+    elif update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+
+
+async def admin_reseller_disc_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    uid = int(query.data.split("admin:reseller_disc:", 1)[1])
+    context.user_data["reseller_disc_uid"] = uid
+    await send_or_edit(
+        update,
+        f"🏷️ <b>កំណត់ភាគរយបញ្ចុះតម្លៃសម្រាប់ ID {uid}</b>\n\n"
+        "សូមវាយបញ្ចូលភាគរយ (%) (ឧ. <code>5</code> ឬ <code>10</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:reseller_detail:{uid}")]]
+        ),
+    )
+    return RESELLER_SET_DISC
+
+
+async def admin_reseller_disc_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = context.user_data.get("reseller_disc_uid")
+    if not uid:
+        return ConversationHandler.END
+    try:
+        pct = float((update.message.text or "").strip().replace("%", ""))
+        if pct < 0 or pct > 90:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលលេខពី 0 ដល់ 90 (ឧ. 5 ឬ 10)៖")
+        return RESELLER_SET_DISC
+    db.set_reseller_discount(uid, pct)
+    context.user_data.pop("reseller_disc_uid", None)
+    await show_admin_reseller_detail(update, context, uid, notice=f"✅ បានកំណត់បញ្ចុះតម្លៃ {pct:g}%!\n\n")
+    return ConversationHandler.END
+
+
 async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     user = update.effective_user
     amount = float(context.user_data.pop("topup_amount", 0.0))
@@ -1710,7 +1863,10 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("📢 ផ្ញើដំណឹងទៅភ្ញៀវ", callback_data="admin:broadcast", style="success"),
             ],
             [InlineKeyboardButton("📂 គ្រប់គ្រងឯកសារ & Link", callback_data="admin:free_menu", style="success")],
-            [InlineKeyboardButton("🛠️ គ្រប់គ្រងលក់ / ជួល Tool & Box", callback_data="admin:tools_menu", style="primary")],
+            [
+                InlineKeyboardButton("🛠️ គ្រប់គ្រងលក់ / ជួល Tool & Box", callback_data="admin:tools_menu", style="primary"),
+                InlineKeyboardButton("🔑 គ្រប់គ្រង Reseller API", callback_data="admin:resellers", style="primary"),
+            ],
             [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
@@ -3948,6 +4104,42 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     elif data.startswith("tools:view:"):
         item_id = int(data.split("tools:view:", 1)[1])
         await show_tool_detail(update, context, item_id)
+    elif data == "reseller:menu":
+        await show_reseller_menu(update, context)
+    elif data == "reseller:rotate":
+        if hasattr(db, "create_or_rotate_reseller_key"):
+            db.create_or_rotate_reseller_key(user_id)
+        await query.answer("🔄 បានប្តូរ API Key ថ្មីរួចរាល់!")
+        await show_reseller_menu(update, context)
+    elif data == "reseller:apply":
+        user = update.effective_user
+        uname = f"@{user.username}" if user and user.username else f"ID: {user_id}"
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton(
+                        "✅ អនុម័ត Reseller API",
+                        callback_data=f"admin:reseller_ok:{user_id}",
+                        style="success",
+                    )
+                ]
+            ]
+        )
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=f"🔑 <b>សំណើបើក Reseller API</b>\n\n👤 ភ្ញៀវ៖ {user.first_name if user else ''} ({uname})",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        await send_or_edit(
+            update,
+            "✅ បានផ្ញើសំណើបើក <b>Reseller API</b> ទៅកាន់ Admin រួចរាល់!\nសូមរង់ចាំ Admin អនុម័ត។",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")]]),
+        )
     elif data.startswith("credit:check_khqr:"):
         md5 = data.split("credit:check_khqr:", 1)[1]
         info = context.application.bot_data.get("khqr_pending", {}).get(md5)
@@ -4010,6 +4202,37 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             db.delete_tool_rental(item_id)
             await query.answer("🗑️ បានលុបរួចរាល់!", show_alert=False)
             await show_admin_tools_menu(update, context)
+        elif data == "admin:resellers":
+            await show_admin_resellers(update, context)
+        elif data.startswith("admin:reseller_detail:"):
+            uid = int(data.split("admin:reseller_detail:", 1)[1])
+            await show_admin_reseller_detail(update, context, uid)
+        elif data.startswith("admin:reseller_ok:"):
+            uid = int(data.split("admin:reseller_ok:", 1)[1])
+            key = db.create_or_rotate_reseller_key(uid, discount_pct=5.0)
+            await query.answer("✅ បានបើក Reseller API!")
+            try:
+                await query.edit_message_text(f"✅ បានអនុម័ត Reseller ID: <code>{uid}</code> (5% off)", parse_mode="HTML")
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=(
+                        "🎉 <b>គណនី Reseller API របស់អ្នកត្រូវបានអនុម័ត!</b>\n\n"
+                        f"🔐 API Key: <code>{key}</code>\n"
+                        "ចុច <b>🔑 Reseller API</b> លើម៉ឺនុយដើមដើម្បីមើលព័ត៌មាន API។"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        elif data.startswith("admin:reseller_toggle:"):
+            _, _, uid_s, st_s = data.split(":", 3)
+            uid, st = int(uid_s), int(st_s)
+            db.set_reseller_active(uid, st)
+            await query.answer("✅ បានកែប្រែស្ថានភាព!")
+            await show_admin_reseller_detail(update, context, uid)
         elif data == "admin:ar_menu":
             await show_admin_ar_menu(update, context)
         elif data.startswith("admin:ar_del:"):
@@ -4155,8 +4378,26 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
         logger.error("Unhandled exception while handling update:", exc_info=context.error)
 
 
+def _api_auth_reseller(handler: BaseHTTPRequestHandler, query_params: dict) -> dict | None:
+    key = (handler.headers.get("X-API-Key") or "").strip()
+    if not key and "api_key" in query_params:
+        key = (query_params["api_key"][0] or "").strip()
+    if not key or not hasattr(db, "get_reseller_by_key"):
+        return None
+    return db.get_reseller_by_key(key)
+
+
+def _send_json(handler: BaseHTTPRequestHandler, status: int, payload: dict) -> None:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
 def start_health_server() -> None:
-    """Start a minimal HTTP healthcheck server when PORT is set (for free cloud hosts)."""
+    """Start HTTP healthcheck + Reseller JSON API server when PORT is set."""
     port_str = os.getenv("PORT", "").strip()
     if not port_str.isdigit():
         return
@@ -4164,16 +4405,164 @@ def start_health_server() -> None:
 
     class _HealthHandler(BaseHTTPRequestHandler):
         def do_GET(self):
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"OK")
+            parsed = urlparse(self.path)
+            if parsed.path in ("/", "/health"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"OK")
+                return
+
+            if parsed.path.startswith("/api/"):
+                qs = parse_qs(parsed.query)
+                reseller = _api_auth_reseller(self, qs)
+                if not reseller:
+                    _send_json(self, 401, {"ok": False, "error": "Invalid or missing X-API-Key"})
+                    return
+                uid = int(reseller["user_id"])
+                disc = float(reseller["discount_pct"])
+
+                if parsed.path == "/api/balance":
+                    _send_json(
+                        self,
+                        200,
+                        {
+                            "ok": True,
+                            "user_id": uid,
+                            "credit_balance": db.get_user_credit(uid),
+                            "discount_pct": disc,
+                        },
+                    )
+                    return
+
+                if parsed.path == "/api/products":
+                    mult = max(0.0, 1.0 - disc / 100.0)
+                    prods = [
+                        {
+                            "id": p["id"],
+                            "name": p["name"],
+                            "category": p["category"],
+                            "price": round(float(p["price"]) * mult, 2),
+                            "base_price": float(p["price"]),
+                            "stock": int(p["stock"]),
+                        }
+                        for p in db.get_all_products(active_only=True)
+                    ]
+                    tools = [
+                        {
+                            "id": t["id"],
+                            "name": t["name"],
+                            "deal_type": t["deal_type"],
+                            "duration": t.get("duration", ""),
+                            "price": round(float(t["price"]) * mult, 2),
+                            "base_price": float(t["price"]),
+                            "stock": int(t.get("stock", 1)),
+                        }
+                        for t in db.get_tool_rentals(active_only=True)
+                    ]
+                    _send_json(
+                        self,
+                        200,
+                        {"ok": True, "discount_pct": disc, "products": prods, "tools": tools},
+                    )
+                    return
+
+            _send_json(self, 404, {"ok": False, "error": "Not found"})
+
+        def do_POST(self):
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/order":
+                _send_json(self, 404, {"ok": False, "error": "Not found"})
+                return
+
+            qs = parse_qs(parsed.query)
+            reseller = _api_auth_reseller(self, qs)
+            if not reseller:
+                _send_json(self, 401, {"ok": False, "error": "Invalid or missing X-API-Key"})
+                return
+
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            except Exception:
+                _send_json(self, 400, {"ok": False, "error": "Invalid JSON"})
+                return
+
+            item_type = str(data.get("item_type", "tool")).lower()
+            item_id = int(data.get("item_id", 0) or 0)
+            qty = max(1, int(data.get("qty", 1) or 1))
+            note = str(data.get("note", "") or "-")
+            uid = int(reseller["user_id"])
+            mult = max(0.0, 1.0 - float(reseller["discount_pct"]) / 100.0)
+
+            if item_type == "tool":
+                it = db.get_tool_rental(item_id)
+                if not it or not it.get("is_active", 1):
+                    _send_json(self, 404, {"ok": False, "error": "Tool not found"})
+                    return
+                if int(it.get("stock", 1)) < qty:
+                    _send_json(self, 400, {"ok": False, "error": "Insufficient stock"})
+                    return
+                charged = round(float(it["price"]) * mult * qty, 2)
+                if not db.deduct_user_credit(uid, charged):
+                    _send_json(self, 402, {"ok": False, "error": "Insufficient credit balance"})
+                    return
+                if not db.deduct_tool_stock(item_id, qty):
+                    db.add_user_credit(uid, charged)
+                    _send_json(self, 400, {"ok": False, "error": "Insufficient stock"})
+                    return
+                _send_json(
+                    self,
+                    200,
+                    {
+                        "ok": True,
+                        "item_type": "tool",
+                        "item_id": item_id,
+                        "name": it["name"],
+                        "qty": qty,
+                        "charged": charged,
+                        "new_balance": db.get_user_credit(uid),
+                        "note": note,
+                    },
+                )
+                return
+
+            if item_type == "product":
+                p = db.get_product(item_id)
+                if not p or not p.get("is_active", 1):
+                    _send_json(self, 404, {"ok": False, "error": "Product not found"})
+                    return
+                if int(p["stock"]) < qty:
+                    _send_json(self, 400, {"ok": False, "error": "Insufficient stock"})
+                    return
+                charged = round(float(p["price"]) * mult * qty, 2)
+                if not db.deduct_user_credit(uid, charged):
+                    _send_json(self, 402, {"ok": False, "error": "Insufficient credit balance"})
+                    return
+                db.update_product_stock(item_id, int(p["stock"]) - qty)
+                _send_json(
+                    self,
+                    200,
+                    {
+                        "ok": True,
+                        "item_type": "product",
+                        "item_id": item_id,
+                        "name": p["name"],
+                        "qty": qty,
+                        "charged": charged,
+                        "new_balance": db.get_user_credit(uid),
+                        "note": note,
+                    },
+                )
+                return
+
+            _send_json(self, 400, {"ok": False, "error": "item_type must be 'tool' or 'product'"})
 
         def log_message(self, format, *args):
             return
 
     server = HTTPServer(("0.0.0.0", port), _HealthHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    logger.info("Healthcheck HTTP server listening on port %s", port)
+    logger.info("Healthcheck & Reseller API HTTP server listening on port %s", port)
 
 
 async def post_init(application: Application) -> None:
@@ -4228,7 +4617,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|admin:menu|admin:list_prod|admin:orders|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|admin:menu|admin:list_prod|admin:orders|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:)",
         ),
     ]
 
@@ -4471,6 +4860,15 @@ def main() -> None:
         allow_reentry=True,
     )
 
+    reseller_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_reseller_disc_start, pattern="^admin:reseller_disc:")],
+        states={
+            RESELLER_SET_DISC: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_reseller_disc_save)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
     edit_stock_conv = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(admin_edit_field_start, pattern="^admin:edit_field:"),
@@ -4506,6 +4904,7 @@ def main() -> None:
     app.add_handler(ar_conv)
     app.add_handler(credit_conv)
     app.add_handler(tools_conv)
+    app.add_handler(reseller_conv)
     app.add_handler(edit_stock_conv)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
