@@ -180,6 +180,7 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
     cart = db.get_cart(user_id)
     cart_count = sum(item["quantity"] for item in cart)
     cart_label = f"🛒 កន្ត្រកទំនិញ ({cart_count})" if cart_count else "🛒 កន្ត្រកទំនិញ"
+    credit = db.get_user_credit(user_id) if hasattr(db, "get_user_credit") else 0.0
 
     rows = [
         [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
@@ -189,7 +190,7 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free+Paid)", callback_data="free:list", style="primary"),
-            InlineKeyboardButton("💰 ដាក់ប្រាក់ (Buy Credit)", callback_data="credit:topup", style="success"),
+            InlineKeyboardButton(f"💰 Credit: {fmt_price(credit)} (+)", callback_data="credit:topup", style="success"),
         ],
         [
             InlineKeyboardButton(cart_label, callback_data="cart:view", style="primary"),
@@ -687,6 +688,19 @@ async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
                 )
             ]
         )
+    else:
+        btn_rows.append(
+            [
+                InlineKeyboardButton(
+                    f"⚠️ បង់ដោយ Credit ({fmt_price(credit)} / មិនគ្រប់)",
+                    callback_data="checkout:credit",
+                    style="danger",
+                )
+            ]
+        )
+        btn_rows.append(
+            [InlineKeyboardButton("💰 ដាក់ប្រាក់ Credit បន្ថែម", callback_data="credit:topup", style="primary")]
+        )
     btn_rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")])
     kb = InlineKeyboardMarkup(btn_rows)
     pay_info = get_payment_info()
@@ -955,7 +969,14 @@ async def checkout_credit(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             return ConversationHandler.END
     total = sum(i["subtotal"] for i in cart)
     if not db.deduct_user_credit(user_id, total):
-        await query.answer("⚠️ ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!", show_alert=True)
+        bal = db.get_user_credit(user_id)
+        await query.answer(
+            f"⚠️ ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!\n"
+            f"🪙 Credit របស់អ្នក៖ {fmt_price(bal)}\n"
+            f"💵 ត្រូវការ៖ {fmt_price(total)}\n"
+            "សូមដាក់ប្រាក់ Credit ឬស្កេន QR ខាងក្រោម!",
+            show_alert=True,
+        )
         return CHK_PAYMENT
     await query.answer("💰 បានទូទាត់ដោយ Credit ជោគជ័យ!")
     return await finalize_order(update, context, payment_proof_file_id=None, paid_by_credit=True)
@@ -1413,6 +1434,19 @@ async def tool_order_note(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 )
             ]
         )
+    else:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"⚠️ បង់ដោយ Credit ({fmt_price(credit)} / មិនគ្រប់)",
+                    callback_data="tools:pay_credit",
+                    style="danger",
+                )
+            ]
+        )
+        rows.append(
+            [InlineKeyboardButton("💰 ដាក់ប្រាក់ Credit បន្ថែម", callback_data="credit:topup", style="primary")]
+        )
     rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data=f"tools:view:{item_id}", style="danger")])
     kb = InlineKeyboardMarkup(rows)
 
@@ -1499,7 +1533,14 @@ async def tool_order_pay_credit(update: Update, context: ContextTypes.DEFAULT_TY
         return ConversationHandler.END
     total = float(it["price"]) * qty
     if not db.deduct_user_credit(user_id, total):
-        await query.answer("⚠️ ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!", show_alert=True)
+        bal = db.get_user_credit(user_id)
+        await query.answer(
+            f"⚠️ ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!\n"
+            f"🪙 Credit របស់អ្នក៖ {fmt_price(bal)}\n"
+            f"💵 ត្រូវការ៖ {fmt_price(total)}\n"
+            "សូមដាក់ប្រាក់ Credit ឬស្កេន QR ខាងក្រោម!",
+            show_alert=True,
+        )
         return TOOL_ORDER_PROOF
     await query.answer("💰 បានទូទាត់ដោយ Credit ជោគជ័យ!")
     return await _finish_tool_order(update, context, proof_id=None, paid_by_credit=True)
