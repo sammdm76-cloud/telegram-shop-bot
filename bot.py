@@ -1,0 +1,5733 @@
+"""Telegram Mini Shop Bot (Khmer UI) with Customer Cart, Checkout, and Admin Panel."""
+
+import asyncio
+import io
+import json
+import logging
+import os
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, quote, urlparse
+from dotenv import load_dotenv
+from telegram import (
+    BotCommand,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    LinkPreviewOptions,
+    MenuButtonCommands,
+    ReplyKeyboardMarkup,
+    Update,
+)
+from telegram.error import BadRequest, TimedOut
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    ConversationHandler,
+    Defaults,
+    MessageHandler,
+    filters,
+)
+
+import db
+
+load_dotenv()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+SHOP_NAME = os.getenv("SHOP_NAME", "កូនហាងតូចរបស់ខ្ញុំ").strip()
+CURRENCY = os.getenv("CURRENCY", "$").strip()
+PAYMENT_INFO = os.getenv(
+    "PAYMENT_INFO", "ABA: 000 123 456 (ឈ្មោះគណនី) ឬ បង់ប្រាក់ពេលទទួលទំនិញ"
+).strip()
+ADMIN_CONTACT_URL = os.getenv("ADMIN_CONTACT_URL", "https://t.me/Chandarakk011").strip()
+BAKONG_TOKEN = os.getenv("BAKONG_TOKEN", "").strip()
+BAKONG_ACCOUNT = os.getenv("BAKONG_ACCOUNT", "").strip()
+BAKONG_MERCHANT_NAME = os.getenv("BAKONG_MERCHANT_NAME", SHOP_NAME).strip() or "Shop"
+BAKONG_MERCHANT_CITY = os.getenv("BAKONG_MERCHANT_CITY", "Phnom Penh").strip() or "Phnom Penh"
+CAMSTORE_API_KEY = os.getenv("CAMSTORE_API_KEY", "").strip()
+CAMSTORE_BASE_URL = os.getenv("CAMSTORE_BASE_URL", "https://camstorekh.com").strip().rstrip("/")
+
+ADMIN_IDS: set[int] = set()
+for raw_id in os.getenv("ADMIN_IDS", "").split(","):
+    raw_id = raw_id.strip()
+    if raw_id.isdigit():
+        ADMIN_IDS.add(int(raw_id))
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger(__name__)
+
+# Conversation states for Checkout
+CHK_NAME, CHK_PHONE, CHK_ADDRESS, CHK_PAYMENT = range(4)
+
+# Conversation states for Admin Add Product
+(
+    ADD_BRAND_CHOICE,
+    ADD_NEW_BRAND,
+    ADD_NAME,
+    ADD_PRICE,
+    ADD_STOCK,
+    ADD_DESC,
+    ADD_PHOTO,
+    EDIT_BRAND_NAME,
+) = range(10, 18)
+
+# Conversation states for Admin Payment & Stock Settings
+SET_QR, SET_PAY_INFO, EDIT_STOCK, EDIT_PROD_TEXT, EDIT_PROD_PHOTO, SET_BANNER = range(20, 26)
+FREE_TITLE, FREE_CONTENT, FREE_EDIT_TITLE, FREE_EDIT_CONTENT, FREE_ADD_LINK, FREE_EDIT_DESC, FREE_DESC, FREE_ITEM_INFO, FREE_IEDIT_VAL, FREE_IEDIT_NOTE, FREE_BADD_VAL, FREE_BADD_NOTE = range(30, 42)
+SET_STOCK_MSG = 42
+SET_SHOP_NOTICE, BROADCAST_MSG = range(43, 45)
+AR_KEYWORDS, AR_REPLY = range(45, 47)
+TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
+(
+    TOOL_ADD_TYPE,
+    TOOL_ADD_NAME,
+    TOOL_ADD_PRICE,
+    TOOL_ADD_STOCK,
+    TOOL_ADD_DUR,
+    TOOL_ADD_DESC,
+    TOOL_ADD_PHOTO,
+    TOOL_EDIT_TEXT,
+    TOOL_EDIT_PHOTO,
+    TOOL_ORDER_NOTE,
+    TOOL_ORDER_PROOF,
+    TOOL_ORDER_QTY,
+) = range(50, 62)
+RESELLER_SET_DISC = 62
+CAMSTORE_IMPORT_PRICE, CAMSTORE_SEARCH = range(63, 65)
+ADMIN_CREDIT_UID, ADMIN_CREDIT_AMT = range(65, 67)
+
+DEAL_TYPE_LABELS = {
+    "rent": "⏳ ជួល (Rent)",
+    "sale": "🏷️ លក់ (Sale)",
+    "both": "🔄 លក់ & ជួល",
+}
+
+DEFAULT_STOCK_LIMIT_MSG = "⚠️ សូមអភ័យទោស! ទំនិញ {name} នៅសល់ក្នុងស្តុកតែ {stock} ប៉ុណ្ណោះ។"
+
+BTN_SHOP = "🛍️ មើលទំនិញ"
+BTN_CART = "🛒 កន្ត្រកទំនិញ"
+BTN_ORDERS = "📦 ការកម្ម៉ង់របស់ខ្ញុំ"
+BTN_HOME = "🏠 ម៉ឺនុយដើម"
+
+STATUS_LABELS = {
+    "pending": "⏳ កំពុងរង់ចាំ",
+    "confirmed": "✅ បានបញ្ជាក់",
+    "completed": "🎉 រួចរាល់",
+    "cancelled": "❌ បានបោះបង់",
+}
+
+
+def is_admin(user_id: int) -> bool:
+    return user_id in ADMIN_IDS
+
+
+def fmt_price(amount: float) -> str:
+    if amount == int(amount):
+        return f"{CURRENCY}{int(amount):,}"
+    return f"{CURRENCY}{amount:,.2f}".rstrip("0").rstrip(".")
+
+
+def get_payment_info() -> str:
+    return db.get_setting("payment_info", PAYMENT_INFO) or PAYMENT_INFO
+
+
+def get_qr_file_id() -> str | None:
+    return db.get_setting("payment_qr_file_id")
+
+
+def get_stock_limit_msg(product: dict) -> str:
+    tpl = db.get_setting("stock_limit_msg", DEFAULT_STOCK_LIMIT_MSG) or DEFAULT_STOCK_LIMIT_MSG
+    return (
+        tpl.replace("{name}", str(product.get("name", "")))
+        .replace("{stock}", str(product.get("stock", 0)))
+    )
+
+
+def _get_cart_qty(user_id: int, prod_id: int) -> int:
+    for item in db.get_cart(user_id):
+        if item["product_id"] == prod_id:
+            return int(item["quantity"])
+    return 0
+
+
+def start_reply_keyboard() -> ReplyKeyboardMarkup:
+    """Modern 2x2 colored persistent reply keyboard below the input box."""
+    return ReplyKeyboardMarkup(
+        [
+            [
+                KeyboardButton(BTN_SHOP, style="success"),
+                KeyboardButton(BTN_CART, style="success"),
+            ],
+            [
+                KeyboardButton(BTN_ORDERS, style="primary"),
+                KeyboardButton(BTN_HOME, style="danger"),
+            ],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+    )
+
+
+def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    cart = db.get_cart(user_id)
+    cart_count = sum(item["quantity"] for item in cart)
+    cart_label = f"🛒 កន្ត្រកទំនិញ ({cart_count})" if cart_count else "🛒 កន្ត្រកទំនិញ"
+    credit = db.get_user_credit(user_id) if hasattr(db, "get_user_credit") else 0.0
+
+    rows = [
+        [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
+        [
+            InlineKeyboardButton("🛠️ លក់ / ជួល Tool & Box", callback_data="tools:list", style="primary"),
+            InlineKeyboardButton("🔑 Reseller API", callback_data="reseller:menu", style="primary"),
+        ],
+        [
+            InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free+Paid)", callback_data="free:list", style="primary"),
+            InlineKeyboardButton(f"💰 Credit: {fmt_price(credit)} (+)", callback_data="credit:topup", style="success"),
+        ],
+        [
+            InlineKeyboardButton(cart_label, callback_data="cart:view", style="primary"),
+            InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine", style="primary"),
+        ],
+        [
+            InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info", style="primary"),
+            InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL, style="primary"),
+        ],
+    ]
+    if is_admin(user_id):
+        rows.append(
+            [InlineKeyboardButton("🔧 គ្រប់គ្រងហាង (Admin)", callback_data="admin:menu", style="danger")]
+        )
+    return InlineKeyboardMarkup(rows)
+
+
+_LAST_BOT_MSG: dict[int, int] = {}
+_EXTRA_BOT_MSGS: dict[int, list[int]] = {}
+
+
+async def _safe_delete(msg: object) -> None:
+    if msg is None:
+        return
+    try:
+        await msg.delete()  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
+async def _delete_extra_bot_msgs(bot: object, chat_id: int, keep_id: int | None = None) -> None:
+    extra_ids = _EXTRA_BOT_MSGS.pop(chat_id, [])
+    for mid in extra_ids:
+        if keep_id is not None and mid == keep_id:
+            continue
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=mid)  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
+async def _delete_prev_bot_msg(bot: object, chat_id: int) -> None:
+    await _delete_extra_bot_msgs(bot, chat_id)
+    prev_id = _LAST_BOT_MSG.pop(chat_id, None)
+    if prev_id:
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=prev_id)  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
+async def send_or_edit(
+    update: Update,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+    parse_mode: str = "HTML",
+) -> None:
+    """Edit the current callback message or send a new text message (deleting old bot message)."""
+    query = update.callback_query
+    chat = update.effective_chat
+    if query:
+        if query.message:
+            await _delete_extra_bot_msgs(
+                update.get_bot(), query.message.chat.id, keep_id=query.message.message_id
+            )
+        if query.message and (
+            query.message.photo
+            or query.message.video
+            or query.message.animation
+            or query.message.document
+        ):
+            await _safe_delete(query.message)
+            sent = await query.message.chat.send_message(
+                text=text, reply_markup=reply_markup, parse_mode=parse_mode
+            )
+            _LAST_BOT_MSG[query.message.chat.id] = sent.message_id
+        else:
+            try:
+                await query.edit_message_text(
+                    text=text, reply_markup=reply_markup, parse_mode=parse_mode
+                )
+                if query.message:
+                    _LAST_BOT_MSG[query.message.chat.id] = query.message.message_id
+            except BadRequest as exc:
+                if "Message is not modified" not in str(exc):
+                    raise
+    elif chat:
+        await _delete_prev_bot_msg(update.get_bot(), chat.id)
+        sent = await chat.send_message(
+            text=text, reply_markup=reply_markup, parse_mode=parse_mode
+        )
+        _LAST_BOT_MSG[chat.id] = sent.message_id
+
+
+# ---------------------------------------------------------------------------
+# Basic Commands
+# ---------------------------------------------------------------------------
+
+
+def _record_user_safe(user: object) -> None:
+    if not user:
+        return
+    try:
+        if hasattr(db, "record_user"):
+            db.record_user(user.id, getattr(user, "first_name", "") or "")  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
+async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    _record_user_safe(user)
+    credit = db.get_user_credit(user.id) if hasattr(db, "get_user_credit") else 0.0
+    banner_id = db.get_setting("welcome_banner_file_id")
+    shop_notice = (db.get_setting("shop_notice", "") or "").strip()
+    notice_block = f"📢 <b>ដំណឹង៖</b> {shop_notice}\n━━━━━━━━━━━━━━━━━━━━\n" if shop_notice else ""
+    welcome_caption = (
+        f"✨ <b>សូមស្វាគមន៍, {user.first_name}!</b> 👋\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"{notice_block}"
+        f"💰 <b>ទឹកប្រាក់ Credit របស់អ្នក៖</b> <b>{fmt_price(credit)}</b>\n"
+        "📱 ទិញទំនិញងាយស្រួល រហ័ស និងទំនុកចិត្តខ្ពស់\n"
+        "👇 សូមជ្រើសរើសមុខងារខាងក្រោម៖"
+    )
+    if not update.callback_query and update.message:
+        chat = update.effective_chat
+        await _safe_delete(update.message)
+        if chat:
+            await _delete_prev_bot_msg(update.get_bot(), chat.id)
+            banner_type = db.get_setting("welcome_banner_type", "photo")
+            if banner_id:
+                if banner_type == "video":
+                    sent = await chat.send_video(
+                        video=banner_id,
+                        caption=welcome_caption,
+                        reply_markup=main_menu_keyboard(user.id),
+                        parse_mode="HTML",
+                    )
+                elif banner_type == "animation":
+                    sent = await chat.send_animation(
+                        animation=banner_id,
+                        caption=welcome_caption,
+                        reply_markup=main_menu_keyboard(user.id),
+                        parse_mode="HTML",
+                    )
+                else:
+                    sent = await chat.send_photo(
+                        photo=banner_id,
+                        caption=welcome_caption,
+                        reply_markup=main_menu_keyboard(user.id),
+                        parse_mode="HTML",
+                    )
+            else:
+                sent = await chat.send_message(
+                    welcome_caption,
+                    reply_markup=main_menu_keyboard(user.id),
+                    parse_mode="HTML",
+                )
+            _LAST_BOT_MSG[chat.id] = sent.message_id
+        return
+
+    await send_or_edit(update, welcome_caption, reply_markup=main_menu_keyboard(user.id))
+
+
+async def myid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    await update.message.reply_text(
+        f"Telegram User ID របស់អ្នកគឺ៖ <code>{user.id}</code>\n"
+        "អ្នកអាចយកលេខនេះទៅដាក់ក្នុង <code>ADMIN_IDS</code> នៅក្នុងឯកសារ <code>.env</code>។",
+        parse_mode="HTML",
+    )
+
+
+async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    await _safe_delete(update.message)
+    if not is_admin(user.id):
+        if update.effective_chat:
+            await update.effective_chat.send_message("⛔ អ្នកមិនមានសិទ្ធិប្រើមុខងារ Admin ទេ។")
+        return
+    await show_admin_menu(update, context)
+
+
+async def contact_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _safe_delete(update.message)
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL, style="primary")],
+            [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
+        ]
+    )
+    if update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(
+            "សូមចុចប៊ូតុងខាងក្រោមដើម្បីទាក់ទង Admin ផ្ទាល់៖",
+            reply_markup=kb,
+        )
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+
+
+# ---------------------------------------------------------------------------
+# Customer Browsing & Cart
+# ---------------------------------------------------------------------------
+
+
+async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    categories = db.get_brands()
+    context.user_data["shop_cats"] = categories
+    if not categories:
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home", style="danger")]]
+        )
+        await send_or_edit(update, "😔 ហាងមិនទាន់មានទំនិញនៅឡើយទេ។", reply_markup=kb)
+        return
+
+    rows = []
+    for i in range(0, len(categories), 2):
+        pair = categories[i : i + 2]
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    cat,
+                    callback_data=f"shop:cat_idx:{categories.index(cat)}",
+                    style="primary",
+                )
+                for cat in pair
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
+    await send_or_edit(
+        update,
+        "📱 <b>សូមជ្រើសរើសម៉ាក / ប្រភេទទំនិញ៖</b>",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def show_products_in_category(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, category: str
+) -> None:
+    products = db.get_products_by_category(category)
+    if products:
+        await _sync_camstore_stock_for_products(products)
+        products = db.get_products_by_category(category)
+    if not products:
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")]]
+        )
+        await send_or_edit(update, "មិនមានទំនិញក្នុងប្រភេទនេះទេ។", reply_markup=kb)
+        return
+
+    labels = [
+        f"{p['name']} • {fmt_price(p['price'])}{'' if p['stock'] > 0 else ' (អស់)'}"
+        for p in products
+    ]
+    per_row = 1 if any(len(lbl) > 18 for lbl in labels) else 2
+    rows = []
+    for i in range(0, len(products), per_row):
+        chunk = products[i : i + per_row]
+        row = []
+        for j, p in enumerate(chunk):
+            btn_style = "success" if p["stock"] > 0 else "danger"
+            row.append(
+                InlineKeyboardButton(
+                    labels[i + j],
+                    callback_data=f"shop:prod:{p['id']}",
+                    style=btn_style,
+                )
+            )
+        rows.append(row)
+    rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="primary")])
+    await send_or_edit(
+        update,
+        f"📁 ប្រភេទ៖ <b>{category}</b>\nសូមចុចលើទំនិញដើម្បីមើលព័ត៌មានលម្អិត៖",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def show_product_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, product_id: int
+) -> None:
+    p = db.get_product(product_id)
+    if not p or not p["is_active"]:
+        await send_or_edit(update, "រកមិនឃើញទំនិញនេះទេ។")
+        return
+    await _sync_camstore_stock_for_products([p])
+    p = db.get_product(product_id) or p
+
+    text = (
+        f"🏷️ <b>{p['name']}</b>\n"
+        f"📁 ប្រភេទ៖ {p['category']}\n"
+        f"💵 តម្លៃ៖ <b>{fmt_price(p['price'])}</b>\n"
+        f"📦 នៅសល់ក្នុងស្តុក៖ {p['stock']}\n"
+    )
+    if p["description"]:
+        text += f"\n📝 {p['description']}\n"
+
+    rows = []
+    if p["stock"] > 0:
+        rows.append(
+            [InlineKeyboardButton("➕ ដាក់ចូលកន្ត្រក", callback_data=f"cart:add:{p['id']}", style="success")]
+        )
+    ask_text = quote(f"សួស្តី Admin! ខ្ញុំចង់សួរអំពី {p['name']} ({fmt_price(p['price'])})")
+    sep = "&" if "?" in ADMIN_CONTACT_URL else "?"
+    ask_url = f"{ADMIN_CONTACT_URL}{sep}text={ask_text}"
+    rows.append(
+        [
+            InlineKeyboardButton("🛒 មើលកន្ត្រក", callback_data="cart:view", style="primary"),
+            InlineKeyboardButton("💬 ឆាតសួរ Admin", url=ask_url, style="primary"),
+        ]
+    )
+    brands = db.get_brands()
+    if p["category"] in brands:
+        context.user_data["shop_cats"] = brands
+        back_cb = f"shop:cat_idx:{brands.index(p['category'])}"
+    else:
+        back_cb = "shop:categories"
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=back_cb)])
+    kb = InlineKeyboardMarkup(rows)
+
+    query = update.callback_query
+    if p["image_file_id"] and query and query.message:
+        await _safe_delete(query.message)
+        sent = await query.message.chat.send_photo(
+            photo=p["image_file_id"], caption=text, reply_markup=kb, parse_mode="HTML"
+        )
+        _LAST_BOT_MSG[query.message.chat.id] = sent.message_id
+    else:
+        await send_or_edit(update, text, reply_markup=kb)
+
+
+async def show_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user_id = update.effective_user.id
+    _record_user_safe(update.effective_user)
+    items = db.get_cart(user_id)
+    if not items:
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("🛍️ ទៅមើលទំនិញ", callback_data="shop:categories", style="success"),
+                    InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger"),
+                ]
+            ]
+        )
+        await send_or_edit(update, "🛒 កន្ត្រកទំនិញរបស់អ្នកនៅទទេ។", reply_markup=kb)
+        return
+
+    lines = ["🛒 <b>កន្ត្រកទំនិញរបស់អ្នក៖</b>\n"]
+    total = 0.0
+    rows = []
+    for idx, item in enumerate(items, start=1):
+        sub = item["subtotal"]
+        total += sub
+        lines.append(
+            f"{idx}. <b>{item['name']}</b> x{item['quantity']} = {fmt_price(sub)}"
+        )
+        rows.append(
+            [
+                InlineKeyboardButton("➖", callback_data=f"cart:dec:{item['product_id']}"),
+                InlineKeyboardButton(
+                    f"{item['name']} ({item['quantity']})",
+                    callback_data=f"shop:prod:{item['product_id']}",
+                ),
+                InlineKeyboardButton("➕", callback_data=f"cart:inc:{item['product_id']}"),
+            ]
+        )
+
+    lines.append(f"\n💰 <b>សរុបទាំងអស់៖ {fmt_price(total)}</b>")
+    rows.append(
+        [InlineKeyboardButton("✅ បញ្ជាទិញឥឡូវ (Checkout)", callback_data="checkout:start", style="success")]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton("🗑️ សម្អាតកន្ត្រក", callback_data="cart:clear", style="danger"),
+            InlineKeyboardButton("🛍️ ទិញបន្ថែម", callback_data="shop:categories", style="primary"),
+        ]
+    )
+    rows.append([InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")])
+
+    await send_or_edit(update, "\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_my_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user_id = update.effective_user.id
+    _record_user_safe(update.effective_user)
+    orders = db.get_user_orders(user_id)
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")]])
+    if not orders:
+        await send_or_edit(update, "📦 អ្នកមិនទាន់មានការកម្ម៉ង់នៅឡើយទេ។", reply_markup=kb)
+        return
+
+    lines = ["📦 <b>ប្រវត្តិការកម្ម៉ង់របស់អ្នក៖</b>\n"]
+    for o in orders:
+        status_txt = STATUS_LABELS.get(o["status"], o["status"])
+        lines.append(
+            f"• ការកម្ម៉ង់ <b>#{o['id']}</b> — {fmt_price(o['total_amount'])} — {status_txt}\n"
+            f"  📅 {o['created_at']}"
+        )
+    await send_or_edit(update, "\n".join(lines), reply_markup=kb)
+
+
+async def show_shop_info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    pay_info = get_payment_info()
+    qr_id = get_qr_file_id()
+    text = (
+        f"🏪 <b>{SHOP_NAME}</b>\n\n"
+        f"💳 <b>ព័ត៌មានទូទាត់ប្រាក់៖</b>\n{pay_info}\n\n"
+        ""
+    )
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")]])
+    query = update.callback_query
+    if qr_id and query and query.message:
+        await query.message.delete()
+        await query.message.chat.send_photo(
+            photo=qr_id, caption=text, reply_markup=kb, parse_mode="HTML"
+        )
+    else:
+        await send_or_edit(update, text, reply_markup=kb)
+
+
+# ---------------------------------------------------------------------------
+# Checkout Conversation
+# ---------------------------------------------------------------------------
+
+
+async def _is_frozen_alert(query: object, user_id: int) -> bool:
+    if hasattr(db, "is_user_frozen") and db.is_user_frozen(user_id):
+        await query.answer(  # type: ignore[attr-defined]
+            "🧊 គណនីរបស់អ្នកត្រូវបានបង្កកបណ្តោះអាសន្ន! សូមទាក់ទង Admin។",
+            show_alert=True,
+        )
+        return True
+    return False
+
+
+async def checkout_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if await _is_frozen_alert(query, update.effective_user.id):
+        return ConversationHandler.END
+    cart = db.get_cart(update.effective_user.id)
+    if not cart:
+        await query.answer()
+        await show_cart(update, context)
+        return ConversationHandler.END
+
+
+    for item in cart:
+        if item["stock"] <= 0 or item["quantity"] > item["stock"]:
+            await query.answer(
+                get_stock_limit_msg({"name": item["name"], "stock": item["stock"]}),
+                show_alert=True,
+            )
+            await show_cart(update, context)
+            return ConversationHandler.END
+
+
+    await query.answer()
+
+    await send_or_edit(
+        update,
+        "📝 <b>បំពេញព័ត៌មានដឹកជញ្ជូន (ជំហាន ១/២)</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ឈ្មោះ, លេខទូរស័ព្ទ, ទីតាំង</b> ក្នុងសារតែមួយ៖\n"
+        "ឧទាហរណ៍៖ <code>ហ៊ន 09712345678 កោះកុង</code>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")]]
+        ),
+    )
+    return CHK_NAME
+
+
+def _parse_checkout_info(raw: str) -> tuple[str, str, str]:
+    m = re.search(r"\+?\d[\d\s\-]{6,14}\d", raw)
+    if m:
+        phone = re.sub(r"\s+", "", m.group(0))
+        before = raw[: m.start()].strip(" ,-\n\t")
+        after = raw[m.end() :].strip(" ,-\n\t")
+        name = before or after or raw
+        address = after if before and after else "-"
+        return name, phone, address
+    parts = [p.strip() for p in re.split(r"[\n,]+", raw) if p.strip()]
+    if len(parts) >= 2:
+        return parts[0], "-", ", ".join(parts[1:])
+    return raw, "-", "-"
+
+
+async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    raw = (update.message.text or "").strip()
+    if not raw:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូល ឈ្មោះ, លេខទូរស័ព្ទ, ទីតាំង៖")
+        return CHK_NAME
+    name, phone, address = _parse_checkout_info(raw)
+    context.user_data["chk_name"] = name
+    context.user_data["chk_phone"] = phone
+    context.user_data["chk_address"] = address
+
+    user_id = update.effective_user.id
+    cart = db.get_cart(user_id)
+    total = sum(i["subtotal"] for i in cart)
+    credit = db.get_user_credit(user_id) if hasattr(db, "get_user_credit") else 0.0
+    btn_rows = []
+    if credit + 1e-9 >= total:
+        btn_rows.append(
+            [
+                InlineKeyboardButton(
+                    f"💰 បង់ដោយ Credit ({fmt_price(credit)})",
+                    callback_data="checkout:credit",
+                    style="success",
+                )
+            ]
+        )
+    else:
+        btn_rows.append(
+            [
+                InlineKeyboardButton(
+                    f"⚠️ បង់ដោយ Credit ({fmt_price(credit)} / មិនគ្រប់)",
+                    callback_data="checkout:credit",
+                    style="danger",
+                )
+            ]
+        )
+        btn_rows.append(
+            [InlineKeyboardButton("💰 ដាក់ប្រាក់ Credit បន្ថែម", callback_data="credit:topup", style="primary")]
+        )
+    btn_rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")])
+    kb = InlineKeyboardMarkup(btn_rows)
+    pay_text = (
+        f"💳 <b>(ជំហាន ២/២) ការទូទាត់ប្រាក់ដោយ Credit</b>\n\n"
+        f"👤 {name} | 📞 {phone} | 📍 {address}\n"
+        f"💰 ទឹកប្រាក់ត្រូវបង់៖ <b>{fmt_price(total)}</b>\n"
+        f"🪙 Credit របស់អ្នក៖ <b>{fmt_price(credit)}</b>\n\n"
+        "👇 សូមចុចប៊ូតុងខាងក្រោមដើម្បីបញ្ជាក់ការទូទាត់៖"
+    )
+    chat = update.effective_chat
+    await _safe_delete(update.message)
+    if chat:
+        await _delete_prev_bot_msg(update.get_bot(), chat.id)
+        sent = await chat.send_message(pay_text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[chat.id] = sent.message_id
+    return CHK_PAYMENT
+
+
+_CS_STOCK_CACHE: dict[str, object] = {"ts": 0.0, "map": {}}
+
+
+async def _sync_camstore_stock_for_products(products: list[dict], force: bool = False) -> None:
+    if not CAMSTORE_API_KEY or not products:
+        return
+    mapped = []
+    for p in products:
+        pid = p.get("id") or p.get("product_id")
+        if pid is None:
+            continue
+        cs_pid = db.get_setting(f"camstore_map:{pid}")
+        if cs_pid:
+            mapped.append((int(pid), str(cs_pid), int(p.get("stock", 0))))
+    if not mapped:
+        return
+
+    now = time.time()
+    stock_map: dict[str, int] = _CS_STOCK_CACHE.get("map", {})  # type: ignore[assignment]
+    if force or (now - float(_CS_STOCK_CACHE.get("ts", 0.0)) > 20.0):
+        res = await asyncio.to_thread(_camstore_get, "/api/v1/products")
+        if res and res.get("ok"):
+            stock_map = {
+                str(cp.get("product_id")): int(cp.get("stock", 0))
+                for cp in res.get("products", [])
+            }
+            _CS_STOCK_CACHE["map"] = stock_map
+            _CS_STOCK_CACHE["ts"] = now
+
+    for local_pid, cs_pid, cur_stock in mapped:
+        if cs_pid in stock_map and stock_map[cs_pid] != cur_stock:
+            db.update_product_stock(local_pid, stock_map[cs_pid])
+
+
+async def _deliver_camstore_items(
+    bot: object,
+    user_id: int,
+    order_id: int,
+    items: list[dict],
+    refund_on_fail: bool = False,
+) -> None:
+    if not CAMSTORE_API_KEY:
+        return
+    delivered_blocks: list[str] = []
+    errors: list[str] = []
+    refund_total = 0.0
+    for it in items:
+        prod_id = it.get("product_id")
+        cs_pid = db.get_setting(f"camstore_map:{prod_id}")
+        if not cs_pid:
+            continue
+        qty = int(it.get("quantity", 1))
+        cs_res = await asyncio.to_thread(_camstore_buy, cs_pid, qty)
+        logger.info("CamStore buy order #%s pid=%s cs_pid=%s -> %s", order_id, prod_id, cs_pid, cs_res)
+        if cs_res and cs_res.get("ok") and cs_res.get("delivered_data"):
+            delivered_blocks.append(
+                f"📦 <b>{it.get('name') or it.get('product_name', 'Item')}</b>:\n<code>{cs_res['delivered_data']}</code>"
+            )
+        else:
+            err = (cs_res or {}).get("error") or str(cs_res) or "Unknown error"
+            errors.append(f"{it.get('name') or it.get('product_name', prod_id)}: {err}")
+            if "stock" in err.lower() or "out" in err.lower():
+                db.update_product_stock(int(prod_id), 0)
+                _CS_STOCK_CACHE["ts"] = 0.0
+            if refund_on_fail:
+                unit_p = float(it.get("price") or it.get("unit_price") or 0.0)
+                refund_total += unit_p * qty
+
+    if refund_total > 0:
+        new_bal = db.add_user_credit(user_id, refund_total)
+        db.update_order_status(order_id, "cancelled")
+        try:
+            await bot.send_message(  # type: ignore[attr-defined]
+                chat_id=user_id,
+                text=(
+                    f"⚠️ <b>សូមអភ័យទោស! ទំនិញ #{order_id} អស់ស្តុកនៅប្រព័ន្ធមេហើយ</b>\n\n"
+                    f"💰 ប្រព័ន្ធបានបង្វិលទឹកប្រាក់ <b>{fmt_price(refund_total)}</b> ចូល Credit របស់អ្នកវិញហើយ!\n"
+                    f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+                ),
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+
+    if delivered_blocks:
+        try:
+            await bot.send_message(  # type: ignore[attr-defined]
+                chat_id=user_id,
+                text="🎁 <b>ទិន្នន័យទំនិញស្វ័យប្រវត្តិ៖</b>\n\n" + "\n\n".join(delivered_blocks),
+                parse_mode="HTML",
+            )
+        except Exception as exc:
+            logger.warning("Failed to send CamStore delivery to user %s: %s", user_id, exc)
+    if errors:
+        for admin_id in ADMIN_IDS:
+            try:
+                await bot.send_message(  # type: ignore[attr-defined]
+                    chat_id=admin_id,
+                    text=(
+                        f"⚠️ <b>CamStore KH មិនអាចទិញស្វ័យប្រវត្តិសម្រាប់ #{order_id}</b>\n"
+                        + "\n".join(f"• {e}" for e in errors)
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+
+
+async def finalize_order(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    payment_proof_file_id: str | None = None,
+    paid_by_credit: bool = False,
+) -> int:
+    user = update.effective_user
+    name = context.user_data.pop("chk_name", user.first_name)
+    phone = context.user_data.pop("chk_phone", "-")
+    address = context.user_data.pop("chk_address", "-")
+
+    try:
+        order_id, total, items = db.create_order(
+            user_id=user.id,
+            username=user.username,
+            customer_name=name,
+            phone=phone,
+            address=address,
+            payment_proof_file_id=payment_proof_file_id,
+        )
+    except ValueError:
+        await send_or_edit(
+            update,
+            "កន្ត្រកទំនិញទទេ។",
+            reply_markup=main_menu_keyboard(user.id),
+        )
+        return ConversationHandler.END
+
+    if paid_by_credit:
+        db.update_order_status(order_id, "confirmed")
+
+    item_lines = "\n".join(
+        f"  • {i['name']} x{i['quantity']} = {fmt_price(i['price'] * i['quantity'])}"
+        for i in items
+    )
+    if paid_by_credit:
+        pay_method = "បង់ដោយ Credit ក្នុង Bot រួចរាល់ 💰✅"
+    elif payment_proof_file_id:
+        pay_method = "ផ្ញើវិក្កយបត្ររួចរាល់ 📸"
+    else:
+        pay_method = "បង់ពេលទទួលទំនិញ (COD) 💵"
+
+    customer_msg = (
+        f"🎉 <b>ការកម្ម៉ង់ #{order_id} បានជោគជ័យ!</b>\n\n"
+        f"{item_lines}\n\n"
+        f"💰 សរុប៖ <b>{fmt_price(total)}</b>\n"
+        f"👤 ឈ្មោះ៖ {name}\n"
+        f"📞 ទូរស័ព្ទ៖ {phone}\n"
+        f"📍 ទីតាំង៖ {address}\n"
+        f"💳 ការទូទាត់៖ {pay_method}\n\n"
+        "សូមអរគុណ! ហាងនឹងទាក់ទងទៅអ្នកក្នុងពេលឆាប់ៗនេះ។"
+    )
+    await send_or_edit(update, customer_msg, reply_markup=main_menu_keyboard(user.id))
+
+    if paid_by_credit:
+        await _deliver_camstore_items(
+            context.bot, user.id, order_id, items, refund_on_fail=True
+        )
+
+    # Notify all admins
+    username_str = f"@{user.username}" if user.username else f"ID: {user.id}"
+    admin_msg = (
+        f"🔔 <b>មានការកម្ម៉ង់ថ្មី #{order_id}!</b>\n\n"
+        f"👤 ភ្ញៀវ៖ {name} ({username_str})\n"
+        f"📞 ទូរស័ព្ទ៖ <code>{phone}</code>\n"
+        f"📍 ទីតាំង៖ {address}\n"
+        f"💳 ការទូទាត់៖ {pay_method}\n\n"
+        f"<b>មុខទំនិញ៖</b>\n{item_lines}\n\n"
+        f"💰 <b>សរុប៖ {fmt_price(total)}</b>"
+    )
+    admin_kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ បញ្ជាក់", callback_data=f"admin:ord_status:{order_id}:confirmed"),
+                InlineKeyboardButton("🎉 រួចរាល់", callback_data=f"admin:ord_status:{order_id}:completed"),
+                InlineKeyboardButton("❌ បដិសេធ", callback_data=f"admin:ord_status:{order_id}:cancelled"),
+            ]
+        ]
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            if payment_proof_file_id:
+                await context.bot.send_photo(
+                    chat_id=admin_id,
+                    photo=payment_proof_file_id,
+                    caption=admin_msg,
+                    reply_markup=admin_kb,
+                    parse_mode="HTML",
+                )
+            else:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=admin_msg,
+                    reply_markup=admin_kb,
+                    parse_mode="HTML",
+                )
+        except Exception as exc:
+            logger.warning("Failed to notify admin %s: %s", admin_id, exc)
+
+    return ConversationHandler.END
+
+
+
+async def checkout_payment_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    file_id = update.message.photo[-1].file_id
+    return await finalize_order(update, context, payment_proof_file_id=file_id)
+
+
+async def checkout_cod(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    return await finalize_order(update, context, payment_proof_file_id=None)
+
+
+async def checkout_credit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    user_id = update.effective_user.id
+    if await _is_frozen_alert(query, user_id):
+        return ConversationHandler.END
+    cart = db.get_cart(user_id)
+    if not cart:
+        await query.answer()
+        await show_cart(update, context)
+        return ConversationHandler.END
+    await _sync_camstore_stock_for_products(cart, force=True)
+    cart = db.get_cart(user_id)
+    for item in cart:
+        if item["stock"] <= 0 or item["quantity"] > item["stock"]:
+            await query.answer(
+                get_stock_limit_msg({"name": item["name"], "stock": item["stock"]}),
+                show_alert=True,
+            )
+            await show_cart(update, context)
+            return ConversationHandler.END
+    total = sum(i["subtotal"] for i in cart)
+    if not db.deduct_user_credit(user_id, total):
+        bal = db.get_user_credit(user_id)
+        await query.answer(
+            f"⚠️ ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!\n"
+            f"🪙 Credit របស់អ្នក៖ {fmt_price(bal)}\n"
+            f"💵 ត្រូវការ៖ {fmt_price(total)}\n"
+            "សូមដាក់ប្រាក់ Credit ឬស្កេន QR ខាងក្រោម!",
+            show_alert=True,
+        )
+        return CHK_PAYMENT
+    await query.answer("💰 បានទូទាត់ដោយ Credit ជោគជ័យ!")
+    return await finalize_order(update, context, payment_proof_file_id=None, paid_by_credit=True)
+
+
+# ---------------------------------------------------------------------------
+# Buy Credit / Top-up Conversation
+# ---------------------------------------------------------------------------
+
+
+async def credit_topup_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    user = update.effective_user
+    _record_user_safe(user)
+    bal = db.get_user_credit(user.id)
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("$1", callback_data="credit:amt:1", style="primary"),
+                InlineKeyboardButton("$2", callback_data="credit:amt:2", style="primary"),
+                InlineKeyboardButton("$10", callback_data="credit:amt:10", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("$20", callback_data="credit:amt:20", style="primary"),
+                InlineKeyboardButton("$50", callback_data="credit:amt:50", style="primary"),
+                InlineKeyboardButton("$100", callback_data="credit:amt:100", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("$200", callback_data="credit:amt:200", style="primary"),
+                InlineKeyboardButton("✏️ Enter Custom Amount", callback_data="credit:custom", style="success"),
+            ],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")],
+        ]
+    )
+    await send_or_edit(
+        update,
+        f"💰 <b>ដាក់ប្រាក់ចូលគណនី (Buy Credit)</b>\n\n"
+        f"🪙 ទឹកប្រាក់បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(bal)}</b>\n\n"
+        "សូមជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម ឬចុច <b>Enter Custom Amount</b>：",
+        reply_markup=kb,
+    )
+    return TOPUP_AMOUNT
+
+
+async def credit_topup_custom_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    await send_or_edit(
+        update,
+        "✏️ <b>បញ្ចូលចំនួនទឹកប្រាក់ដោយខ្លួនឯង (Custom Amount)</b>\n\n"
+        "សូមវាយបញ្ចូលចំនួនទឹកប្រាក់ជាលេខ (ឧ. <code>5</code>, <code>15</code> ឬ <code>25.5</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="credit:topup")]]
+        ),
+    )
+    return TOPUP_AMOUNT
+
+
+def _create_bakong_qr(amount: float, bill_number: str) -> tuple[bytes, str] | None:
+    if not BAKONG_TOKEN or not BAKONG_ACCOUNT:
+        return None
+    try:
+        from bakong_khqr import KHQR
+
+        def _ascii(s: str, fallback: str, limit: int) -> str:
+            cleaned = re.sub(r"[^\x20-\x7E]", "", s or "").strip()
+            return (cleaned or fallback)[:limit]
+
+        khqr = KHQR(BAKONG_TOKEN)
+        qr_res = khqr.create_qr(
+            bank_account=BAKONG_ACCOUNT,
+            merchant_name=_ascii(BAKONG_MERCHANT_NAME, "Shop", 25),
+            merchant_city=_ascii(BAKONG_MERCHANT_CITY, "Phnom Penh", 15),
+            amount=round(amount, 2),
+            currency="USD",
+            store_label=_ascii(SHOP_NAME, "Shop", 25),
+            bill_number=_ascii(bill_number, "INV", 25),
+        )
+        if isinstance(qr_res, dict):
+            qr_str = qr_res.get("data", {}).get("qr", "")
+            md5 = qr_res.get("data", {}).get("md5", "") or khqr.generate_md5(qr_str)
+        else:
+            qr_str = str(qr_res)
+            md5 = khqr.generate_md5(qr_str)
+        if not qr_str or not md5:
+            return None
+
+        img_out = khqr.qr_image(qr_str, format="bytes") if hasattr(khqr, "qr_image") else None
+        if isinstance(img_out, (bytes, bytearray)):
+            return bytes(img_out), md5
+        if isinstance(img_out, str) and os.path.exists(img_out):
+            with open(img_out, "rb") as f:
+                data = f.read()
+            try:
+                os.remove(img_out)
+            except Exception:
+                pass
+            return data, md5
+    except Exception as exc:
+        logger.warning("Bakong KHQR generation failed: %s", exc)
+    return None
+
+
+def _check_bakong_paid(md5: str) -> bool:
+    if not BAKONG_TOKEN:
+        return False
+    try:
+        from bakong_khqr import KHQR
+
+        khqr = KHQR(BAKONG_TOKEN)
+        status = khqr.check_payment(md5)
+        logger.info("Bakong check_payment %s -> %s", md5, status)
+        if isinstance(status, dict):
+            return str(status.get("status", "")).upper() == "PAID" or status.get("responseCode") == 0
+        return str(status).upper() == "PAID"
+    except Exception as exc:
+        logger.warning("Bakong check_payment failed for %s: %s", md5, exc)
+        return False
+
+
+async def _finalize_khqr_topup(app: Application, md5: str) -> bool:
+    pending = app.bot_data.get("khqr_pending", {})
+    info = pending.get(md5)
+    if not info or info.get("done"):
+        return False
+    info["done"] = True
+    user_id = int(info["user_id"])
+    amount = float(info["amount"])
+    new_bal = db.add_user_credit(user_id, amount)
+    db.create_topup(
+        user_id=user_id,
+        username=info.get("username"),
+        customer_name=info.get("name", ""),
+        amount=amount,
+        proof_file_id=f"khqr:{md5}",
+    )
+    try:
+        await app.bot.edit_message_caption(
+            chat_id=info["chat_id"],
+            message_id=info["msg_id"],
+            caption=(
+                f"✅ <b>បានទទួលប្រាក់ {fmt_price(amount)} ដោយស្វ័យប្រវត្តិ!</b>\n\n"
+                f"💰 ទឹកប្រាក់ Credit បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(new_bal)}</b>"
+            ),
+            reply_markup=main_menu_keyboard(user_id),
+            parse_mode="HTML",
+        )
+    except Exception:
+        try:
+            await app.bot.send_message(
+                chat_id=user_id,
+                text=(
+                    f"🎉 <b>បានទទួលប្រាក់ {fmt_price(amount)} ដោយស្វ័យប្រត្តិ!</b>\n\n"
+                    f"💰 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+                ),
+                reply_markup=main_menu_keyboard(user_id),
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+    for admin_id in ADMIN_IDS:
+        try:
+            await app.bot.send_message(
+                chat_id=admin_id,
+                text=f"💰 <b>Auto-KHQR:</b> {info.get('name', user_id)} បានដាក់ប្រាក់ <b>{fmt_price(amount)}</b> (ចូលស្វ័យប្រវត្តិ)",
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+    return True
+
+
+async def _poll_bakong_topup(app: Application, md5: str) -> None:
+    pending = app.bot_data.get("khqr_pending", {})
+    for _ in range(36):
+        await asyncio.sleep(5)
+        info = pending.get(md5)
+        if not info or info.get("done"):
+            return
+        paid = await asyncio.to_thread(_check_bakong_paid, md5)
+        if paid:
+            await _finalize_khqr_topup(app, md5)
+            return
+
+
+async def credit_topup_amount(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        raw = update.callback_query.data.split("credit:amt:", 1)[1]
+    else:
+        raw = (update.message.text or "").strip().replace("$", "")
+
+    try:
+        amount = float(raw)
+        if amount <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនទឹកប្រាក់ជាលេខវិជ្ជមាន (ឧ. 10)៖")
+        return TOPUP_AMOUNT
+
+    user = update.effective_user
+    chat = update.effective_chat
+    khqr_res = await asyncio.to_thread(
+        _create_bakong_qr, amount, f"CR{user.id}{int(time.time()) % 100000}"
+    )
+    if khqr_res and chat:
+        png_bytes, md5 = khqr_res
+        if update.callback_query and update.callback_query.message:
+            await _safe_delete(update.callback_query.message)
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🔄 ពិនិត្យការទូទាត់ (Check Paid)", callback_data=f"credit:check_khqr:{md5}", style="success")],
+                [InlineKeyboardButton("❌ បោះបង់", callback_data="menu:home", style="danger")],
+            ]
+        )
+        sent = await chat.send_photo(
+            photo=io.BytesIO(png_bytes),
+            caption=(
+                f"💳 <b>ស្កេន Bakong KHQR ដើម្បីដាក់ប្រាក់ {fmt_price(amount)}</b>\n\n"
+                "⏳ បន្ទាប់ពីស្កេនបង់ប្រាក់រួច Credit នឹងចូលគណនីដោយស្វ័យប្រវត្តិក្នុង ៥ វិនាទី "
+                "<i>(ឬចុច 🔄 ពិនិត្យការទូទាត់ ឬផ្ញើ Screenshot មកទីនេះ)</i>"
+            ),
+            reply_markup=kb,
+            parse_mode="HTML",
+        )
+        _LAST_BOT_MSG[chat.id] = sent.message_id
+        context.user_data["topup_amount"] = amount
+        context.user_data["topup_khqr_md5"] = md5
+        context.application.bot_data.setdefault("khqr_pending", {})[md5] = {
+            "user_id": user.id,
+            "username": user.username,
+            "name": user.first_name,
+            "amount": amount,
+            "chat_id": chat.id,
+            "msg_id": sent.message_id,
+            "done": False,
+        }
+        context.application.create_task(_poll_bakong_topup(context.application, md5))
+        return TOPUP_PROOF
+
+    context.user_data["topup_amount"] = amount
+    pay_info = get_payment_info()
+    qr_id = get_qr_file_id()
+    kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("❌ បោះបង់", callback_data="menu:home", style="danger")]]
+    )
+    msg_text = (
+        f"💳 <b>ដាក់ប្រាក់ចំនួន {fmt_price(amount)}</b>\n\n"
+        f"🏦 {pay_info}\n\n"
+        "សូមស្កេន QR ឬវេរប្រាក់តាមលេខគណនីខាងលើ រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ៖"
+    )
+    if qr_id:
+        if update.callback_query and update.callback_query.message:
+            await _safe_delete(update.callback_query.message)
+            sent = await update.callback_query.message.chat.send_photo(
+                photo=qr_id, caption=msg_text, reply_markup=kb, parse_mode="HTML"
+            )
+            _LAST_BOT_MSG[update.callback_query.message.chat.id] = sent.message_id
+        elif update.effective_chat:
+            sent = await update.effective_chat.send_photo(
+                photo=qr_id, caption=msg_text, reply_markup=kb, parse_mode="HTML"
+            )
+            _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+    else:
+        await send_or_edit(update, msg_text, reply_markup=kb)
+    return TOPUP_PROOF
+
+
+# ---------------------------------------------------------------------------
+# Tool / Dongle / Box Sale & Rental Room
+# ---------------------------------------------------------------------------
+
+
+async def show_tools_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.get_tool_rentals(active_only=True) if hasattr(db, "get_tool_rentals") else []
+    rows = []
+    for it in items:
+        dur = f" ({it['duration']})" if it.get("duration") else ""
+        stock = int(it.get("stock", 1))
+        st_txt = "" if stock > 0 else " (អស់)"
+        btn_style = "primary" if stock > 0 else "danger"
+        icon = "⏳" if it.get("deal_type") == "rent" else ("🏷️" if it.get("deal_type") == "sale" else "🔄")
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{icon} {it['name']} • {fmt_price(it['price'])}{dur}{st_txt}",
+                    callback_data=f"tools:view:{it['id']}",
+                    style=btn_style,
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
+    msg = (
+        "🛠️ <b>បន្ទប់លក់ / ជួល Tool, Dongle & Box</b>\n"
+        "សូមចុចលើមុខទំនិញណាមួយដើម្បីមើលព័ត៌មានលម្អិត ឬទិញ/ជួល៖"
+        if items
+        else "🛠️ <b>បន្ទប់លក់ / ជួល Tool, Dongle & Box</b>\n\nមិនទាន់មាន Tool / Dongle / Box នៅឡើយទេ។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_tool_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, item_id: int
+) -> None:
+    it = db.get_tool_rental(item_id) if hasattr(db, "get_tool_rental") else None
+    if not it or not it.get("is_active", 1):
+        await show_tools_list(update, context)
+        return
+
+    deal_lbl = DEAL_TYPE_LABELS.get(it.get("deal_type", "rent"), it.get("deal_type", ""))
+    stock = int(it.get("stock", 1))
+    dur_line = f"⏱️ រយៈពេល / ប្រភេទ៖ <b>{it['duration']}</b>\n" if it.get("duration") else ""
+    desc_line = f"\n📝 {it['description']}\n" if it.get("description") else ""
+    text = (
+        f"🛠️ <b>{it['name']}</b>\n"
+        f"📂 សេវាកម្ម៖ <b>{deal_lbl}</b>\n"
+        f"💵 តម្លៃ៖ <b>{fmt_price(it['price'])}</b>\n"
+        f"📦 នៅសល់ក្នុងស្តុក៖ <b>{stock}</b>\n"
+        f"{dur_line}"
+        f"{desc_line}"
+    )
+    ask_text = quote(f"សួស្តី Admin! ខ្ញុំចង់សួរអំពី {it['name']} ({fmt_price(it['price'])})")
+    sep = "&" if "?" in ADMIN_CONTACT_URL else "?"
+    ask_url = f"{ADMIN_CONTACT_URL}{sep}text={ask_text}"
+    btn_rows = []
+    if stock > 0:
+        btn_rows.append(
+            [InlineKeyboardButton("💳 ទិញ / ជួលឥឡូវ", callback_data=f"tools:order:{item_id}", style="success")]
+        )
+    btn_rows.append([InlineKeyboardButton("💬 ឆាតសួរ Admin", url=ask_url, style="primary")])
+    btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="tools:list")])
+    kb = InlineKeyboardMarkup(btn_rows)
+    query = update.callback_query
+    if it.get("image_file_id") and query and query.message:
+        await _safe_delete(query.message)
+        sent = await query.message.chat.send_photo(
+            photo=it["image_file_id"], caption=text, reply_markup=kb, parse_mode="HTML"
+        )
+        _LAST_BOT_MSG[query.message.chat.id] = sent.message_id
+    else:
+        await send_or_edit(update, text, reply_markup=kb)
+
+
+async def _render_tool_qty_prompt(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, it: dict, qty: int
+) -> None:
+    stock = int(it.get("stock", 1))
+    remaining = max(0, stock - qty)
+    total = float(it["price"]) * qty
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("➖", callback_data="tools:qty_dec"),
+                InlineKeyboardButton(f"ចំនួន៖ {qty}", callback_data="tools:qty_noop"),
+                InlineKeyboardButton("➕", callback_data="tools:qty_inc"),
+            ],
+            [InlineKeyboardButton(f"✅ បន្ត ({fmt_price(total)})", callback_data="tools:qty_ok", style="success")],
+            [InlineKeyboardButton("❌ បោះបង់", callback_data=f"tools:view:{it['id']}", style="danger")],
+        ]
+    )
+    await send_or_edit(
+        update,
+        f"🛠️ <b>បញ្ជាទិញ / ជួល៖ {it['name']}</b>\n\n"
+        f"📦 នៅសល់ក្នុងស្តុក៖ <b>{remaining}</b>\n"
+        f"🔢 ចំនួនដែលរើស៖ <b>{qty}</b>\n"
+        f"💰 សរុបត្រូវបង់៖ <b>{fmt_price(total)}</b>\n\n"
+        "សូមចុច <b>➖ / ➕</b> ដើម្បីរើសចំនួន រួចចុច <b>✅ បន្ត</b>៖",
+        reply_markup=kb,
+    )
+
+
+async def tool_order_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if await _is_frozen_alert(query, update.effective_user.id):
+        return ConversationHandler.END
+    item_id = int(query.data.split("tools:order:", 1)[1])
+    it = db.get_tool_rental(item_id)
+    if not it or int(it.get("stock", 1)) <= 0:
+        await query.answer("😔 សូមអភ័យទោស! មុខទំនិញនេះអស់ស្តុកហើយ។", show_alert=True)
+        await show_tools_list(update, context)
+        return ConversationHandler.END
+    await query.answer()
+    context.user_data["tool_order_id"] = item_id
+    context.user_data["tool_order_qty"] = 1
+    await _render_tool_qty_prompt(update, context, it, 1)
+    return TOOL_ORDER_QTY
+
+
+async def tool_order_qty_action(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    data = query.data
+    item_id = context.user_data.get("tool_order_id")
+    it = db.get_tool_rental(item_id) if item_id else None
+    if not it:
+        await query.answer()
+        await show_tools_list(update, context)
+        return ConversationHandler.END
+
+    stock = int(it.get("stock", 1))
+    qty = int(context.user_data.get("tool_order_qty", 1))
+
+    if data == "tools:qty_inc":
+        if qty >= stock:
+            await query.answer(f"⚠️ នៅសល់ក្នុងស្តុកតែ {stock} ប៉ុណ្ណោះ!", show_alert=True)
+            return TOOL_ORDER_QTY
+        qty += 1
+        context.user_data["tool_order_qty"] = qty
+        await query.answer()
+        await _render_tool_qty_prompt(update, context, it, qty)
+        return TOOL_ORDER_QTY
+    if data == "tools:qty_dec":
+        if qty <= 1:
+            await query.answer()
+            return TOOL_ORDER_QTY
+        qty -= 1
+        context.user_data["tool_order_qty"] = qty
+        await query.answer()
+        await _render_tool_qty_prompt(update, context, it, qty)
+        return TOOL_ORDER_QTY
+    if data == "tools:qty_noop":
+        await query.answer()
+        return TOOL_ORDER_QTY
+
+    await query.answer()
+    total = float(it["price"]) * qty
+    await send_or_edit(
+        update,
+        f"🛠️ <b>បញ្ជាទិញ / ជួល៖ {it['name']}</b> x{qty} ({fmt_price(total)})\n\n"
+        "សូមវាយបញ្ចូល <b>Email / Username Tool / លេខទូរស័ព្ទ ឬ ទីតាំង</b> សម្រាប់ Admin ដំណើរការជូន៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ បោះបង់", callback_data=f"tools:view:{item_id}", style="danger")]]
+        ),
+    )
+    return TOOL_ORDER_NOTE
+
+
+async def tool_order_note(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    item_id = context.user_data.get("tool_order_id")
+    it = db.get_tool_rental(item_id) if item_id else None
+    if not it:
+        return ConversationHandler.END
+    note = (update.message.text or "").strip()
+    if not note:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលព័ត៌មានទំនាក់ទំនង ឬ Email Tool៖")
+        return TOOL_ORDER_NOTE
+    context.user_data["tool_order_note"] = note
+
+    user_id = update.effective_user.id
+    qty = int(context.user_data.get("tool_order_qty", 1))
+    total = float(it["price"]) * qty
+    credit = db.get_user_credit(user_id)
+    rows = []
+    if credit + 1e-9 >= total:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"💰 បង់ដោយ Credit ({fmt_price(credit)})",
+                    callback_data="tools:pay_credit",
+                    style="success",
+                )
+            ]
+        )
+    else:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"⚠️ បង់ដោយ Credit ({fmt_price(credit)} / មិនគ្រប់)",
+                    callback_data="tools:pay_credit",
+                    style="danger",
+                )
+            ]
+        )
+        rows.append(
+            [InlineKeyboardButton("💰 ដាក់ប្រាក់ Credit បន្ថែម", callback_data="credit:topup", style="primary")]
+        )
+    rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data=f"tools:view:{item_id}", style="danger")])
+    kb = InlineKeyboardMarkup(rows)
+    pay_text = (
+        f"💳 <b>ទូទាត់ដោយ Credit សម្រាប់៖ {it['name']} x{qty}</b>\n\n"
+        f"📝 ព័ត៌មានភ្ញៀវ៖ {note}\n"
+        f"💵 សរុបត្រូវបង់៖ <b>{fmt_price(total)}</b>\n"
+        f"🪙 Credit របស់អ្នក៖ <b>{fmt_price(credit)}</b>\n\n"
+        "👇 សូមចុចប៊ូតុងខាងក្រោមដើម្បីបញ្ជាក់ការទូទាត់៖"
+    )
+    chat = update.effective_chat
+    await _safe_delete(update.message)
+    if chat:
+        await _delete_prev_bot_msg(update.get_bot(), chat.id)
+        sent = await chat.send_message(pay_text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[chat.id] = sent.message_id
+    return TOOL_ORDER_PROOF
+
+
+async def _finish_tool_order(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    proof_id: str | None = None,
+    paid_by_credit: bool = False,
+) -> int:
+    user = update.effective_user
+    item_id = context.user_data.pop("tool_order_id", None)
+    qty = int(context.user_data.pop("tool_order_qty", 1))
+    note = context.user_data.pop("tool_order_note", "-")
+    it = db.get_tool_rental(item_id) if item_id else None
+    if not it:
+        return ConversationHandler.END
+    if hasattr(db, "deduct_tool_stock") and not db.deduct_tool_stock(item_id, qty):
+        await send_or_edit(
+            update,
+            "😔 សូមអភ័យទោស! ចំនួនស្តុកមិនគ្រប់គ្រាន់ទេ។",
+            reply_markup=main_menu_keyboard(user.id),
+        )
+        return ConversationHandler.END
+
+    total = float(it["price"]) * qty
+    pay_txt = "បង់ដោយ Credit ក្នុង Bot រួចរាល់ 💰✅" if paid_by_credit else "ផ្ញើវិក្កយបត្ររួចរាល់ 📸"
+    await send_or_edit(
+        update,
+        f"🎉 <b>បានទទួលការបញ្ជាទិញ/ជួល៖ {it['name']} x{qty}</b>\n\n"
+        f"💵 សរុប៖ <b>{fmt_price(total)}</b>\n"
+        f"📝 ព័ត៌មាន៖ {note}\n"
+        f"💳 ការទូទាត់៖ {pay_txt}\n\n"
+        "Admin នឹងរៀបចំ Account / ផ្ញើជូនអ្នកក្នុងពេលឆាប់ៗនេះ!",
+        reply_markup=main_menu_keyboard(user.id),
+    )
+
+    uname = f"@{user.username}" if user.username else f"ID: {user.id}"
+    admin_msg = (
+        f"🛠️ <b>មានការទិញ / ជួល Tool ថ្មី!</b>\n\n"
+        f"📦 ឈ្មោះ៖ <b>{it['name']} x{qty}</b> ({DEAL_TYPE_LABELS.get(it['deal_type'], it['deal_type'])})\n"
+        f"💵 សរុប៖ <b>{fmt_price(total)}</b>\n"
+        f"👤 ភ្ញៀវ៖ {user.first_name} ({uname})\n"
+        f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{note}</code>\n"
+        f"💳 ការទូទាត់៖ {pay_txt}"
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            if proof_id:
+                await context.bot.send_photo(
+                    chat_id=admin_id, photo=proof_id, caption=admin_msg, parse_mode="HTML"
+                )
+            else:
+                await context.bot.send_message(chat_id=admin_id, text=admin_msg, parse_mode="HTML")
+        except Exception:
+            pass
+    return ConversationHandler.END
+
+
+async def tool_order_pay_credit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    user_id = update.effective_user.id
+    if await _is_frozen_alert(query, user_id):
+        return ConversationHandler.END
+    item_id = context.user_data.get("tool_order_id")
+    qty = int(context.user_data.get("tool_order_qty", 1))
+    it = db.get_tool_rental(item_id) if item_id else None
+    if not it:
+        await query.answer()
+        return ConversationHandler.END
+    total = float(it["price"]) * qty
+    if not db.deduct_user_credit(user_id, total):
+        bal = db.get_user_credit(user_id)
+        await query.answer(
+            f"⚠️ ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!\n"
+            f"🪙 Credit របស់អ្នក៖ {fmt_price(bal)}\n"
+            f"💵 ត្រូវការ៖ {fmt_price(total)}\n"
+            "សូមដាក់ប្រាក់ Credit ឬស្កេន QR ខាងក្រោម!",
+            show_alert=True,
+        )
+        return TOOL_ORDER_PROOF
+    await query.answer("💰 បានទូទាត់ដោយ Credit ជោគជ័យ!")
+    return await _finish_tool_order(update, context, proof_id=None, paid_by_credit=True)
+
+
+async def tool_order_proof(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    user = update.effective_user
+    photo = update.message.photo[-1]
+    proof_id = photo.file_id
+    proof_uid = photo.file_unique_id
+    if hasattr(db, "is_proof_used") and db.is_proof_used(proof_uid):
+        await update.message.reply_text(
+            "🚫 <b>រូបភាពវិក្កយបត្រនេះត្រូវបានប្រើប្រាស់រួចហើយ!</b>\n"
+            "សូមកុំផ្ញើរូបភាពដដែលៗ ឬទាក់ទង Admin។",
+            reply_markup=main_menu_keyboard(user.id),
+            parse_mode="HTML",
+        )
+        uname = f"@{user.username}" if user.username else f"ID: {user.id}"
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=(
+                        f"🚨 <b>ការព្រមានរូបវិក្កយបត្រដដែលៗ!</b>\n\n"
+                        f"👤 {user.first_name} ({uname}) បានព្យាយាមផ្ញើរូបវិក្កយបត្រចាស់ដែលធ្លាប់ប្រើរួច។"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        return ConversationHandler.END
+    if hasattr(db, "mark_proof_used"):
+        db.mark_proof_used(proof_uid, user.id)
+    return await _finish_tool_order(update, context, proof_id=proof_id, paid_by_credit=False)
+
+
+async def show_admin_tools_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.get_tool_rentals(active_only=True) if hasattr(db, "get_tool_rentals") else []
+    rows = [
+        [
+            InlineKeyboardButton(
+                "➕ បន្ថែម Tool / Dongle / Box ថ្មី",
+                callback_data="admin:tool_add",
+                style="success",
+            )
+        ]
+    ]
+    for it in items:
+        stock = int(it.get("stock", 1))
+        btn_style = "success" if stock > 0 else "danger"
+        icon = "⏳" if it.get("deal_type") == "rent" else ("🏷️" if it.get("deal_type") == "sale" else "🔄")
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{icon} {it['name']} • {fmt_price(it['price'])} (ស្តុក: {stock})",
+                    callback_data=f"admin:tool_detail:{it['id']}",
+                    style=btn_style,
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    await send_or_edit(
+        update,
+        "🛠️ <b>គ្រប់គ្រងបន្ទប់លក់ / ជួល Tool & Box</b>\n"
+        "ចុច <b>➕ បន្ថែម</b> ឬចុចលើឈ្មោះណាមួយដើម្បី <b>កែ ឬ លុប</b>៖",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def show_admin_tool_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, item_id: int, notice: str = ""
+) -> None:
+    it = db.get_tool_rental(item_id)
+    if not it:
+        await show_admin_tools_menu(update, context)
+        return
+    photo_st = "មានរូបភាព ✅" if it.get("image_file_id") else "មិនទាន់មាន ❌"
+    stock = int(it.get("stock", 1))
+    text = (
+        f"{notice}"
+        f"🛠️ <b>កែសម្រួល៖ {it['name']}</b>\n"
+        f"📂 សេវាកម្ម៖ <b>{DEAL_TYPE_LABELS.get(it['deal_type'], it['deal_type'])}</b>\n"
+        f"💵 តម្លៃ៖ <b>{fmt_price(it['price'])}</b>\n"
+        f"📦 ស្តុក៖ <b>{stock}</b>\n"
+        f"⏱️ រយៈពេល៖ <b>{it.get('duration') or '-'}</b>\n"
+        f"🖼️ រូបភាព៖ <b>{photo_st}</b>\n"
+        f"📝 ការពិពណ៌នា៖ {it.get('description') or '<i>(ទទេ)</i>'}"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✏️ កែឈ្មោះ", callback_data=f"admin:tool_ef:{item_id}:name", style="primary"),
+                InlineKeyboardButton("💵 កែតម្លៃ", callback_data=f"admin:tool_ef:{item_id}:price", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("📦 កែស្តុក", callback_data=f"admin:tool_ef:{item_id}:stock", style="primary"),
+                InlineKeyboardButton("⏱️ កែរយៈពេល", callback_data=f"admin:tool_ef:{item_id}:duration", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("🖼️ កែរូបភាព", callback_data=f"admin:tool_ef:{item_id}:image_file_id", style="primary"),
+                InlineKeyboardButton("📝 កែការពិពណ៌នា", callback_data=f"admin:tool_ef:{item_id}:description", style="primary"),
+            ],
+            [InlineKeyboardButton("🗑️ លុបចេញ", callback_data=f"admin:tool_del:{item_id}", style="danger")],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:tools_menu")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, text, reply_markup=kb)
+    elif update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+
+
+async def admin_tool_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("⏳ ជួល (Rent)", callback_data="admin:tool_type:rent", style="primary"),
+                InlineKeyboardButton("🏷️ លក់ (Sale)", callback_data="admin:tool_type:sale", style="success"),
+            ],
+            [InlineKeyboardButton("🔄 លក់ & ជួល", callback_data="admin:tool_type:both", style="primary")],
+            [InlineKeyboardButton("❌ បោះបង់", callback_data="admin:tools_menu", style="danger")],
+        ]
+    )
+    await send_or_edit(
+        update,
+        "➕ <b>បន្ថែម Tool / Dongle / Box ថ្មី</b>\n\nសូមជ្រើសរើសប្រភេទសេវាកម្ម៖",
+        reply_markup=kb,
+    )
+    return TOOL_ADD_TYPE
+
+
+async def admin_tool_add_type(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    context.user_data["tool_type"] = query.data.split("admin:tool_type:", 1)[1]
+    await send_or_edit(
+        update,
+        "<b>(ជំហាន ១/៥)</b> សូមវាយបញ្ចូល <b>ឈ្មោះ Tool / Dongle / Box</b> (ឧ. <code>Unlocktool 6h</code> ឬ <code>Pandora Box</code>)៖",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:tools_menu", style="danger")]]),
+    )
+    return TOOL_ADD_NAME
+
+
+async def admin_tool_add_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data["tool_name"] = update.message.text.strip()
+    await update.message.reply_text("💵 <b>(ជំហាន ២/៥)</b> សូមវាយបញ្ចូល <b>តម្លៃ</b> (ជាលេខ ឧ. <code>3</code> ឬ <code>45</code>)៖", parse_mode="HTML")
+    return TOOL_ADD_PRICE
+
+
+async def admin_tool_add_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        price = float(update.message.text.strip().replace("$", ""))
+        if price < 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលតម្លៃជាលេខ (ឧ. 3 ឬ 45)៖")
+        return TOOL_ADD_PRICE
+    context.user_data["tool_price"] = price
+    await update.message.reply_text(
+        "📦 <b>(ជំហាន ៣/៦)</b> សូមវាយបញ្ចូល <b>ចំនួនស្តុក</b> (ជាលេខគត់ ឧ. <code>5</code> ឬ <code>10</code>)៖",
+        parse_mode="HTML",
+    )
+    return TOOL_ADD_STOCK
+
+
+async def admin_tool_add_stock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        stock = int(update.message.text.strip())
+        if stock < 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់ (ឧ. 5)៖")
+        return TOOL_ADD_STOCK
+    context.user_data["tool_stock"] = stock
+    await update.message.reply_text(
+        "⏱️ <b>(ជំហាន ៤/៦)</b> សូមវាយបញ្ចូល <b>រយៈពេល</b> (ឧ. <code>៦ ម៉ោង</code>, <code>១ ឆ្នាំ</code>) ឬ /skip ដើម្បីរំលង៖",
+        parse_mode="HTML",
+    )
+    return TOOL_ADD_DUR
+
+
+async def admin_tool_add_dur(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    txt = update.message.text.strip()
+    context.user_data["tool_dur"] = "" if txt == "/skip" else txt
+    await update.message.reply_text(
+        "📝 <b>(ជំហាន ៥/៦)</b> សូមវាយបញ្ចូល <b>ការពិពណ៌នា / ព័ត៌មានបន្ថែម</b> (ឬ /skip)៖",
+        parse_mode="HTML",
+    )
+    return TOOL_ADD_DESC
+
+
+async def admin_tool_add_desc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    txt = update.message.text.strip()
+    context.user_data["tool_desc"] = "" if txt == "/skip" else txt
+    await update.message.reply_text(
+        "🖼️ <b>(ជំហាន ៦/៦)</b> សូមផ្ញើ <b>រូបភាព</b> មកទីនេះ ឬវាយ /skip ដើម្បីរក្សាទុក៖",
+        parse_mode="HTML",
+    )
+    return TOOL_ADD_PHOTO
+
+
+async def admin_tool_add_save(update: Update, context: ContextTypes.DEFAULT_TYPE, photo_id: str | None) -> int:
+    name = context.user_data.pop("tool_name", "Tool")
+    deal_type = context.user_data.pop("tool_type", "rent")
+    price = float(context.user_data.pop("tool_price", 0.0))
+    stock = int(context.user_data.pop("tool_stock", 1))
+    dur = context.user_data.pop("tool_dur", "")
+    desc = context.user_data.pop("tool_desc", "")
+    db.add_tool_rental(name, deal_type, price, dur, desc, photo_id, stock=stock)
+    kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🛠️ ត្រឡប់ទៅគ្រប់គ្រង Tool & Box", callback_data="admin:tools_menu", style="success")]]
+    )
+    if update.message:
+        await update.message.reply_text(f"✅ បានបន្ថែម <b>{name}</b> រួចរាល់!", reply_markup=kb, parse_mode="HTML")
+    return ConversationHandler.END
+
+
+async def admin_tool_add_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await admin_tool_add_save(update, context, update.message.photo[-1].file_id)
+
+
+async def admin_tool_skip_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await admin_tool_add_save(update, context, None)
+
+
+async def admin_tool_ef_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    _, _, item_id_s, field = query.data.split(":", 3)
+    item_id = int(item_id_s)
+    context.user_data["tool_ef"] = (item_id, field)
+    back_kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:tool_detail:{item_id}")]])
+    if field == "image_file_id":
+        await send_or_edit(update, "🖼️ សូមផ្ញើ <b>រូបភាពថ្មី</b> មកទីនេះ៖", reply_markup=back_kb)
+        return TOOL_EDIT_PHOTO
+    await send_or_edit(update, "✏️ សូមវាយបញ្ចូល <b>តម្លៃ/អក្សរថ្មី</b>៖", reply_markup=back_kb)
+    return TOOL_EDIT_TEXT
+
+
+async def admin_tool_ef_save_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    pair = context.user_data.get("tool_ef")
+    if not pair:
+        return ConversationHandler.END
+    item_id, field = pair
+    raw = (update.message.text or "").strip()
+    if field == "price":
+        try:
+            val: object = float(raw.replace("$", ""))
+            if val < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("⚠️ សូមវាយបញ្ចូលតម្លៃជាលេខ៖")
+            return TOOL_EDIT_TEXT
+    elif field == "stock":
+        try:
+            val = int(raw)
+            if val < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់៖")
+            return TOOL_EDIT_TEXT
+    else:
+        if not raw:
+            await update.message.reply_text("⚠️ សូមវាយបញ្ចូលអក្សរ៖")
+            return TOOL_EDIT_TEXT
+        val = raw
+    db.update_tool_rental_field(item_id, field, val)
+    context.user_data.pop("tool_ef", None)
+    await show_admin_tool_detail(update, context, item_id, notice="✅ បានរក្សាទុកការកែប្រែ!\n\n")
+    return ConversationHandler.END
+
+
+async def admin_tool_ef_save_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    pair = context.user_data.pop("tool_ef", None)
+    if not pair:
+        return ConversationHandler.END
+    item_id, _ = pair
+    db.update_tool_rental_field(item_id, "image_file_id", update.message.photo[-1].file_id)
+    await show_admin_tool_detail(update, context, item_id, notice="✅ បានប្តូររូបភាពរួចរាល់!\n\n")
+    return ConversationHandler.END
+
+
+# ---------------------------------------------------------------------------
+# Reseller API Panel (Customer & Admin)
+# ---------------------------------------------------------------------------
+
+
+def _api_base_url() -> str:
+    return (
+        os.getenv("RENDER_EXTERNAL_URL", "").strip()
+        or os.getenv("PUBLIC_URL", "").strip()
+        or "https://your-service.onrender.com"
+    ).rstrip("/")
+
+
+async def show_reseller_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    res = db.get_reseller(user.id) if hasattr(db, "get_reseller") else None
+    bal = db.get_user_credit(user.id)
+    if res and res.get("is_active"):
+        base = _api_base_url()
+        text = (
+            "🔑 <b>Reseller API របស់អ្នក</b>\n\n"
+            f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(bal)}</b>\n"
+            f"🏷️ បញ្ចុះតម្លៃពិសេស៖ <b>{res['discount_pct']:g}%</b>\n"
+            f"🔐 API Key៖\n<code>{res['api_key']}</code>\n\n"
+            f"🌐 <b>Base URL:</b> <code>{base}</code>\n"
+            "📌 <b>Endpoints (Header: <code>X-API-Key</code>):</b>\n"
+            "• <code>GET /api/balance</code> — មើលសមតុល្យ\n"
+            "• <code>GET /api/products</code> — បញ្ជីទំនិញ & តម្លៃ Reseller\n"
+            '• <code>POST /api/order</code> — <code>{"item_type":"tool","item_id":1,"qty":1,"note":"..."}</code>'
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("📖 មើលឯកសារ API (Web)", url=f"{base}/api/docs", style="primary")],
+                [InlineKeyboardButton("🔄 ប្តូរ API Key ថ្មី", callback_data="reseller:rotate", style="primary")],
+                [InlineKeyboardButton("💰 ដាក់ប្រាក់ Credit", callback_data="credit:topup", style="success")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")],
+            ]
+        )
+    else:
+        text = (
+            "🔑 <b>Reseller API</b>\n\n"
+            "សេវាកម្មសម្រាប់ដៃគូលក់បន្ត (Reseller) ដើម្បីភ្ជាប់ API ទិញទំនិញ ឬ Tool ដោយស្វ័យប្រវត្តិជាមួយតម្លៃពិសេស។\n\n"
+            "👇 ចុចប៊ូតុងខាងក្រោមដើម្បីស្នើសុំបើកគណនី Reseller API៖"
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("📩 ស្នើសុំបើក Reseller API", callback_data="reseller:apply", style="success")],
+                [InlineKeyboardButton("💬 ឆាតសួរ Admin", url=ADMIN_CONTACT_URL, style="primary")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")],
+            ]
+        )
+    await send_or_edit(update, text, reply_markup=kb)
+
+
+async def show_admin_resellers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.list_resellers() if hasattr(db, "list_resellers") else []
+    rows = []
+    for r in items:
+        st = "✅" if r["is_active"] else "⛔"
+        nm = r.get("first_name") or str(r["user_id"])
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{st} {nm} • -{r['discount_pct']:g}% ({fmt_price(r['credit_balance'])})",
+                    callback_data=f"admin:reseller_detail:{r['user_id']}",
+                    style="primary" if r["is_active"] else "danger",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    msg = (
+        "🔑 <b>គ្រប់គ្រង Reseller API</b>\n"
+        "ចុចលើឈ្មោះ Reseller ដើម្បីកំណត់ភាគរយបញ្ចុះតម្លៃ ឬបិទ/បើកសិទ្ធិ៖"
+        if items
+        else "🔑 <b>គ្រប់គ្រង Reseller API</b>\n\nមិនទាន់មាន Reseller នៅឡើយទេ (ភ្ញៀវអាចចុច 🔑 Reseller API លើម៉ឺនុយដើមដើម្បីស្នើសុំ)។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_admin_reseller_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, target_uid: int, notice: str = ""
+) -> None:
+    res = db.get_reseller(target_uid)
+    if not res:
+        await show_admin_resellers(update, context)
+        return
+    bal = db.get_user_credit(target_uid)
+    st = "ដំណើរការ ✅" if res["is_active"] else "បានបិទ ⛔"
+    toggle_lbl = "⛔ បិទសិទ្ធិ" if res["is_active"] else "✅ បើកសិទ្ធិ"
+    toggle_val = 0 if res["is_active"] else 1
+    text = (
+        f"{notice}"
+        f"🔑 <b>Reseller ID:</b> <code>{target_uid}</code>\n"
+        f"📊 ស្ថានភាព៖ <b>{st}</b>\n"
+        f"🏷️ បញ្ចុះតម្លៃ៖ <b>{res['discount_pct']:g}%</b>\n"
+        f"💰 Credit៖ <b>{fmt_price(bal)}</b>\n"
+        f"🔐 Key: <code>{res['api_key']}</code>"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🏷️ កែ % បញ្ចុះតម្លៃ", callback_data=f"admin:reseller_disc:{target_uid}", style="primary"),
+                InlineKeyboardButton(toggle_lbl, callback_data=f"admin:reseller_toggle:{target_uid}:{toggle_val}", style="danger" if res["is_active"] else "success"),
+            ],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:resellers")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, text, reply_markup=kb)
+    elif update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+
+
+async def admin_reseller_disc_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    uid = int(query.data.split("admin:reseller_disc:", 1)[1])
+    context.user_data["reseller_disc_uid"] = uid
+    await send_or_edit(
+        update,
+        f"🏷️ <b>កំណត់ភាគរយបញ្ចុះតម្លៃសម្រាប់ ID {uid}</b>\n\n"
+        "សូមវាយបញ្ចូលភាគរយ (%) (ឧ. <code>5</code> ឬ <code>10</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:reseller_detail:{uid}")]]
+        ),
+    )
+    return RESELLER_SET_DISC
+
+
+async def admin_reseller_disc_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = context.user_data.get("reseller_disc_uid")
+    if not uid:
+        return ConversationHandler.END
+    try:
+        pct = float((update.message.text or "").strip().replace("%", ""))
+        if pct < 0 or pct > 90:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលលេខពី 0 ដល់ 90 (ឧ. 5 ឬ 10)៖")
+        return RESELLER_SET_DISC
+    db.set_reseller_discount(uid, pct)
+    context.user_data.pop("reseller_disc_uid", None)
+    await show_admin_reseller_detail(update, context, uid, notice=f"✅ បានកំណត់បញ្ចុះតម្លៃ {pct:g}%!\n\n")
+    return ConversationHandler.END
+
+
+# ---------------------------------------------------------------------------
+# CamStore KH Supplier Integration
+# ---------------------------------------------------------------------------
+
+
+def _camstore_get(path: str) -> dict | None:
+    if not CAMSTORE_API_KEY:
+        return None
+    try:
+        import httpx
+
+        r = httpx.get(
+            f"{CAMSTORE_BASE_URL}{path}",
+            headers={"X-API-Key": CAMSTORE_API_KEY},
+            timeout=15.0,
+        )
+        return r.json()
+    except Exception as exc:
+        logger.warning("CamStore GET %s failed: %s", path, exc)
+        return None
+
+
+def _camstore_buy(product_id: str, quantity: int = 1) -> dict | None:
+    if not CAMSTORE_API_KEY:
+        return None
+    try:
+        import httpx
+
+        r = httpx.post(
+            f"{CAMSTORE_BASE_URL}/api/v1/buy",
+            headers={"X-API-Key": CAMSTORE_API_KEY, "Content-Type": "application/json"},
+            json={"product_id": str(product_id), "quantity": int(quantity)},
+            timeout=20.0,
+        )
+        return r.json()
+    except Exception as exc:
+        logger.warning("CamStore POST buy failed: %s", exc)
+        return None
+
+
+def _get_camstore_imported_map() -> dict[str, int]:
+    """Return {camstore_product_id: local_product_id} for active imported products."""
+    mapping: dict[str, int] = {}
+    for lp in db.get_all_products(active_only=True):
+        cs_pid = db.get_setting(f"camstore_map:{lp['id']}")
+        if cs_pid:
+            mapping[str(cs_pid)] = int(lp["id"])
+    return mapping
+
+
+async def show_admin_camstore_menu(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    page: int = 0,
+    query_str: str | None = None,
+) -> None:
+    if not CAMSTORE_API_KEY:
+        await send_or_edit(
+            update,
+            "🌐 <b>នាំចូលទំនិញពី CamStore KH</b>\n\n"
+            "⚠️ មិនទាន់បានកំណត់ <code>CAMSTORE_API_KEY</code> នៅក្នុង Render Environment Variables ទេ។\n\n"
+            "សូមយក API Key ពី <code>@CamStoreKHbot</code> → ដាក់ក្នុង Render Environment Variable ឈ្មោះ <code>CAMSTORE_API_KEY</code>។",
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("📖 មើល CamStore API Docs", url="https://camstorekh.com/api/v1/docs", style="primary")],
+                    [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")],
+                ]
+            ),
+        )
+        return
+
+    if query_str is not None:
+        context.user_data["cs_search"] = query_str
+    active_search = (context.user_data.get("cs_search") or "").strip()
+
+    products = context.user_data.get("camstore_products") if (page > 0 or active_search) else None
+    bal_txt = context.user_data.get("cs_bal_txt", "N/A")
+    if products is None:
+        prof = await asyncio.to_thread(_camstore_get, "/api/v1/profile")
+        prod_res = await asyncio.to_thread(_camstore_get, "/api/v1/products")
+        bal_txt = fmt_price(float(prof["balance"])) if prof and prof.get("ok") else "N/A"
+        products = prod_res.get("products", []) if prod_res and prod_res.get("ok") else []
+        context.user_data["camstore_products"] = products
+        context.user_data["cs_bal_txt"] = bal_txt
+
+    imported_map = _get_camstore_imported_map()
+    filtered = [
+        (idx, p)
+        for idx, p in enumerate(products)
+        if not active_search or active_search.lower() in str(p.get("name", "")).lower()
+    ]
+
+    per_page = 10
+    total_pages = max(1, (len(filtered) + per_page - 1) // per_page)
+    page = max(0, min(page, total_pages - 1))
+    chunk = filtered[page * per_page : (page + 1) * per_page]
+
+    rows = [
+        [
+            InlineKeyboardButton("🔍 ស្វែងរកទំនិញ", callback_data="admin:cs_search", style="primary"),
+            InlineKeyboardButton("🔄 Refresh", callback_data="admin:cs_refresh", style="primary"),
+        ]
+    ]
+    if active_search:
+        rows.append(
+            [InlineKeyboardButton(f"✖️ លុបពាក្យស្វែងរក ({active_search})", callback_data="admin:cs_clear_search", style="danger")]
+        )
+
+    for idx, p in chunk:
+        cs_id = str(p.get("product_id", ""))
+        is_imp = cs_id in imported_map
+        icon = "✅" if is_imp else "📥"
+        style = "success" if is_imp else "primary"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{icon} {p['name']} • ${p['price']} (ស្តុក: {p['stock']})",
+                    callback_data=f"admin:cs_imp:{idx}",
+                    style=style,
+                )
+            ]
+        )
+
+    nav_row = []
+    if page > 0:
+        nav_row.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"admin:cs_page:{page - 1}"))
+    if page + 1 < total_pages:
+        nav_row.append(InlineKeyboardButton("➡️ បន្ទាប់", callback_data=f"admin:cs_page:{page + 1}"))
+    if nav_row:
+        rows.append(nav_row)
+
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    await send_or_edit(
+        update,
+        f"🌐 <b>CamStore KH Supplier</b> (ទំព័រ {page + 1}/{total_pages})\n"
+        f"💰 សមតុល្យ CamStore៖ <b>{bal_txt}</b> | ✅ = កំពុងលក់ក្នុងហាង\n\n"
+        "សូមជ្រើសរើស <b>តែទំនិញណាដែលអ្នកចង់យកមកលក់</b> ប៉ុណ្ណោះ៖",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def admin_camstore_search_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    await send_or_edit(
+        update,
+        "🔍 <b>ស្វែងរកទំនិញក្នុង CamStore KH</b>\n\n"
+        "សូមវាយបញ្ចូលឈ្មោះទំនិញដែលអ្នកចង់រក (ឧ. <code>ChatGPT</code>, <code>Canva</code>, <code>CapCut</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:camstore_menu")]]
+        ),
+    )
+    return CAMSTORE_SEARCH
+
+
+async def admin_camstore_search_run(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    q = (update.message.text or "").strip()
+    await show_admin_camstore_menu(update, context, page=0, query_str=q)
+    return ConversationHandler.END
+
+
+async def admin_camstore_import_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    idx = int(query.data.split("admin:cs_imp:", 1)[1])
+    prods = context.user_data.get("camstore_products", [])
+    if idx < 0 or idx >= len(prods):
+        await show_admin_camstore_menu(update, context)
+        return ConversationHandler.END
+    p = prods[idx]
+    context.user_data["cs_import_prod"] = p
+    imported_map = _get_camstore_imported_map()
+    local_pid = imported_map.get(str(p.get("product_id", "")))
+    btn_rows = []
+    if local_pid:
+        btn_rows.append(
+            [InlineKeyboardButton("🗑️ ដកទំនិញនេះចេញពីហាង", callback_data=f"admin:cs_del:{local_pid}", style="danger")]
+        )
+    btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:camstore_menu")])
+    await send_or_edit(
+        update,
+        f"📥 <b>នាំចូល៖ {p['name']}</b>\n"
+        f"💵 តម្លៃដើម CamStore៖ <b>${p['price']}</b>\n"
+        f"📦 ស្តុក CamStore៖ <b>{p['stock']}</b>\n\n"
+        "សូមវាយបញ្ចូល <b>តម្លៃលក់ក្នុងហាងរបស់អ្នក</b> (ឧ. <code>5</code>)៖",
+        reply_markup=InlineKeyboardMarkup(btn_rows),
+    )
+    return CAMSTORE_IMPORT_PRICE
+
+
+async def admin_camstore_import_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    p = context.user_data.get("cs_import_prod")
+    if not p:
+        return ConversationHandler.END
+    try:
+        sell_price = float((update.message.text or "").strip().replace("$", ""))
+        if sell_price <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលតម្លៃលក់ជាលេខ (ឧ. 5)៖")
+        return CAMSTORE_IMPORT_PRICE
+
+    db.add_brand("Digital Tools")
+    new_pid = db.add_product(
+        name=str(p["name"]),
+        category="Digital Tools",
+        price=sell_price,
+        description=str(p.get("description") or ""),
+        stock=int(p.get("stock", 10)),
+        image_file_id=None,
+    )
+    db.set_setting(f"camstore_map:{new_pid}", str(p["product_id"]))
+    context.user_data.pop("cs_import_prod", None)
+    await update.message.reply_text(
+        f"✅ បាននាំចូល <b>{p['name']}</b> ក្នុងតម្លៃ <b>{fmt_price(sell_price)}</b> រួចរាល់!\n"
+        "<i>(ពេលភ្ញៀវទិញដោយ Credit, Bot នឹងបញ្ជាទិញពី CamStore KH ដោយស្វ័យប្រវត្តិ)</i>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🌐 ត្រឡប់ទៅ CamStore KH", callback_data="admin:camstore_menu", style="success")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+async def admin_add_credit_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    users = db.get_recent_users(12) if hasattr(db, "get_recent_users") else []
+    rows = []
+    for u in users:
+        nm = u.get("first_name") or str(u["user_id"])
+        bal = float(u.get("credit_balance", 0))
+        frz = "🧊 " if u.get("is_frozen") else "👤 "
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{frz}{nm} ({u['user_id']}) • {fmt_price(bal)}",
+                    callback_data=f"admin:ac_uid:{u['user_id']}",
+                    style="danger" if u.get("is_frozen") else "primary",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    await send_or_edit(
+        update,
+        "💰 <b>គ្រប់គ្រង Credit / បង្កកគណនីភ្ញៀវ</b>\n\n"
+        "សូមចុចលើឈ្មោះភ្ញៀវខាងក្រោម ឬ <b>វាយបញ្ចូល Telegram User ID</b> របស់ភ្ញៀវ៖",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+    return ADMIN_CREDIT_UID
+
+
+async def show_admin_user_credit_panel(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, uid: int, notice: str = ""
+) -> int:
+    bal = db.get_user_credit(uid)
+    frozen = db.is_user_frozen(uid) if hasattr(db, "is_user_frozen") else False
+    st = "បានបង្កក 🧊" if frozen else "សកម្ម ✅"
+    frz_btn = (
+        InlineKeyboardButton("🔓 ដោះបង្កកគណនី", callback_data=f"admin:freeze_toggle:{uid}:0", style="success")
+        if frozen
+        else InlineKeyboardButton("🧊 បង្កកគណនី", callback_data=f"admin:freeze_toggle:{uid}:1", style="danger")
+    )
+    msg = (
+        f"{notice}"
+        f"👤 <b>គណនី User ID:</b> <code>{uid}</code>\n"
+        f"📊 ស្ថានភាព៖ <b>{st}</b>\n"
+        f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(bal)}</b>\n\n"
+        "សូមជ្រើសរើសមុខងារខាងក្រោម៖"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("➕ បន្ថែម Credit", callback_data=f"admin:ac_mode:add:{uid}", style="success"),
+                InlineKeyboardButton("➖ ដក Credit វិញ", callback_data=f"admin:ac_mode:sub:{uid}", style="danger"),
+            ],
+            [frz_btn],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:add_credit")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, msg, reply_markup=kb)
+    elif update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(msg, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+    return ConversationHandler.END
+
+
+async def admin_add_credit_uid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        uid = int(update.callback_query.data.split("admin:ac_uid:", 1)[1])
+    else:
+        raw = (update.message.text or "").strip()
+        if not raw.isdigit():
+            await update.message.reply_text("⚠️ សូមវាយបញ្ចូល Telegram User ID ជាលេខ៖")
+            return ADMIN_CREDIT_UID
+        uid = int(raw)
+    return await show_admin_user_credit_panel(update, context, uid)
+
+
+async def admin_credit_mode_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    _, _, mode, uid_s = query.data.split(":", 3)
+    uid = int(uid_s)
+    context.user_data["admin_credit_uid"] = uid
+    context.user_data["admin_credit_mode"] = mode
+    action_txt = "បន្ថែម" if mode == "add" else "ដកវិញ"
+    bal = db.get_user_credit(uid)
+    await send_or_edit(
+        update,
+        f"👤 User ID៖ <code>{uid}</code> | 🪙 Credit: <b>{fmt_price(bal)}</b>\n\n"
+        f"សូមវាយបញ្ចូល <b>ចំនួនទឹកប្រាក់ដែលចង់{action_txt}</b> (ឧ. <code>10</code> ឬ <code>25.5</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ បោះបង់", callback_data=f"admin:ac_uid:{uid}", style="danger")]]
+        ),
+    )
+    return ADMIN_CREDIT_AMT
+
+
+async def admin_add_credit_amt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = context.user_data.get("admin_credit_uid")
+    mode = context.user_data.get("admin_credit_mode", "add")
+    if not uid:
+        return ConversationHandler.END
+    try:
+        amt = float((update.message.text or "").strip().replace("$", ""))
+        if amt <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនទឹកប្រាក់ជាលេខវិជ្ជមាន (ឧ. 10)៖")
+        return ADMIN_CREDIT_AMT
+
+    context.user_data.pop("admin_credit_uid", None)
+    context.user_data.pop("admin_credit_mode", None)
+    if mode == "sub":
+        new_bal = db.force_deduct_user_credit(uid, amt)
+        notice = f"➖ បានដក Credit <b>{fmt_price(amt)}</b> វិញរួចរាល់!\n\n"
+        user_msg = f"⚠️ <b>Admin បានដកទឹកប្រាក់ {fmt_price(amt)} ចេញពីគណនីរបស់អ្នក!</b>\n\n🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+    else:
+        new_bal = db.add_user_credit(uid, amt)
+        notice = f"✅ បានបន្ថែម Credit <b>{fmt_price(amt)}</b> រួចរាល់!\n\n"
+        user_msg = f"🎉 <b>Admin បានបន្ថែមទឹកប្រាក់ {fmt_price(amt)} ចូលគណនីរបស់អ្នក!</b>\n\n🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+
+    await show_admin_user_credit_panel(update, context, uid, notice=notice)
+    try:
+        await context.bot.send_message(chat_id=uid, text=user_msg, parse_mode="HTML")
+    except Exception:
+        pass
+    return ConversationHandler.END
+
+
+async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    user = update.effective_user
+    amount = float(context.user_data.pop("topup_amount", 0.0))
+    khqr_md5 = context.user_data.pop("topup_khqr_md5", None)
+    if amount <= 0 or not update.message:
+        return ConversationHandler.END
+
+    is_doc = False
+    if update.message.photo:
+        photo = update.message.photo[-1]
+        proof_id = photo.file_id
+        proof_uid = photo.file_unique_id
+    elif update.message.document and (update.message.document.mime_type or "").startswith("image/"):
+        is_doc = True
+        doc = update.message.document
+        proof_id = doc.file_id
+        proof_uid = doc.file_unique_id
+    else:
+        return ConversationHandler.END
+
+    if hasattr(db, "is_proof_used") and db.is_proof_used(proof_uid):
+        await update.message.reply_text(
+            "🚫 <b>រូបភាពវិក្កយបត្រនេះត្រូវបានប្រើប្រាស់រួចហើយ!</b>\n"
+            "សូមកុំផ្ញើរូបភាពដដែលៗ ឬទាក់ទង Admin។",
+            reply_markup=main_menu_keyboard(user.id),
+            parse_mode="HTML",
+        )
+        uname = f"@{user.username}" if user.username else f"ID: {user.id}"
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=(
+                        f"🚨 <b>ការព្រមានរូបវិក្កយបត្រដដែលៗ!</b>\n\n"
+                        f"👤 {user.first_name} ({uname}) បានព្យាយាមផ្ញើរូបវិក្កយបត្រចាស់ដែលធ្លាប់ប្រើរួច។"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        return ConversationHandler.END
+    if hasattr(db, "mark_proof_used"):
+        db.mark_proof_used(proof_uid, user.id)
+    if khqr_md5:
+        pending = context.application.bot_data.get("khqr_pending", {})
+        if khqr_md5 in pending:
+            pending[khqr_md5]["done"] = True
+    topup_id = db.create_topup(
+        user_id=user.id,
+        username=user.username,
+        customer_name=user.first_name,
+        amount=amount,
+        proof_file_id=proof_id,
+    )
+    await update.message.reply_text(
+        f"✅ បានផ្ញើសំណើដាក់ប្រាក់ <b>{fmt_price(amount)}</b> (#{topup_id}) ទៅកាន់ Admin រួចរាល់!\n"
+        "សូមរង់ចាំ Admin ពិនិត្យ និងអនុម័តក្នុងពេលឆាប់ៗនេះ។",
+        reply_markup=main_menu_keyboard(user.id),
+        parse_mode="HTML",
+    )
+
+    uname = f"@{user.username}" if user.username else f"ID: {user.id}"
+    admin_caption = (
+        f"💰 <b>សំណើដាក់ប្រាក់ថ្មី #{topup_id}</b>\n\n"
+        f"👤 ភ្ញៀវ៖ {user.first_name} ({uname})\n"
+        f"💵 ចំនួន៖ <b>{fmt_price(amount)}</b>"
+    )
+    admin_kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    f"✅ អនុម័ត (+{fmt_price(amount)})",
+                    callback_data=f"admin:topup_ok:{topup_id}",
+                    style="success",
+                ),
+                InlineKeyboardButton(
+                    "❌ បដិសេធ",
+                    callback_data=f"admin:topup_no:{topup_id}",
+                    style="danger",
+                ),
+            ]
+        ]
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            if is_doc:
+                await context.bot.send_document(
+                    chat_id=admin_id,
+                    document=proof_id,
+                    caption=admin_caption,
+                    reply_markup=admin_kb,
+                    parse_mode="HTML",
+                )
+            else:
+                await context.bot.send_photo(
+                    chat_id=admin_id,
+                    photo=proof_id,
+                    caption=admin_caption,
+                    reply_markup=admin_kb,
+                    parse_mode="HTML",
+                )
+        except Exception as exc:
+            logger.warning("Failed to notify admin %s for topup: %s", admin_id, exc)
+    return ConversationHandler.END
+
+
+async def checkout_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+    user_id = update.effective_user.id
+    _record_user_safe(update.effective_user)
+    await send_or_edit(
+        update,
+        "❌ បានបោះបង់ការកម្ម៉ង់។",
+        reply_markup=main_menu_keyboard(user_id),
+    )
+    return ConversationHandler.END
+
+
+
+# ---------------------------------------------------------------------------
+# Admin Panel & Add Product Conversation
+# ---------------------------------------------------------------------------
+
+
+async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("➕ បន្ថែមទំនិញថ្មី", callback_data="admin:add_prod", style="success")],
+            [
+                InlineKeyboardButton("📋 គ្រប់គ្រងទំនិញ", callback_data="admin:list_prod", style="primary"),
+                InlineKeyboardButton("🧾 មើលការកម្ម៉ង់ថ្មីៗ", callback_data="admin:orders", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("🖼️ ដាក់រូប QR ធនាគារ", callback_data="admin:set_qr", style="primary"),
+                InlineKeyboardButton("🏦 កែលេខគណនី", callback_data="admin:set_pay", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("🌟 ដាក់រូប Banner ស្វាគមន៍", callback_data="admin:set_banner", style="primary"),
+                InlineKeyboardButton("🔔 សារជូនដំណឹងស្តុក", callback_data="admin:set_stock_msg", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("📌 ដាក់សារលើទំព័រដើម", callback_data="admin:set_notice", style="primary"),
+                InlineKeyboardButton("📢 ផ្ញើដំណឹងទៅភ្ញៀវ", callback_data="admin:broadcast", style="success"),
+            ],
+            [InlineKeyboardButton("📂 គ្រប់គ្រងឯកសារ & Link", callback_data="admin:free_menu", style="success")],
+            [
+                InlineKeyboardButton("🛠️ គ្រប់គ្រងលក់ / ជួល Tool & Box", callback_data="admin:tools_menu", style="primary"),
+                InlineKeyboardButton("🔑 គ្រប់គ្រង Reseller API", callback_data="admin:resellers", style="primary"),
+            ],
+            [InlineKeyboardButton("🌐 នាំចូលទំនិញ CamStore KH", callback_data="admin:camstore_menu", style="success")],
+            [InlineKeyboardButton("💰 គ្រប់គ្រង Credit / បង្កកគណនី", callback_data="admin:add_credit", style="success")],
+            [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
+            [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
+        ]
+    )
+    await send_or_edit(update, "🔧 <b>ផ្ទាំងគ្រប់គ្រងហាង (Admin Panel)</b>", reply_markup=kb)
+
+
+async def admin_set_stock_msg_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    current = db.get_setting("stock_limit_msg", DEFAULT_STOCK_LIMIT_MSG) or DEFAULT_STOCK_LIMIT_MSG
+    await send_or_edit(
+        update,
+        "🔔 <b>កែសារជូនដំណឹង (ពេលភ្ញៀវចុចលើសស្តុក)</b>\n\n"
+        f"សារបច្ចុប្បន្ន៖\n<code>{current}</code>\n\n"
+        "សូមវាយបញ្ចូល <b>សារជូនដំណឹងថ្មី</b> មកទីនេះ៖\n"
+        "<i>(អាចប្រើ <code>{name}</code> សម្រាប់ឈ្មោះទំនិញ និង <code>{stock}</code> សម្រាប់ចំនួនស្តុក ឬវាយអក្សរធម្មតាក៏បាន)</i>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")]]
+        ),
+    )
+    return SET_STOCK_MSG
+
+
+async def admin_set_notice_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    current = (db.get_setting("shop_notice", "") or "").strip() or "(មិនទាន់មាន)"
+    await send_or_edit(
+        update,
+        "📌 <b>ដាក់សារជូនដំណឹងលើទំព័រដើម (/start)</b>\n\n"
+        f"បច្ចុប្បន្ន៖ <code>{current}</code>\n\n"
+        "សូមវាយបញ្ចូល <b>សារជូនដំណឹង</b> (ឧ. <code>🔴 ហាងបិទសម្រាកថ្ងៃនេះ</code> ឬ <code>🆕 ទើបចូលស្តុក iPhone ថ្មី!</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🗑️ លុបសារលើទំព័រដើម", callback_data="admin:clear_notice", style="danger")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")],
+            ]
+        ),
+    )
+    return SET_SHOP_NOTICE
+
+
+async def admin_set_notice_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        db.set_setting("shop_notice", "")
+        await send_or_edit(
+            update,
+            "🗑️ បានលុបសារជូនដំណឹងលើទំព័រដើមរួចរាល់!",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+            ),
+        )
+        return ConversationHandler.END
+
+
+    notice = (update.message.text or "").strip()
+    db.set_setting("shop_notice", notice)
+    await update.message.reply_text(
+        f"✅ បានដាក់សារជូនដំណឹងលើទំព័រដើមរួចរាល់!\n\n📢 {notice}",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+
+async def admin_broadcast_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+    await send_or_edit(
+        update,
+        "📢 <b>ផ្ញើសារជូនដំណឹងទៅភ្ញៀវទាំងអស់ (Broadcast)</b>\n"
+        f"👥 ចំនួនភ្ញៀវក្នុងប្រព័ន្ធ៖ <b>{len(user_ids)}</b> នាក់\n\n"
+        "សូមផ្ញើ <b>អក្សរ</b>, <b>រូបភាព</b>, ឬ <b>វីដេអូ</b> (អាចដាក់អក្សរ Caption ភ្ជាប់មកជាមួយ) ដែលអ្នកចង់ផ្ញើជូនភ្ញៀវ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger")]]
+        ),
+    )
+    return BROADCAST_MSG
+
+
+async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    msg = update.message
+    user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+    sent_ok = 0
+    for uid in user_ids:
+        try:
+            if msg.photo:
+                await context.bot.send_photo(
+                    chat_id=uid,
+                    photo=msg.photo[-1].file_id,
+                    caption=msg.caption or "",
+                    parse_mode="HTML",
+                )
+            elif msg.video:
+                await context.bot.send_video(
+                    chat_id=uid,
+                    video=msg.video.file_id,
+                    caption=msg.caption or "",
+                    parse_mode="HTML",
+                )
+            elif msg.text:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=f"📢 <b>ដំណឹងពី {SHOP_NAME}</b>\n\n{msg.text}",
+                    parse_mode="HTML",
+                )
+            else:
+                continue
+            sent_ok += 1
+        except Exception:
+            pass
+
+    await msg.reply_text(
+        f"✅ បានផ្ញើសារជូនដំណឹងទៅកាន់ភ្ញៀវចំនួន <b>{sent_ok}/{len(user_ids)}</b> នាក់រួចរាល់!",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+async def show_admin_ar_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.get_auto_replies() if hasattr(db, "get_auto_replies") else []
+    rows = [
+        [InlineKeyboardButton("➕ បន្ថែម Auto-Reply ថ្មី", callback_data="admin:ar_add", style="success")]
+    ]
+    for it in items:
+        kw = it["keywords"]
+        if len(kw) > 28:
+            kw = kw[:28] + "..."
+        rows.append(
+            [InlineKeyboardButton(f"🗑️ លុប៖ {kw}", callback_data=f"admin:ar_del:{it['id']}", style="danger")]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    msg = (
+        "🤖 <b>គ្រប់គ្រង Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)</b>\n\n"
+        "• Bot នឹងស្វែងរកឈ្មោះទំនិញ/ម៉ាកក្នុងហាងដោយស្វ័យប្រវត្តិជូនភ្ញៀវ។\n"
+        "• អ្នកអាចបន្ថែមពាក្យគន្លឹះ (ឧ. <code>ទីតាំង,អាសយដ្ឋាន</code>) និងចម្លើយខាងក្រោម៖"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def admin_ar_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    await send_or_edit(
+        update,
+        "🤖 <b>បន្ថែម Auto-Reply ថ្មី (ជំហាន ១/២)</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ពាក្យគន្លឹះ</b> (បើមានច្រើនពាក្យ សូមខណ្ឌដោយសញ្ញាក្បៀស <code>,</code>)\n"
+        "ឧទាហរណ៍៖ <code>ទីតាំង,អាសយដ្ឋាន,នៅណា</code>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:ar_menu")]]
+        ),
+    )
+    return AR_KEYWORDS
+
+
+async def admin_ar_add_keywords(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    kw = (update.message.text or "").strip()
+    if not kw:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលពាក្យគន្លឹះ៖")
+        return AR_KEYWORDS
+    context.user_data["ar_keywords"] = kw
+    await update.message.reply_text(
+        f"🔑 ពាក្យគន្លឹះ៖ <code>{kw}</code>\n\n"
+        "<b>(ជំហាន ២/២)</b> សូមវាយបញ្ចូល <b>ចម្លើយស្វ័យប្រវត្តិ</b> ដែល Bot ត្រូវតបទៅភ្ញៀវ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:ar_menu")]]
+        ),
+        parse_mode="HTML",
+    )
+    return AR_REPLY
+
+
+async def admin_ar_add_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    kw = context.user_data.pop("ar_keywords", "")
+    reply_txt = (update.message.text or "").strip()
+    if not reply_txt:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចម្លើយ៖")
+        context.user_data["ar_keywords"] = kw
+        return AR_REPLY
+    if hasattr(db, "add_auto_reply"):
+        db.add_auto_reply(kw, reply_txt)
+    await update.message.reply_text(
+        f"✅ បានរក្សាទុក Auto-Reply!\n🔑 <code>{kw}</code>\n💬 {reply_txt}",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🤖 ត្រឡប់ទៅ Auto-Reply", callback_data="admin:ar_menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+async def auto_reply_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Auto-reply to customer free-text questions (products, keywords, or forward to Admin)."""
+    if not update.message or not update.message.text:
+        return
+    user = update.effective_user
+    _record_user_safe(user)
+    raw = update.message.text.strip()
+    q_low = raw.lower()
+
+    # 1) Check configured keyword auto-replies
+    if hasattr(db, "get_auto_replies"):
+        for ar in db.get_auto_replies():
+            kws = [k.strip().lower() for k in ar["keywords"].replace("،", ",").split(",") if k.strip()]
+            if any(k in q_low for k in kws):
+                kb = InlineKeyboardMarkup(
+                    [
+                        [
+                            InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success"),
+                            InlineKeyboardButton("💬 ឆាតសួរ Admin", url=ADMIN_CONTACT_URL, style="primary"),
+                        ]
+                    ]
+                )
+                await update.message.reply_text(ar["reply"], reply_markup=kb, parse_mode="HTML")
+                return
+
+    # 2) Check matching products or categories
+    products = db.get_all_products(active_only=True)
+    tokens = [t for t in re.split(r"\s+", q_low) if len(t) >= 2]
+    matches = [
+        p
+        for p in products
+        if any(t in p["name"].lower() or t in p["category"].lower() for t in tokens)
+    ]
+    if matches:
+        rows = []
+        for p in matches[:6]:
+            st = "" if p["stock"] > 0 else " (អស់)"
+            style = "success" if p["stock"] > 0 else "danger"
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"{p['name']} • {fmt_price(p['price'])}{st}",
+                        callback_data=f"shop:prod:{p['id']}",
+                        style=style,
+                    )
+                ]
+            )
+        rows.append([InlineKeyboardButton("💬 ឆាតសួរ Admin បន្ថែម", url=ADMIN_CONTACT_URL, style="primary")])
+        await update.message.reply_text(
+            "🔎 <b>ទំនិញដែលត្រូវនឹងសំណួររបស់អ្នក៖</b>\nសូមចុចលើទំនិញខាងក្រោមដើម្បីមើលព័ត៌មានលម្អិត៖",
+            reply_markup=InlineKeyboardMarkup(rows),
+            parse_mode="HTML",
+        )
+        return
+
+    # 3) Fallback: reply politely and forward question to Admin
+    for admin_id in ADMIN_IDS:
+        try:
+            uname = f"@{user.username}" if user and user.username else (user.first_name if user else "Guest")
+            await context.bot.send_message(
+                chat_id=admin_id,
+                text=f"📩 <b>សំណួរពីភ្ញៀវ</b> ({uname}):\n\n{raw}",
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("💬 ឆាតសួរ Admin ផ្ទាល់", url=ADMIN_CONTACT_URL, style="primary"),
+                InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success"),
+            ]
+        ]
+    )
+    await update.message.reply_text(
+        "🙏 សូមអរគុណសម្រាប់សាររបស់អ្នក!\n"
+        "Bot បានបញ្ជូនសំណួរទៅកាន់ Admin រួចហើយ ឬអ្នកអាចចុចប៊ូតុងខាងក្រោមដើម្បីឆាតផ្ទាល់៖",
+        reply_markup=kb,
+    )
+
+
+
+async def admin_set_stock_msg_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    new_msg = (update.message.text or "").strip()
+    if not new_msg:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលសារជូនដំណឹង៖")
+        return SET_STOCK_MSG
+
+
+async def admin_set_notice_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    current = (db.get_setting("shop_notice", "") or "").strip() or "(មិនទាន់មាន)"
+    await send_or_edit(
+        update,
+        "📌 <b>ដាក់សារជូនដំណឹងលើទំព័រដើម (/start)</b>\n\n"
+        f"បច្ចុប្បន្ន៖ <code>{current}</code>\n\n"
+        "សូមវាយបញ្ចូល <b>សារជូនដំណឹង</b> (ឧ. <code>🔴 ហាងបិទសម្រាកថ្ងៃនេះ</code> ឬ <code>🆕 ទើបចូលស្តុក iPhone ថ្មី!</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🗑️ លុបសារលើទំព័រដើម", callback_data="admin:clear_notice", style="danger")],
+                [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")],
+            ]
+        ),
+    )
+    return SET_SHOP_NOTICE
+
+
+async def admin_set_notice_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        db.set_setting("shop_notice", "")
+        await send_or_edit(
+            update,
+            "🗑️ បានលុបសារជូនដំណឹងលើទំព័រដើមរួចរាល់!",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+            ),
+        )
+        return ConversationHandler.END
+
+
+    notice = (update.message.text or "").strip()
+    db.set_setting("shop_notice", notice)
+    await update.message.reply_text(
+        f"✅ បានដាក់សារជូនដំណឹងលើទំព័រដើមរួចរាល់!\n\n📢 {notice}",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+
+async def admin_broadcast_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+    await send_or_edit(
+        update,
+        "📢 <b>ផ្ញើសារជូនដំណឹងទៅភ្ញៀវទាំងអស់ (Broadcast)</b>\n"
+        f"👥 ចំនួនភ្ញៀវក្នុងប្រព័ន្ធ៖ <b>{len(user_ids)}</b> នាក់\n\n"
+        "សូមផ្ញើ <b>អក្សរ</b>, <b>រូបភាព</b>, ឬ <b>វីដេអូ</b> (អាចដាក់អក្សរ Caption ភ្ជាប់មកជាមួយ) ដែលអ្នកចង់ផ្ញើជូនភ្ញៀវ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger")]]
+        ),
+    )
+    return BROADCAST_MSG
+
+
+async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    msg = update.message
+    user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+    sent_ok = 0
+    for uid in user_ids:
+        try:
+            if msg.photo:
+                await context.bot.send_photo(
+                    chat_id=uid,
+                    photo=msg.photo[-1].file_id,
+                    caption=msg.caption or "",
+                    parse_mode="HTML",
+                )
+            elif msg.video:
+                await context.bot.send_video(
+                    chat_id=uid,
+                    video=msg.video.file_id,
+                    caption=msg.caption or "",
+                    parse_mode="HTML",
+                )
+            elif msg.text:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=f"📢 <b>ដំណឹងពី {SHOP_NAME}</b>\n\n{msg.text}",
+                    parse_mode="HTML",
+                )
+            else:
+                continue
+            sent_ok += 1
+        except Exception:
+            pass
+
+    await msg.reply_text(
+        f"✅ បានផ្ញើសារជូនដំណឹងទៅកាន់ភ្ញៀវចំនួន <b>{sent_ok}/{len(user_ids)}</b> នាក់រួចរាល់!",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+    db.set_setting("stock_limit_msg", new_msg)
+    await update.message.reply_text(
+        f"✅ បានរក្សាទុកសារជូនដំណឹងថ្មីរួចរាល់!\n\n<code>{new_msg}</code>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+
+async def admin_set_banner_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    await send_or_edit(
+        update,
+        "🌟 <b>កំណត់ Banner ស្វាគមន៍ (/start)</b>\n\n"
+        "សូមផ្ញើ <b>រូបភាព ឬ វីដេអូខ្លី (Video / GIF)</b> របស់ហាងអ្នកមកទីនេះ៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")]]
+        ),
+    )
+    return SET_BANNER
+
+
+async def admin_set_banner_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    msg = update.message
+    if msg.photo:
+        file_id = msg.photo[-1].file_id
+        banner_type = "photo"
+    elif msg.video:
+        file_id = msg.video.file_id
+        banner_type = "video"
+    elif msg.animation:
+        file_id = msg.animation.file_id
+        banner_type = "animation"
+    else:
+        await msg.reply_text("⚠️ សូមផ្ញើរូបភាព វីដេអូខ្លី ឬ GIF៖")
+        return SET_BANNER
+    db.set_setting("welcome_banner_file_id", file_id)
+    db.set_setting("welcome_banner_type", banner_type)
+    await msg.reply_text(
+        "✅ បានរក្សាទុក Banner ស្វាគមន៍ដោយជោគជ័យ!",
+        reply_markup=main_menu_keyboard(update.effective_user.id),
+    )
+    return ConversationHandler.END
+
+
+
+# ---------------------------------------------------------------------------
+# Free Resources Room (Links, Videos, Files, Photos)
+# ---------------------------------------------------------------------------
+
+_FREE_ICONS = {
+    "link": "🔗",
+    "video": "🎬",
+    "document": "📄",
+    "photo": "🖼️",
+    "text": "📝",
+    "bundle": "📦",
+}
+
+
+async def show_free_resources(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.get_free_resources()
+    rows = [
+        [
+            InlineKeyboardButton(
+                f"{_FREE_ICONS.get(r['res_type'], '📦')} {r['title']}",
+                callback_data=f"free:view:{r['id']}",
+                style="primary",
+            )
+        ]
+        for r in items
+    ]
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
+    msg = (
+        "📂 <b>ឯកសារ វីដេអូ និងតំណភ្ជាប់</b>\n"
+        "សូមចុចលើមុខងារណាមួយខាងក្រោមដើម្បីមើល ឬទាញយក៖"
+        if items
+        else "📂 <b>ឯកសារ វីដេអូ និងតំណភ្ជាប់</b>\n\nមិនទាន់មានឯកសារ ឬ Link នៅឡើយទេ។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_free_resource_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, res_id: int
+) -> None:
+    r = db.get_free_resource(res_id)
+    back_kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")]]
+    )
+    if not r:
+        await send_or_edit(update, "រកមិនឃើញទិន្នន័យនេះទេ។", reply_markup=back_kb)
+        return
+
+    caption = (r.get("description") or "").strip()
+
+    query = update.callback_query
+    chat = update.effective_chat
+    if r["res_type"] in ("video", "document", "photo") and r.get("file_id") and chat:
+        if query and query.message:
+            await _safe_delete(query.message)
+        if r["res_type"] == "video":
+            sent = await chat.send_video(
+                video=r["file_id"], caption=caption or None, reply_markup=back_kb, parse_mode="HTML"
+            )
+        elif r["res_type"] == "document":
+            sent = await chat.send_document(
+                document=r["file_id"], caption=caption or None, reply_markup=back_kb, parse_mode="HTML"
+            )
+        else:
+            sent = await chat.send_photo(
+                photo=r["file_id"], caption=caption or None, reply_markup=back_kb, parse_mode="HTML"
+            )
+        _LAST_BOT_MSG[chat.id] = sent.message_id
+        return
+
+    if r["res_type"] == "bundle" and r.get("url"):
+        try:
+            attachments = json.loads(r["url"])
+        except Exception:
+            attachments = []
+        valid_items = [
+            a
+            for a in attachments
+            if (a.get("type") == "link" and a.get("url"))
+            or (a.get("type") in ("video", "document", "photo") and a.get("file_id"))
+        ]
+        if not valid_items:
+            await send_or_edit(update, caption or "📭", reply_markup=back_kb)
+            return
+
+        if not chat:
+            return
+        if query and query.message:
+            await _safe_delete(query.message)
+        await _delete_extra_bot_msgs(update.get_bot(), chat.id)
+
+        sent_ids: list[int] = []
+        if caption:
+            intro_sent = await chat.send_message(caption, parse_mode="HTML")
+            sent_ids.append(intro_sent.message_id)
+        total = len(valid_items)
+        for idx, item in enumerate(valid_items):
+            is_first = idx == 0
+            is_last = idx == total - 1
+            note = (item.get("note") or "").strip()
+
+            if item["type"] == "link":
+                msg_text = note or "👇"
+                btn_lbl = "🔗 បើក Link / Download" if total == 1 else f"🔗 Link {idx + 1}"
+                btn_rows = [[InlineKeyboardButton(btn_lbl, url=item["url"], style="success")]]
+                if is_last:
+                    btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")])
+                sent = await chat.send_message(
+                    msg_text,
+                    reply_markup=InlineKeyboardMarkup(btn_rows),
+                    parse_mode="HTML",
+                )
+            else:
+                m_cap = note or None
+                m_kb = back_kb if is_last else None
+                if item["type"] == "video":
+                    sent = await chat.send_video(
+                        video=item["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
+                    )
+                elif item["type"] == "document":
+                    sent = await chat.send_document(
+                        document=item["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
+                    )
+                else:
+                    sent = await chat.send_photo(
+                        photo=item["file_id"], caption=m_cap, reply_markup=m_kb, parse_mode="HTML"
+                    )
+            sent_ids.append(sent.message_id)
+
+        if sent_ids:
+            _LAST_BOT_MSG[chat.id] = sent_ids[-1]
+            _EXTRA_BOT_MSGS[chat.id] = sent_ids[:-1]
+        return
+
+    if r["res_type"] == "link" and r.get("url"):
+        urls = [u.strip() for u in r["url"].splitlines() if u.strip()]
+        btn_rows = []
+        if len(urls) == 1:
+            btn_rows.append(
+                [InlineKeyboardButton("🔗 បើក Link / Download", url=urls[0], style="success")]
+            )
+        else:
+            for i in range(0, len(urls), 2):
+                pair = urls[i : i + 2]
+                btn_rows.append(
+                    [
+                        InlineKeyboardButton(
+                            f"🔗 Link {i + j + 1}", url=u, style="success"
+                        )
+                        for j, u in enumerate(pair)
+                    ]
+                )
+        btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="free:list")])
+        await send_or_edit(update, caption or "🔗", reply_markup=InlineKeyboardMarkup(btn_rows))
+        return
+
+    await send_or_edit(update, caption or "📝", reply_markup=back_kb)
+
+
+async def show_admin_free_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    items = db.get_free_resources()
+    rows = [
+        [
+            InlineKeyboardButton(
+                "➕ បន្ថែម Link / Video / File / Photo",
+                callback_data="admin:free_add",
+                style="success",
+            )
+        ]
+    ]
+    for r in items:
+        icon = _FREE_ICONS.get(r["res_type"], "📦")
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{icon} {r['title']}",
+                    callback_data=f"admin:free_detail:{r['id']}",
+                    style="primary",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    msg = (
+        "📂 <b>គ្រប់គ្រងឯកសារ & Link</b>\n"
+        "ចុច <b>➕ បន្ថែម</b> ដើម្បីដាក់ឯកសារថ្មី ឬចុចលើឈ្មោះណាមួយដើម្បី <b>កែ ឬ លុប</b>៖"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_admin_free_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, res_id: int, notice: str = ""
+) -> None:
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return
+    icon = _FREE_ICONS.get(r["res_type"], "📦")
+    extra = r.get("url") or "<i>(ឯកសារ / វីដេអូ)</i>"
+    desc_txt = r.get("description") or "<i>(មិនទាន់មាន)</i>"
+    text = (
+        f"{notice}"
+        f"🎁 <b>កែសម្រួលបន្ទប់ Free</b>\n"
+        f"📌 ចំណងជើង៖ <b>{r['title']}</b>\n"
+        f"📂 ប្រភេទ៖ {icon} <b>{r['res_type']}</b>\n"
+        f"🔗 ទិន្នន័យ៖ {extra}\n"
+        f"📝 ខ្លឹមសារ៖ {desc_txt}\n\n"
+        "សូមជ្រើសរើសមុខងារខាងក្រោម៖"
+    )
+    rows = [
+        [
+            InlineKeyboardButton(
+                "✏️ កែចំណងជើង", callback_data=f"admin:free_edit_title:{res_id}", style="primary"
+            ),
+            InlineKeyboardButton(
+                "📦 កែ Link / File / វីដេអូ",
+                callback_data=f"admin:free_edit_content:{res_id}",
+                style="primary",
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                "📝 កែ / សរសេរខ្លឹមសារ",
+                callback_data=f"admin:free_edit_desc:{res_id}",
+                style="primary",
+            )
+        ],
+    ]
+    if r["res_type"] == "bundle":
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    "🗂️ កែ Link / ខ្លឹមសារ ទី ១, ២, ៣...",
+                    callback_data=f"admin:free_items:{res_id}",
+                    style="primary",
+                )
+            ]
+        )
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    "➕ បន្ថែម Link / File / Video ទៀត",
+                    callback_data=f"admin:free_badd:{res_id}",
+                    style="success",
+                )
+            ]
+        )
+    if r["res_type"] == "link":
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    "➕ បន្ថែម Link ទៀត",
+                    callback_data=f"admin:free_add_link:{res_id}",
+                    style="success",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🗑️ លុបចេញ", callback_data=f"admin:free_del:{res_id}", style="danger")])
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")])
+    kb = InlineKeyboardMarkup(rows)
+    if update.callback_query:
+        await send_or_edit(update, text, reply_markup=kb)
+    elif update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+
+
+async def show_admin_free_items(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, res_id: int
+) -> None:
+    r = db.get_free_resource(res_id)
+    if not r or r.get("res_type") != "bundle":
+        await show_admin_free_detail(update, context, res_id)
+        return
+    try:
+        items = json.loads(r.get("url") or "[]")
+    except Exception:
+        items = []
+    rows = []
+    for idx, it in enumerate(items):
+        icon = _FREE_ICONS.get(it.get("type", ""), "📦")
+        note = (it.get("note") or "").strip()
+        preview = f" — {note[:18]}..." if len(note) > 18 else (f" — {note}" if note else "")
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{idx + 1}. {icon} {it.get('type', 'item').title()}{preview}",
+                    callback_data=f"admin:free_item:{res_id}:{idx}",
+                    style="primary",
+                )
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                "➕ បន្ថែម Link / File / Video ទៀត",
+                callback_data=f"admin:free_badd:{res_id}",
+                style="success",
+            )
+        ]
+    )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_detail:{res_id}")])
+    msg = (
+        f"🗂️ <b>បញ្ជីធាតុក្នុង {r['title']}</b>\n"
+        "ចុចលើធាតុទី ១, ២, ៣... ដើម្បី <b>កែ Link / កែខ្លឹមសារ / លុប</b>៖"
+        if items
+        else f"🗂️ <b>{r['title']}</b>\n\nមិនមានធាតុនៅឡើយទេ។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_admin_free_item_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, res_id: int, idx: int, notice: str = ""
+) -> None:
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return
+    try:
+        items = json.loads(r.get("url") or "[]")
+    except Exception:
+        items = []
+    if idx < 0 or idx >= len(items):
+        await show_admin_free_items(update, context, res_id)
+        return
+    it = items[idx]
+    icon = _FREE_ICONS.get(it.get("type", ""), "📦")
+    val_txt = it.get("url") or "<i>(ឯកសារ / វីដេអូ)</i>"
+    note_txt = it.get("note") or "<i>(មិនទាន់មាន)</i>"
+    text = (
+        f"{notice}"
+        f"🗂️ <b>កែសម្រួលធាតុទី {idx + 1} ({r['title']})</b>\n"
+        f"📂 ប្រភេទ៖ {icon} <b>{it.get('type')}</b>\n"
+        f"🔗 ទិន្នន័យ៖ {val_txt}\n"
+        f"📝 ខ្លឹមសារ៖ {note_txt}\n\n"
+        "សូមជ្រើសរើសមុខងារខាងក្រោម៖"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    f"✏️ កែ Link/File ទី {idx + 1}",
+                    callback_data=f"admin:free_iedit_val:{res_id}:{idx}",
+                    style="primary",
+                ),
+                InlineKeyboardButton(
+                    f"📝 កែខ្លឹមសារទី {idx + 1}",
+                    callback_data=f"admin:free_iedit_note:{res_id}:{idx}",
+                    style="primary",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    f"🗑️ លុបធាតុទី {idx + 1}",
+                    callback_data=f"admin:free_idel:{res_id}:{idx}",
+                    style="danger",
+                )
+            ],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_items:{res_id}")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, text, reply_markup=kb)
+    elif update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        sent = await update.effective_chat.send_message(text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[update.effective_chat.id] = sent.message_id
+
+
+async def admin_free_badd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    res_id = int(query.data.split("admin:free_badd:", 1)[1])
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return ConversationHandler.END
+
+    context.user_data["free_badd_id"] = res_id
+    context.user_data.pop("free_badd_items", None)
+    await send_or_edit(
+        update,
+        f"➕ <b>បន្ថែម Link / វីដេអូ / File ទៀតក្នុង៖ {r['title']}</b>\n\n"
+        "សូមផ្ញើ <b>Link (https://...)</b>, <b>វីដេអូ</b>, <b>File</b>, ឬ <b>រូបភាព</b> មកទីនេះ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_items:{res_id}")]]
+        ),
+    )
+    return FREE_BADD_VAL
+
+
+async def admin_free_badd_val(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.get("free_badd_id")
+    if not res_id:
+        return ConversationHandler.END
+
+    msg = update.message
+    new_items: list[dict] = []
+    if msg.video:
+        new_items.append({"type": "video", "file_id": msg.video.file_id, "note": ""})
+        label = "🎬 វីដេអូ"
+    elif msg.document:
+        new_items.append({"type": "document", "file_id": msg.document.file_id, "note": ""})
+        label = "📄 File"
+    elif msg.photo:
+        new_items.append({"type": "photo", "file_id": msg.photo[-1].file_id, "note": ""})
+        label = "🖼️ រូបភាព"
+    elif msg.animation:
+        new_items.append({"type": "video", "file_id": msg.animation.file_id, "note": ""})
+        label = "🎬 GIF/វីដេអូ"
+    elif msg.text:
+        urls = _extract_urls(msg.text.strip())
+        if not urls:
+            await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, ឬរូបភាព៖")
+            return FREE_BADD_VAL
+        for u in urls:
+            new_items.append({"type": "link", "url": u, "note": ""})
+        label = f"🔗 {len(urls)} Link"
+    else:
+        await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, ឬរូបភាព៖")
+        return FREE_BADD_VAL
+
+    context.user_data["free_badd_items"] = new_items
+    await msg.reply_text(
+        f"✅ បានទទួល {label}!\n\n"
+        f"សូមសរសេរ <b>ព័ត៌មានសម្រាប់ {label} នេះ</b> (ឬចុច Skip)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("⏭️ Skip (គ្មានព័ត៌មាន)", callback_data="admin:free_badd_skip", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return FREE_BADD_NOTE
+
+
+async def admin_free_badd_note(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.pop("free_badd_id", None)
+    new_items = context.user_data.pop("free_badd_items", [])
+    if update.callback_query:
+        await update.callback_query.answer()
+        note = ""
+    else:
+        note = (update.message.text or "").strip()
+
+    if not res_id or not new_items:
+        return ConversationHandler.END
+
+    for it in new_items:
+        it["note"] = note
+
+    r = db.get_free_resource(res_id)
+    if not r:
+        return ConversationHandler.END
+
+    try:
+        existing = json.loads(r.get("url") or "[]")
+    except Exception:
+        existing = []
+    combined = json.dumps(existing + new_items, ensure_ascii=False)
+    if hasattr(db, "update_free_resource_content"):
+        db.update_free_resource_content(res_id, "bundle", file_id=None, url=combined, description=r.get("description", ""))
+    else:
+        with db.get_conn() as conn:
+            conn.execute("UPDATE free_resources SET url = ? WHERE id = ?", (combined, res_id))
+
+    if update.callback_query:
+        await show_admin_free_items(update, context, res_id)
+    elif update.effective_chat:
+        await _delete_prev_bot_msg(update.get_bot(), update.effective_chat.id)
+        await show_admin_free_items(update, context, res_id)
+    return ConversationHandler.END
+
+
+
+async def admin_free_iedit_val_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    _, _, res_id_s, idx_s = query.data.split(":", 3)
+    res_id, idx = int(res_id_s), int(idx_s)
+    context.user_data["free_iedit"] = (res_id, idx)
+    await send_or_edit(
+        update,
+        f"✏️ <b>កែ Link / វីដេអូ / File ទី {idx + 1}</b>\n\n"
+        "សូមផ្ញើ <b>Link (https://...)</b>, <b>វីដេអូ</b>, <b>File</b>, ឬ <b>រូបភាព</b> ថ្មីមកទីនេះ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_item:{res_id}:{idx}")]]
+        ),
+    )
+    return FREE_IEDIT_VAL
+
+
+async def admin_free_iedit_val_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    pair = context.user_data.get("free_iedit")
+    if not pair:
+        return ConversationHandler.END
+
+    res_id, idx = pair
+    r = db.get_free_resource(res_id)
+    if not r:
+        return ConversationHandler.END
+
+    try:
+        items = json.loads(r.get("url") or "[]")
+    except Exception:
+        items = []
+    if idx < 0 or idx >= len(items):
+        return ConversationHandler.END
+
+
+    msg = update.message
+    old_note = items[idx].get("note", "")
+    if msg.video:
+        items[idx] = {"type": "video", "file_id": msg.video.file_id, "note": old_note}
+    elif msg.document:
+        items[idx] = {"type": "document", "file_id": msg.document.file_id, "note": old_note}
+    elif msg.photo:
+        items[idx] = {"type": "photo", "file_id": msg.photo[-1].file_id, "note": old_note}
+    elif msg.animation:
+        items[idx] = {"type": "video", "file_id": msg.animation.file_id, "note": old_note}
+    elif msg.text:
+        urls = _extract_urls(msg.text.strip())
+        if not urls:
+            await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, ឬរូបភាព៖")
+            return FREE_IEDIT_VAL
+        items[idx] = {"type": "link", "url": urls[0], "note": old_note}
+    else:
+        await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, ឬរូបភាព៖")
+        return FREE_IEDIT_VAL
+
+    new_url = json.dumps(items, ensure_ascii=False)
+    if hasattr(db, "update_free_resource_content"):
+        db.update_free_resource_content(res_id, "bundle", file_id=None, url=new_url, description=r.get("description", ""))
+    else:
+        with db.get_conn() as conn:
+            conn.execute("UPDATE free_resources SET url = ? WHERE id = ?", (new_url, res_id))
+    context.user_data.pop("free_iedit", None)
+    await show_admin_free_item_detail(update, context, res_id, idx, notice="✅ បានកែទិន្នន័យរួចរាល់!\n\n")
+    return ConversationHandler.END
+
+
+
+async def admin_free_iedit_note_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    _, _, res_id_s, idx_s = query.data.split(":", 3)
+    res_id, idx = int(res_id_s), int(idx_s)
+    context.user_data["free_iedit"] = (res_id, idx)
+    await send_or_edit(
+        update,
+        f"📝 <b>កែខ្លឹមសារទី {idx + 1}</b>\n\nសូមវាយបញ្ចូល <b>ខ្លឹមសារថ្មី</b>៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_item:{res_id}:{idx}")]]
+        ),
+    )
+    return FREE_IEDIT_NOTE
+
+
+async def admin_free_iedit_note_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    pair = context.user_data.get("free_iedit")
+    if not pair:
+        return ConversationHandler.END
+
+    res_id, idx = pair
+    r = db.get_free_resource(res_id)
+    if not r:
+        return ConversationHandler.END
+
+    try:
+        items = json.loads(r.get("url") or "[]")
+    except Exception:
+        items = []
+    if idx < 0 or idx >= len(items):
+        return ConversationHandler.END
+
+
+    items[idx]["note"] = (update.message.text or "").strip()
+    new_url = json.dumps(items, ensure_ascii=False)
+    if hasattr(db, "update_free_resource_content"):
+        db.update_free_resource_content(res_id, "bundle", file_id=None, url=new_url, description=r.get("description", ""))
+    else:
+        with db.get_conn() as conn:
+            conn.execute("UPDATE free_resources SET url = ? WHERE id = ?", (new_url, res_id))
+    context.user_data.pop("free_iedit", None)
+    await show_admin_free_item_detail(update, context, res_id, idx, notice="✅ បានកែខ្លឹមសាររួចរាល់!\n\n")
+    return ConversationHandler.END
+
+
+
+async def admin_free_edit_title_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    res_id = int(query.data.split("admin:free_edit_title:", 1)[1])
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return ConversationHandler.END
+
+    context.user_data["free_edit_id"] = res_id
+    await send_or_edit(
+        update,
+        f"✏️ <b>កែចំណងជើង៖ {r['title']}</b>\n\nសូមវាយបញ្ចូល <b>ចំណងជើងថ្មី</b>៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_detail:{res_id}")]]
+        ),
+    )
+    return FREE_EDIT_TITLE
+
+
+async def admin_free_edit_title_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.get("free_edit_id")
+    if not res_id:
+        return ConversationHandler.END
+
+    new_title = update.message.text.strip()
+    if not new_title:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំណងជើងថ្មី៖")
+        return FREE_EDIT_TITLE
+    if hasattr(db, "update_free_resource_title"):
+        db.update_free_resource_title(res_id, new_title)
+    else:
+        with db.get_conn() as conn:
+            conn.execute("UPDATE free_resources SET title = ? WHERE id = ?", (new_title, res_id))
+    context.user_data.pop("free_edit_id", None)
+    await show_admin_free_detail(update, context, res_id, notice="✅ បានកែចំណងជើងរួចរាល់!\n\n")
+    return ConversationHandler.END
+
+
+
+async def admin_free_edit_content_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    res_id = int(query.data.split("admin:free_edit_content:", 1)[1])
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return ConversationHandler.END
+
+    context.user_data["free_edit_id"] = res_id
+    await send_or_edit(
+        update,
+        f"📦 <b>កែទិន្នន័យ៖ {r['title']}</b>\n\n"
+        "សូមផ្ញើ <b>Link (https://...)</b>, <b>វីដេអូ</b>, <b>File</b>, <b>រូបភាព</b>, ឬ <b>អក្សរ</b> ថ្មីមកទីនេះ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_detail:{res_id}")]]
+        ),
+    )
+    return FREE_EDIT_CONTENT
+
+
+_URL_PATTERN = re.compile(
+    r"(?:https?://|www\.|(?:t\.me|mega\.nz|drive\.google\.com|mediafire\.com|youtu\.be|youtube\.com|bit\.ly)/)\S+",
+    re.IGNORECASE,
+)
+
+
+def _extract_urls(txt: str) -> list[str]:
+    found: list[str] = []
+    for raw in _URL_PATTERN.findall(txt):
+        u = raw.rstrip(".,;)>]}")
+        if not u.lower().startswith(("http://", "https://")):
+            u = f"https://{u}"
+        found.append(u)
+    return found
+
+
+def _parse_free_text(txt: str) -> tuple[str, str | None, str]:
+    urls = _extract_urls(txt)
+    if urls:
+        desc_text = _URL_PATTERN.sub("", txt).strip()
+        desc_lines = [line.strip() for line in desc_text.splitlines() if line.strip()]
+        return "link", "\n".join(urls), "\n".join(desc_lines)
+    return "text", None, txt
+
+
+async def admin_free_edit_desc_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    res_id = int(query.data.split("admin:free_edit_desc:", 1)[1])
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return ConversationHandler.END
+
+    context.user_data["free_edit_id"] = res_id
+    await send_or_edit(
+        update,
+        f"📝 <b>សរសេរ / កែខ្លឹមសារ៖ {r['title']}</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ព័ត៌មាន ឬការណែនាំ</b> ដែលអ្នកចង់បង្ហាញដល់ភ្ញៀវ (ឧទាហរណ៍៖ Password, របៀបប្រើ...)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_detail:{res_id}")]]
+        ),
+    )
+    return FREE_EDIT_DESC
+
+
+async def admin_free_edit_desc_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.get("free_edit_id")
+    if not res_id:
+        return ConversationHandler.END
+
+    desc = (update.message.text or "").strip()
+    with db.get_conn() as conn:
+        conn.execute("UPDATE free_resources SET description = ? WHERE id = ?", (desc, res_id))
+    context.user_data.pop("free_edit_id", None)
+    await show_admin_free_detail(update, context, res_id, notice="✅ បានរក្សាទុកខ្លឹមសាររួចរាល់!\n\n")
+    return ConversationHandler.END
+
+
+
+async def admin_free_add_link_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    res_id = int(query.data.split("admin:free_add_link:", 1)[1])
+    r = db.get_free_resource(res_id)
+    if not r:
+        await show_admin_free_menu(update, context)
+        return ConversationHandler.END
+
+    context.user_data["free_edit_id"] = res_id
+    await send_or_edit(
+        update,
+        f"🔗 <b>បន្ថែម Link ទៀតក្នុង៖ {r['title']}</b>\n\n"
+        "សូមផ្ញើ Link ថ្មី (https://...) មកទីនេះ (អាចផ្ញើច្រើន Link ក្នុងសារតែមួយក៏បាន)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:free_detail:{res_id}")]]
+        ),
+    )
+    return FREE_ADD_LINK
+
+
+async def admin_free_add_link_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.get("free_edit_id")
+    if not res_id:
+        return ConversationHandler.END
+
+    txt = (update.message.text or "").strip()
+    new_urls = _extract_urls(txt)
+    if not new_urls:
+        await update.message.reply_text("⚠️ សូមផ្ញើ Link (ឧ. https://..., t.me/..., drive.google.com/...) ៖")
+        return FREE_ADD_LINK
+    r = db.get_free_resource(res_id)
+    existing = [u.strip() for u in (r.get("url") or "").splitlines() if u.strip()] if r else []
+    combined = "\n".join(existing + new_urls)
+    if hasattr(db, "update_free_resource_content"):
+        db.update_free_resource_content(res_id, "link", file_id=None, url=combined, description="")
+    else:
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE free_resources SET res_type = ?, file_id = ?, url = ?, description = ? WHERE id = ?",
+                ("link", None, combined, "", res_id),
+            )
+    context.user_data.pop("free_edit_id", None)
+    await show_admin_free_detail(update, context, res_id, notice="✅ បានបន្ថែម Link ថ្មីរួចរាល់!\n\n")
+    return ConversationHandler.END
+
+
+
+async def admin_free_edit_content_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    res_id = context.user_data.get("free_edit_id")
+    if not res_id:
+        return ConversationHandler.END
+
+    msg = update.message
+    caption = (msg.caption or "").strip()
+    file_id = None
+    url = None
+    description = caption
+
+    if msg.video:
+        res_type, file_id = "video", msg.video.file_id
+    elif msg.document:
+        res_type, file_id = "document", msg.document.file_id
+    elif msg.photo:
+        res_type, file_id = "photo", msg.photo[-1].file_id
+    elif msg.animation:
+        res_type, file_id = "video", msg.animation.file_id
+    elif msg.text:
+        res_type, url, description = _parse_free_text(msg.text.strip())
+    else:
+        await msg.reply_text("⚠️ សូមផ្ញើ Link, វីដេអូ, File, រូបភាព, ឬអក្សរ៖")
+        return FREE_EDIT_CONTENT
+
+    if hasattr(db, "update_free_resource_content"):
+        db.update_free_resource_content(res_id, res_type, file_id=file_id, url=url, description=description)
+    else:
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE free_resources SET res_type = ?, file_id = ?, url = ?, description = ? WHERE id = ?",
+                (res_type, file_id, url, description, res_id),
+            )
+    context.user_data.pop("free_edit_id", None)
+    await show_admin_free_detail(update, context, res_id, notice="✅ បានកែទិន្នន័យរួចរាល់!\n\n")
+    return ConversationHandler.END
+
+
+
+async def admin_free_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    context.user_data.pop("free_title", None)
+    context.user_data.pop("free_desc", None)
+    context.user_data.pop("free_pending_count", None)
+    context.user_data["free_attachments"] = []
+    await send_or_edit(
+        update,
+        "🎁 <b>បន្ថែមទិន្នន័យចូលបន្ទប់ Free</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ចំណងជើង</b> (ឧទាហរណ៍៖ <code>Silver Pro</code> ឬ <code>Unlocktool</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:free_menu")]]
+        ),
+    )
+    return FREE_TITLE
+
+
+async def admin_free_add_title(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    title = update.message.text.strip()
+    if not title:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំណងជើង៖")
+        return FREE_TITLE
+    context.user_data["free_title"] = title
+    await update.message.reply_text(
+        f"📌 ចំណងជើង៖ <b>{title}</b>\n\n"
+        "📝 សូមសរសេរ <b>ខ្លឹមសារ / ព័ត៌មានណែនាំ</b> (ឧ. របៀបប្រើ, Password...)\n"
+        "<i>(ឬចុច Skip បើមិនចង់ដាក់)</i>",
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("⏭️ Skip (រំលង)", callback_data="admin:free_skip_desc", style="primary")],
+                [InlineKeyboardButton("❌ បោះបង់", callback_data="admin:free_menu", style="danger")],
+            ]
+        ),
+        parse_mode="HTML",
+    )
+    return FREE_DESC
+
+
+async def admin_free_add_desc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        context.user_data["free_desc"] = ""
+    else:
+        context.user_data["free_desc"] = (update.message.text or "").strip()
+
+    title = context.user_data.get("free_title", "")
+    prompt = (
+        f"📌 ចំណងជើង៖ <b>{title}</b>\n\n"
+        "<b>(ជំហាន ១)</b> សូមផ្ញើ <b>Link</b>, <b>វីដេអូ</b>, <b>File</b>, ឬ <b>រូបភាព</b> ទី ១ មកទីនេះ៖"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("⏭️ Skip (រំលង & រក្សាទុក)", callback_data="admin:free_save", style="primary")],
+            [InlineKeyboardButton("❌ បោះបង់", callback_data="admin:free_menu", style="danger")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, prompt, reply_markup=kb)
+    else:
+        await update.message.reply_text(prompt, reply_markup=kb, parse_mode="HTML")
+    return FREE_CONTENT
+
+
+def _free_after_info_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("➕ Continue (បន្ថែម Link / File / Video ទៀត)", callback_data="admin:free_more", style="primary")],
+            [InlineKeyboardButton("✅ Save (រក្សាទុក)", callback_data="admin:free_save", style="success")],
+            [InlineKeyboardButton("❌ បោះបង់", callback_data="admin:free_menu", style="danger")],
+        ]
+    )
+
+
+async def admin_free_add_content(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    msg = update.message
+    attachments = context.user_data.setdefault("free_attachments", [])
+    added_count = 0
+
+    if msg.video:
+        attachments.append({"type": "video", "file_id": msg.video.file_id, "note": ""})
+        added_count = 1
+        label = "🎬 វីដេអូ"
+    elif msg.document:
+        attachments.append({"type": "document", "file_id": msg.document.file_id, "note": ""})
+        added_count = 1
+        label = "📄 File"
+    elif msg.photo:
+        attachments.append({"type": "photo", "file_id": msg.photo[-1].file_id, "note": ""})
+        added_count = 1
+        label = "🖼️ រូបភាព"
+    elif msg.animation:
+        attachments.append({"type": "video", "file_id": msg.animation.file_id, "note": ""})
+        added_count = 1
+        label = "🎬 GIF/វីដេអូ"
+    elif msg.text:
+        urls = _extract_urls(msg.text.strip())
+        if urls:
+            for u in urls:
+                attachments.append({"type": "link", "url": u, "note": ""})
+            added_count = len(urls)
+            label = f"🔗 {len(urls)} Link"
+        else:
+            existing_desc = context.user_data.get("free_desc", "")
+            context.user_data["free_desc"] = (
+                f"{existing_desc}\n{msg.text.strip()}".strip() if existing_desc else msg.text.strip()
+            )
+            await msg.reply_text(
+                "✅ បានរក្សាទុកខ្លឹមសារ! តើអ្នកចង់បន្ត ឬ Save?",
+                reply_markup=_free_after_info_kb(),
+            )
+            return FREE_CONTENT
+    else:
+        await msg.reply_text(
+            "⚠️ សូមផ្ញើ Link, វីដេអូ, File, ឬរូបភាព៖",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:free_menu", style="danger")]]
+            ),
+        )
+        return FREE_CONTENT
+
+    context.user_data["free_pending_count"] = added_count
+    idx = len(attachments)
+    await msg.reply_text(
+        f"✅ បានទទួល {label} (ធាតុទី {idx})!\n\n"
+        f"<b>(ជំហាន ២)</b> សូមសរសេរ <b>ព័ត៌មានសម្រាប់ {label} នេះ</b> (ឧ. Password, របៀបប្រើ...)\n"
+        "<i>(ឬចុច Skip បើមិនចង់សរសេរ)</i>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("⏭️ Skip (គ្មានព័ត៌មាន)", callback_data="admin:free_skip_item_info", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    return FREE_ITEM_INFO
+
+
+async def admin_free_item_info_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    attachments = context.user_data.get("free_attachments", [])
+    count = context.user_data.pop("free_pending_count", 1)
+    if update.callback_query:
+        await update.callback_query.answer()
+        note = ""
+    else:
+        note = (update.message.text or "").strip()
+
+    if note and attachments:
+        for i in range(max(0, len(attachments) - count), len(attachments)):
+            attachments[i]["note"] = note
+
+    summary_text = (
+        f"✅ បានរៀបចំធាតុទី <b>{len(attachments)}</b> រួចរាល់!\n\n"
+        "តើអ្នកចង់ <b>Continue</b> បន្ថែម Link/File/Video ទៀត ឬចុច <b>Save</b>?"
+    )
+    if update.callback_query:
+        await send_or_edit(update, summary_text, reply_markup=_free_after_info_kb())
+    else:
+        await update.message.reply_text(
+            summary_text, reply_markup=_free_after_info_kb(), parse_mode="HTML"
+        )
+    return FREE_CONTENT
+
+
+async def admin_free_more_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    attachments = context.user_data.get("free_attachments", [])
+    next_num = len(attachments) + 1
+    await send_or_edit(
+        update,
+        f"➕ <b>បន្ថែមធាតុទី {next_num}</b>\n\n"
+        f"សូមផ្ញើ <b>Link {next_num}</b>, <b>វីដេអូ</b>, <b>File</b>, ឬ <b>រូបភាព</b> មកទីនេះ៖",
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("⏭️ Skip (រំលង & រក្សាទុក)", callback_data="admin:free_save", style="primary")],
+                [InlineKeyboardButton("✅ Save (រក្សាទុក)", callback_data="admin:free_save", style="success")],
+                [InlineKeyboardButton("❌ បោះបង់", callback_data="admin:free_menu", style="danger")],
+            ]
+        ),
+    )
+    return FREE_CONTENT
+
+
+async def admin_free_save_bundle(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    title = context.user_data.pop("free_title", "ឯកសារ")
+    desc = context.user_data.pop("free_desc", "")
+    attachments = context.user_data.pop("free_attachments", [])
+    context.user_data.pop("free_pending_count", None)
+
+    if not attachments:
+        db.add_free_resource(title, "text", description=desc)
+    else:
+        db.add_free_resource(
+            title,
+            "bundle",
+            url=json.dumps(attachments, ensure_ascii=False),
+            description=desc,
+        )
+
+    await send_or_edit(
+        update,
+        f"✅ បានរក្សាទុក <b>{title}</b> ({len(attachments)} ធាតុ) ចូលបន្ទប់ Free រួចរាល់!",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🎁 ត្រឡប់ទៅបន្ទប់ Free", callback_data="admin:free_menu", style="success")]]
+        ),
+    )
+    return ConversationHandler.END
+
+
+
+async def admin_free_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    context.user_data.pop("free_title", None)
+    await show_admin_free_menu(update, context)
+    return ConversationHandler.END
+
+
+
+async def admin_set_qr_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    await send_or_edit(
+        update,
+        "🖼️ <b>កំណត់រូបភាព QR ធនាគារ / KHQR</b>\n\n"
+        "សូមផ្ញើ <b>រូបភាព QR Code</b> របស់អ្នកមកទីនេះ៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return SET_QR
+
+
+async def admin_set_qr_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    file_id = update.message.photo[-1].file_id
+    db.set_setting("payment_qr_file_id", file_id)
+    await update.message.reply_text(
+        "✅ បានរក្សាទុករូបភាព QR ធនាគារដោយជោគជ័យ!",
+        reply_markup=main_menu_keyboard(update.effective_user.id),
+    )
+    return ConversationHandler.END
+
+
+
+async def admin_set_pay_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    current = get_payment_info()
+    await send_or_edit(
+        update,
+        "🏦 <b>កែព័ត៌មានលេខគណនីធនាគារ</b>\n\n"
+        f"បច្ចុប្បន្ន៖ <code>{current}</code>\n\n"
+        "សូមវាយបញ្ចូលលេខគណនីថ្មី (ឧទាហរណ៍៖ <code>ABA: 012 345 678 (Sok Dara)</code>)៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return SET_PAY_INFO
+
+
+async def admin_set_pay_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    new_info = update.message.text.strip()
+    db.set_setting("payment_info", new_info)
+    await update.message.reply_text(
+        f"✅ បានប្តូរព័ត៌មានទូទាត់ប្រាក់ទៅជា៖\n{new_info}",
+        reply_markup=main_menu_keyboard(update.effective_user.id),
+    )
+    return ConversationHandler.END
+
+
+
+async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    categories = db.get_brands()
+    context.user_data["admin_list_cats"] = categories
+    rows = []
+    for i in range(0, len(categories), 2):
+        pair = categories[i : i + 2]
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    cat,
+                    callback_data=f"admin:list_cat:{categories.index(cat)}",
+                    style="primary",
+                )
+                for cat in pair
+            ]
+        )
+    if categories:
+        rows.append(
+            [InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands", style="primary")]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    msg = (
+        "📋 <b>គ្រប់គ្រងទំនិញ</b>\nសូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ដើម្បីចូលកែឬលុបម៉ូដែល៖"
+        if categories
+        else "មិនមានម៉ាក ឬទំនិញទេ។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_admin_category_products(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, category: str
+) -> None:
+    context.user_data["admin_last_cat"] = category
+    products = db.get_products_by_category(category)
+    rows = []
+    for p in products:
+        btn_style = "success" if p["stock"] > 0 else "danger"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{p['name']} • {fmt_price(p['price'])} (ស្តុក: {p['stock']})",
+                    callback_data=f"admin:prod_detail:{p['id']}",
+                    style=btn_style,
+                )
+            ]
+        )
+    rows.append(
+        [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ (ជ្រើសម៉ាក)", callback_data="admin:list_prod", style="primary")]
+    )
+    msg = (
+        f"📁 <b>ម៉ាក៖ {category}</b>\n"
+        "ចុចលើឈ្មោះម៉ូដែលណាមួយ ដើម្បី <b>កែតម្លៃ / ស្តុក / រូបភាព / ឈ្មោះ / លុប</b>៖"
+        if products
+        else f"📁 <b>ម៉ាក៖ {category}</b>\n\nមិនទាន់មានម៉ូដែលនៅក្នុងម៉ាកនេះទេ។"
+    )
+    await send_or_edit(update, msg, reply_markup=InlineKeyboardMarkup(rows))
+
+
+def _update_product_field(prod_id: int, field: str, value: object) -> None:
+    if hasattr(db, "update_product_field"):
+        db.update_product_field(prod_id, field, value)
+        return
+    with db.get_conn() as conn:
+        conn.execute(f"UPDATE products SET {field} = ? WHERE id = ?", (value, prod_id))
+
+
+async def show_admin_product_detail(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    prod_id: int,
+    notice: str = "",
+) -> None:
+    p = db.get_product(prod_id)
+    if not p:
+        await send_or_edit(
+            update,
+            "រកមិនឃើញទំនិញនេះទេ។",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:list_prod")]]
+            ),
+        )
+        return
+
+    context.user_data["admin_last_cat"] = p["category"]
+    photo_status = "មានរូបភាព ✅" if p.get("image_file_id") else "មិនទាន់មាន ❌"
+    desc = p.get("description") or "<i>(ទទេ)</i>"
+    text = (
+        f"{notice}"
+        f"📱 <b>កែសម្រួលទំនិញ៖ {p['name']}</b>\n"
+        f"🏷️ ម៉ាក៖ <b>{p['category']}</b>\n"
+        f"💵 តម្លៃ៖ <b>{fmt_price(p['price'])}</b>\n"
+        f"📦 ស្តុក៖ <b>{p['stock']}</b>\n"
+        f"🖼️ រូបភាព៖ <b>{photo_status}</b>\n"
+        f"📝 ការពិពណ៌នា៖ {desc}\n\n"
+        "សូមជ្រើសរើសផ្នែកដែលអ្នកចង់កែខាងក្រោម៖"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✏️ កែឈ្មោះ", callback_data=f"admin:edit_field:{prod_id}:name", style="primary"),
+                InlineKeyboardButton("💵 កែតម្លៃ", callback_data=f"admin:edit_field:{prod_id}:price", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("📦 កែស្តុក", callback_data=f"admin:edit_field:{prod_id}:stock", style="primary"),
+                InlineKeyboardButton(
+                    "🖼️ កែរូបភាព", callback_data=f"admin:edit_field:{prod_id}:image_file_id", style="primary"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    "📝 កែការពិពណ៌នា", callback_data=f"admin:edit_field:{prod_id}:description", style="primary"
+                ),
+                InlineKeyboardButton("🗑️ លុបទំនិញ", callback_data=f"admin:del_prod:{prod_id}", style="danger"),
+            ],
+            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:list_cat_back")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, text, reply_markup=kb)
+    elif update.message:
+        await update.message.reply_text(text, reply_markup=kb, parse_mode="HTML")
+
+
+async def admin_edit_field_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+
+    data = query.data
+    if data.startswith("admin:edit_stock:"):
+        prod_id = int(data.split("admin:edit_stock:", 1)[1])
+        field = "stock"
+    else:
+        _, _, prod_id_str, field = data.split(":", 3)
+        prod_id = int(prod_id_str)
+
+    p = db.get_product(prod_id)
+    if not p:
+        await send_or_edit(update, "រកមិនឃើញទំនិញនេះទេ។")
+        return ConversationHandler.END
+
+
+    context.user_data["edit_prod_id"] = prod_id
+    context.user_data["edit_prod_field"] = field
+    back_kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:prod_detail:{prod_id}")]]
+    )
+
+    if field == "image_file_id":
+        await send_or_edit(
+            update,
+            f"🖼️ <b>កែរូបភាព៖ {p['name']}</b>\n\n"
+            "សូមផ្ញើ <b>រូបភាពថ្មី</b> មកទីនេះ៖",
+            reply_markup=back_kb,
+        )
+        return EDIT_PROD_PHOTO
+
+    prompts = {
+        "name": (
+            f"✏️ <b>កែឈ្មោះទំនិញ៖ {p['name']}</b>\n\n"
+            "សូមវាយបញ្ចូល <b>ឈ្មោះថ្មី</b>៖"
+        ),
+        "price": (
+            f"💵 <b>កែតម្លៃ៖ {p['name']}</b>\n"
+            f"តម្លៃបច្ចុប្បន្ន៖ <b>{fmt_price(p['price'])}</b>\n\n"
+            "សូមវាយបញ្ចូល <b>តម្លៃថ្មី</b> (ជាលេខ ឧទាហរណ៍៖ <code>150</code> ឬ <code>99.5</code>)៖"
+        ),
+        "stock": (
+            f"📦 <b>កែចំនួនស្តុក៖ {p['name']}</b>\n"
+            f"ស្តុកបច្ចុប្បន្ន៖ <b>{p['stock']}</b>\n\n"
+            "សូមវាយបញ្ចូល <b>ចំនួនស្តុកថ្មី</b> (ជាលេខគត់ ឧទាហរណ៍៖ <code>10</code>)៖"
+        ),
+        "description": (
+            f"📝 <b>កែការពិពណ៌នា៖ {p['name']}</b>\n"
+            f"បច្ចុប្បន្ន៖ {p.get('description') or '(ទទេ)'}\n\n"
+            "សូមវាយបញ្ចូល <b>ការពិពណ៌នាថ្មី</b>៖"
+        ),
+    }
+    await send_or_edit(update, prompts.get(field, "សូមវាយបញ្ចូលតម្លៃថ្មី៖"), reply_markup=back_kb)
+    return EDIT_PROD_TEXT
+
+
+async def admin_edit_field_save_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    prod_id = context.user_data.get("edit_prod_id")
+    field = context.user_data.get("edit_prod_field")
+    if not prod_id or not field:
+        return ConversationHandler.END
+
+
+    raw = update.message.text.strip()
+    back_kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"admin:prod_detail:{prod_id}")]]
+    )
+
+    if field == "stock":
+        try:
+            value: object = int(raw)
+            if value < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text(
+                "⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់ (ឧទាហរណ៍៖ 10)៖",
+                reply_markup=back_kb,
+            )
+            return EDIT_PROD_TEXT
+    elif field == "price":
+        try:
+            value = float(raw)
+            if value < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text(
+                "⚠️ សូមវាយបញ្ចូលតម្លៃជាលេខ (ឧទាហរណ៍៖ 150 ឬ 99.5)៖",
+                reply_markup=back_kb,
+            )
+            return EDIT_PROD_TEXT
+    else:
+        if not raw:
+            await update.message.reply_text("⚠️ សូមវាយបញ្ចូលអក្សរ៖", reply_markup=back_kb)
+            return EDIT_PROD_TEXT
+        value = raw
+
+    _update_product_field(prod_id, field, value)
+    context.user_data.pop("edit_prod_id", None)
+    context.user_data.pop("edit_prod_field", None)
+    await show_admin_product_detail(
+        update, context, prod_id, notice="✅ បានរក្សាទុកការកែប្រែរួចរាល់!\n\n"
+    )
+    return ConversationHandler.END
+
+
+
+async def admin_edit_field_save_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    prod_id = context.user_data.pop("edit_prod_id", None)
+    context.user_data.pop("edit_prod_field", None)
+    if not prod_id:
+        return ConversationHandler.END
+
+
+    file_id = update.message.photo[-1].file_id
+    _update_product_field(prod_id, "image_file_id", file_id)
+    await show_admin_product_detail(
+        update, context, prod_id, notice="✅ បានប្តូររូបភាពរួចរាល់!\n\n"
+    )
+    return ConversationHandler.END
+
+
+
+async def admin_edit_back_to_prod(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    prod_id = int(query.data.split("admin:prod_detail:", 1)[1])
+    context.user_data.pop("edit_prod_id", None)
+    context.user_data.pop("edit_prod_field", None)
+    await show_admin_product_detail(update, context, prod_id)
+    return ConversationHandler.END
+
+
+
+async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    orders = db.get_recent_orders(10)
+    rows = []
+    lines = ["🧾 <b>ការកម្ម៉ង់ថ្មីៗទាំង ១០៖</b>\n"]
+    for o in orders:
+        st = STATUS_LABELS.get(o["status"], o["status"])
+        lines.append(
+            f"• <b>#{o['id']}</b> | {o['customer_name']} | {fmt_price(o['total_amount'])} | {st}"
+        )
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"#{o['id']} ✅", callback_data=f"admin:ord_status:{o['id']}:confirmed"
+                ),
+                InlineKeyboardButton(
+                    f"#{o['id']} 🎉", callback_data=f"admin:ord_status:{o['id']}:completed"
+                ),
+                InlineKeyboardButton(
+                    f"#{o['id']} ❌", callback_data=f"admin:ord_status:{o['id']}:cancelled"
+                ),
+            ]
+        )
+    if not orders:
+        lines.append("មិនទាន់មានការកម្ម៉ង់នៅឡើយទេ។")
+    if categories:
+        rows.append(
+            [InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands", style="primary")]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    await send_or_edit(update, "\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
+
+
+def build_brands_keyboard() -> InlineKeyboardMarkup:
+    brands = db.get_brands()
+    rows = []
+    for i in range(0, len(brands), 2):
+        pair = brands[i : i + 2]
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    b, callback_data=f"admin:brand_idx:{brands.index(b)}", style="primary"
+                )
+                for b in pair
+            ]
+        )
+    rows.append(
+        [InlineKeyboardButton("➕ បន្ថែមម៉ាកថ្មី (Save ម៉ាកទុក)", callback_data="admin:new_brand", style="success")]
+    )
+    if brands:
+        rows.append(
+            [InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands", style="primary")]
+        )
+    rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")])
+    return InlineKeyboardMarkup(rows)
+
+
+def build_manage_brands_keyboard(context: ContextTypes.DEFAULT_TYPE) -> InlineKeyboardMarkup:
+    brands = db.get_brands()
+    context.user_data["manage_brands"] = brands
+    rows = []
+    for idx, b in enumerate(brands):
+        rows.append(
+            [
+                InlineKeyboardButton(f"✏️ {b}", callback_data=f"admin:brand_edit:{idx}", style="primary"),
+                InlineKeyboardButton("🗑️ លុប", callback_data=f"admin:brand_del:{idx}", style="danger"),
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:add_prod", style="danger")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def admin_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+
+    await send_or_edit(
+        update,
+        "➕ <b>បន្ថែមទំនិញថ្មី</b>\n\nសូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម ដើម្បីបន្ថែម Model៖",
+        reply_markup=build_brands_keyboard(),
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_brand_selected(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+
+    data = query.data
+    if data.startswith("admin:brand_idx:"):
+        idx = int(data.split("admin:brand_idx:", 1)[1])
+        brands = db.get_brands()
+        if idx < 0 or idx >= len(brands):
+            return await admin_add_start(update, context)
+        brand = brands[idx]
+    elif data.startswith("admin:brand:"):
+        brand = data.split("admin:brand:", 1)[1]
+    elif data == "admin:add_again_last":
+        brand = context.user_data.get("new_cat", "")
+        if not brand:
+            return await admin_add_start(update, context)
+    else:
+        brand = data.split("admin:add_again:", 1)[1]
+
+    context.user_data["new_cat"] = brand
+    await send_or_edit(
+        update,
+        f"📱 ម៉ាក៖ <b>{brand}</b>\n\n"
+        f"<b>(ជំហាន ១/៥)</b> សូមវាយបញ្ចូល <b>ឈ្មោះ Model / ទំនិញ</b> (ឧទាហរណ៍៖ <code>{brand} Reno 12</code>)៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return ADD_NAME
+
+
+async def admin_new_brand_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    await send_or_edit(
+        update,
+        "➕ <b>បន្ថែមម៉ាកថ្មី</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ឈ្មោះម៉ាក</b> ដែលអ្នកចង់រក្សាទុក (ឧទាហរណ៍៖ <code>IPHONE</code>, <code>SAMSUNG</code>)៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return ADD_NEW_BRAND
+
+
+async def admin_new_brand_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    brand = update.message.text.strip()
+    if not brand:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលឈ្មោះម៉ាក៖")
+        return ADD_NEW_BRAND
+    db.add_brand(brand)
+    await update.message.reply_text(
+        f"✅ បានរក្សាទុកម៉ាក <b>{brand}</b> រួចរាល់!\n\n"
+        "អ្នកអាចចុចលើម៉ាកណាមួយខាងក្រោមដើម្បីបន្ថែម Model ឬចុចបន្ថែមម៉ាកទៀត៖",
+        reply_markup=build_brands_keyboard(),
+        parse_mode="HTML",
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_manage_brands(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    await send_or_edit(
+        update,
+        "✏️ <b>កែ ឬ លុប ម៉ាក / ប្រភេទទំនិញ</b>\n\n"
+        "សូមចុចលើ <b>✏️ ឈ្មោះម៉ាក</b> ដើម្បីកែឈ្មោះ ឬចុច <b>🗑️ លុប</b> ដើម្បីលុបចេញ៖",
+        reply_markup=build_manage_brands_keyboard(context),
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_brand_edit_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    idx = int(query.data.split("admin:brand_edit:", 1)[1])
+    brands = context.user_data.get("manage_brands") or db.get_brands()
+    if idx < 0 or idx >= len(brands):
+        return await admin_manage_brands(update, context)
+    brand = brands[idx]
+    context.user_data["edit_brand_old"] = brand
+    await send_or_edit(
+        update,
+        f"✏️ <b>កែឈ្មោះម៉ាក</b>\n\n"
+        f"ឈ្មោះបច្ចុប្បន្ន៖ <b>{brand}</b>\n"
+        "សូមវាយបញ្ចូល <b>ឈ្មោះម៉ាកថ្មី</b>៖\n"
+        "<i>(ឬវាយ /cancel ដើម្បីបោះបង់)</i>",
+    )
+    return EDIT_BRAND_NAME
+
+
+def _rename_brand(old_name: str, new_name: str) -> None:
+    if hasattr(db, "rename_brand"):
+        db.rename_brand(old_name, new_name)
+        return
+    new_name = new_name.strip()
+    if not new_name or new_name == old_name:
+        return
+    with db.get_conn() as conn:
+        existing = conn.execute("SELECT 1 FROM brands WHERE name = ?", (new_name,)).fetchone()
+        if existing:
+            conn.execute("DELETE FROM brands WHERE name = ?", (old_name,))
+        else:
+            conn.execute("UPDATE brands SET name = ? WHERE name = ?", (new_name, old_name))
+        conn.execute("UPDATE products SET category = ? WHERE category = ?", (new_name, old_name))
+
+
+def _delete_brand(name: str) -> None:
+    if hasattr(db, "delete_brand"):
+        db.delete_brand(name)
+        return
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM brands WHERE name = ?", (name,))
+        conn.execute(
+            "DELETE FROM cart_items WHERE product_id IN (SELECT id FROM products WHERE category = ?)",
+            (name,),
+        )
+        conn.execute("UPDATE products SET is_active = 0 WHERE category = ?", (name,))
+
+
+async def admin_brand_edit_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    new_name = update.message.text.strip()
+    old_name = context.user_data.get("edit_brand_old", "")
+    if not new_name:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលឈ្មោះម៉ាកថ្មី៖")
+        return EDIT_BRAND_NAME
+    if old_name:
+        _rename_brand(old_name, new_name)
+    await update.message.reply_text(
+        f"✅ បានកែឈ្មោះម៉ាកពី <b>{old_name}</b> ទៅ <b>{new_name}</b> រួចរាល់!\n\n"
+        "សូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម៖",
+        reply_markup=build_brands_keyboard(),
+        parse_mode="HTML",
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_brand_delete_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    idx = int(query.data.split("admin:brand_del:", 1)[1])
+    brands = context.user_data.get("manage_brands") or db.get_brands()
+    if idx < 0 or idx >= len(brands):
+        return await admin_manage_brands(update, context)
+    brand = brands[idx]
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ បញ្ជាក់លុប", callback_data=f"admin:brand_del_ok:{idx}"),
+                InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:manage_brands"),
+            ]
+        ]
+    )
+    await send_or_edit(
+        update,
+        f"⚠️ តើអ្នកពិតជាចង់លុបម៉ាក <b>{brand}</b> មែនទេ?\n"
+        "<i>(ទំនិញដែលស្ថិតក្នុងម៉ាកនេះក៏នឹងត្រូវលាក់ផងដែរ)</i>",
+        reply_markup=kb,
+    )
+    return ADD_BRAND_CHOICE
+
+
+async def admin_brand_delete_exec(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+
+    idx = int(query.data.split("admin:brand_del_ok:", 1)[1])
+    brands = context.user_data.get("manage_brands") or db.get_brands()
+    if 0 <= idx < len(brands):
+        brand = brands[idx]
+        _delete_brand(brand)
+        msg = f"🗑️ បានលុបម៉ាក <b>{brand}</b> រួចរាល់!\n\nសូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម៖"
+    else:
+        msg = "សូមជ្រើសរើស <b>ម៉ាក / ប្រភេទទំនិញ</b> ខាងក្រោម៖"
+    await send_or_edit(update, msg, reply_markup=build_brands_keyboard())
+    return ADD_BRAND_CHOICE
+
+
+async def admin_add_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data["new_name"] = update.message.text.strip()
+    await update.message.reply_text(
+        "💵 <b>(ជំហាន ២/៥)</b> សូមវាយបញ្ចូល <b>តម្លៃ</b> (ជាលេខ ឧទាហរណ៍៖ <code>250</code> ឬ <code>199.5</code>)៖",
+        parse_mode="HTML",
+    )
+    return ADD_PRICE
+
+
+async def admin_add_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        price = float(update.message.text.strip())
+        if price < 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលតម្លៃជាលេខត្រឹមត្រូវ (ឧទាហរណ៍៖ 250)៖")
+        return ADD_PRICE
+    context.user_data["new_price"] = price
+    await update.message.reply_text(
+        "📦 <b>(ជំហាន ៣/៥)</b> សូមវាយបញ្ចូល <b>ចំនួនស្តុក</b> (ឧទាហរណ៍៖ <code>10</code>)៖",
+        parse_mode="HTML",
+    )
+    return ADD_STOCK
+
+
+async def admin_add_stock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        stock = int(update.message.text.strip())
+        if stock < 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនស្តុកជាលេខគត់ (ឧទាហរណ៍៖ 10)៖")
+        return ADD_STOCK
+    context.user_data["new_stock"] = stock
+    await update.message.reply_text(
+        "📝 <b>(ជំហាន ៤/៥)</b> សូមវាយបញ្ចូល <b>ការពិពណ៌នាខ្លី</b> (ឧ. RAM/Storage, ពណ៌) ឬវាយ /skip ដើម្បីរំលង៖",
+        parse_mode="HTML",
+    )
+    return ADD_DESC
+
+
+async def admin_add_desc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = update.message.text.strip()
+    context.user_data["new_desc"] = "" if text == "/skip" else text
+    await update.message.reply_text(
+        "📸 <b>(ជំហាន ៥/៥)</b> សូមផ្ញើ <b>រូបភាពទំនិញ</b> (ឬវាយ /skip ប្រសិនបើមិនដាក់រូប)៖",
+        parse_mode="HTML",
+    )
+    return ADD_PHOTO
+
+
+async def admin_save_product(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, photo_id: str | None = None
+) -> int:
+    name = context.user_data.pop("new_name")
+    cat = context.user_data.pop("new_cat")
+    price = context.user_data.pop("new_price")
+    stock = context.user_data.pop("new_stock")
+    desc = context.user_data.pop("new_desc")
+
+    prod_id = db.add_product(name, cat, price, desc, stock, photo_id)
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(f"➕ បន្ថែម Model ក្នុង {cat} ទៀត", callback_data="admin:add_again_last", style="success")],
+            [InlineKeyboardButton("📁 រើសម៉ាកផ្សេងទៀត", callback_data="admin:add_prod", style="primary")],
+            [InlineKeyboardButton("🔧 ផ្ទាំង Admin", callback_data="admin:menu"), InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home")],
+        ]
+    )
+    await update.message.reply_text(
+        f"✅ បានបន្ថែម <b>{name}</b> ({cat}) (#{prod_id}) ដោយជោគជ័យ!",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
+
+async def admin_add_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    photo_id = update.message.photo[-1].file_id
+    return await admin_save_product(update, context, photo_id=photo_id)
+
+
+async def admin_skip_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await admin_save_product(update, context, photo_id=None)
+
+
+# ---------------------------------------------------------------------------
+# General Callback Router
+# ---------------------------------------------------------------------------
+
+
+async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    data = query.data
+    if not data.startswith(("cart:add:", "cart:inc:")):
+        await query.answer()
+    user_id = update.effective_user.id
+    _record_user_safe(update.effective_user)
+
+    if data == "menu:home":
+        await start_cmd(update, context)
+    elif data == "shop:categories":
+        await show_categories(update, context)
+    elif data.startswith("shop:cat_idx:"):
+        idx = int(data.split("shop:cat_idx:", 1)[1])
+        cats = context.user_data.get("shop_cats") or db.get_brands()
+        if 0 <= idx < len(cats):
+            await show_products_in_category(update, context, cats[idx])
+        else:
+            await show_categories(update, context)
+    elif data.startswith("shop:cat:"):
+        cat = data.split("shop:cat:", 1)[1]
+        await show_products_in_category(update, context, cat)
+    elif data.startswith("shop:prod:"):
+        prod_id = int(data.split("shop:prod:", 1)[1])
+        await show_product_detail(update, context, prod_id)
+    elif data == "shop:info":
+        await show_shop_info(update, context)
+    elif data == "cart:view":
+        await show_cart(update, context)
+    elif data.startswith("cart:add:"):
+        prod_id = int(data.split("cart:add:", 1)[1])
+        p = db.get_product(prod_id)
+        if not p or p["stock"] <= 0:
+            await query.answer("😔 ទំនិញនេះអស់ស្តុកហើយ!", show_alert=True)
+            return
+        if _get_cart_qty(user_id, prod_id) >= p["stock"]:
+            await query.answer(get_stock_limit_msg(p), show_alert=True)
+            return
+        db.add_to_cart(user_id, prod_id, 1)
+        await query.answer("✅ បានដាក់ចូលកន្ត្រក!", show_alert=False)
+        await show_cart(update, context)
+    elif data.startswith("cart:inc:"):
+        prod_id = int(data.split("cart:inc:", 1)[1])
+        p = db.get_product(prod_id)
+        if not p or p["stock"] <= 0:
+            await query.answer("😔 ទំនិញនេះអស់ស្តុកហើយ!", show_alert=True)
+            return
+        if _get_cart_qty(user_id, prod_id) >= p["stock"]:
+            await query.answer(get_stock_limit_msg(p), show_alert=True)
+            return
+        db.update_cart_qty(user_id, prod_id, 1)
+        await query.answer()
+        await show_cart(update, context)
+    elif data.startswith("cart:dec:"):
+        prod_id = int(data.split("cart:dec:", 1)[1])
+        db.update_cart_qty(user_id, prod_id, -1)
+        await show_cart(update, context)
+    elif data == "cart:clear":
+        db.clear_cart(user_id)
+        await show_cart(update, context)
+    elif data == "orders:mine":
+        await show_my_orders(update, context)
+    elif data == "free:list":
+        await show_free_resources(update, context)
+    elif data.startswith("free:view:"):
+        res_id = int(data.split("free:view:", 1)[1])
+        await show_free_resource_detail(update, context, res_id)
+    elif data == "tools:list":
+        await show_tools_list(update, context)
+    elif data.startswith("tools:view:"):
+        item_id = int(data.split("tools:view:", 1)[1])
+        await show_tool_detail(update, context, item_id)
+    elif data == "reseller:menu":
+        await show_reseller_menu(update, context)
+    elif data == "reseller:rotate":
+        if hasattr(db, "create_or_rotate_reseller_key"):
+            db.create_or_rotate_reseller_key(user_id)
+        await query.answer("🔄 បានប្តូរ API Key ថ្មីរួចរាល់!")
+        await show_reseller_menu(update, context)
+    elif data == "reseller:apply":
+        user = update.effective_user
+        uname = f"@{user.username}" if user and user.username else f"ID: {user_id}"
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton(
+                        "✅ អនុម័ត Reseller API",
+                        callback_data=f"admin:reseller_ok:{user_id}",
+                        style="success",
+                    )
+                ]
+            ]
+        )
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=f"🔑 <b>សំណើបើក Reseller API</b>\n\n👤 ភ្ញៀវ៖ {user.first_name if user else ''} ({uname})",
+                    reply_markup=kb,
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        await send_or_edit(
+            update,
+            "✅ បានផ្ញើសំណើបើក <b>Reseller API</b> ទៅកាន់ Admin រួចរាល់!\nសូមរង់ចាំ Admin អនុម័ត។",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")]]),
+        )
+    elif data.startswith("credit:check_khqr:"):
+        md5 = data.split("credit:check_khqr:", 1)[1]
+        info = context.application.bot_data.get("khqr_pending", {}).get(md5)
+        if not info:
+            await query.answer("⚠️ វិក្កយបត្រ KHQR នេះផុតកំណត់ហើយ។", show_alert=True)
+            return
+        if info.get("done"):
+            await query.answer("✅ បានបញ្ចូល Credit រួចរាល់ហើយ!", show_alert=True)
+            return
+        paid = await asyncio.to_thread(_check_bakong_paid, md5)
+        if paid:
+            await _finalize_khqr_topup(context.application, md5)
+        else:
+            await query.answer("⏳ មិនទាន់ឃើញប្រតិបត្តិការទូទាត់នៅឡើយទេ សូមសាកម្តងទៀតបន្ទាប់ពីបង់រួច!", show_alert=True)
+    elif data.startswith("admin:"):
+        if not is_admin(user_id):
+            await query.answer("⛔ សម្រាប់តែ Admin ប៉ុណ្ណោះ!", show_alert=True)
+            return
+        if data == "admin:menu":
+            await show_admin_menu(update, context)
+        elif data == "admin:list_prod":
+            await show_admin_products(update, context)
+        elif data.startswith("admin:list_cat:"):
+            idx = int(data.split("admin:list_cat:", 1)[1])
+            cats = context.user_data.get("admin_list_cats") or db.get_brands()
+            if 0 <= idx < len(cats):
+                await show_admin_category_products(update, context, cats[idx])
+            else:
+                await show_admin_products(update, context)
+        elif data == "admin:list_cat_back":
+            last_cat = context.user_data.get("admin_last_cat")
+            if last_cat:
+                await show_admin_category_products(update, context, last_cat)
+            else:
+                await show_admin_products(update, context)
+        elif data.startswith("admin:prod_detail:"):
+            prod_id = int(data.split("admin:prod_detail:", 1)[1])
+            await show_admin_product_detail(update, context, prod_id)
+        elif data.startswith("admin:del_prod:"):
+            prod_id = int(data.split("admin:del_prod:", 1)[1])
+            prod = db.get_product(prod_id)
+            db.delete_product(prod_id)
+            await query.answer("🗑️ បានលុបទំនិញ!", show_alert=False)
+            last_cat = (prod["category"] if prod else None) or context.user_data.get("admin_last_cat")
+            if last_cat:
+                await show_admin_category_products(update, context, last_cat)
+            else:
+                await show_admin_products(update, context)
+        elif data == "admin:orders":
+            await show_admin_orders(update, context)
+        elif data == "admin:free_menu":
+            await show_admin_free_menu(update, context)
+        elif data == "admin:tools_menu":
+            await show_admin_tools_menu(update, context)
+        elif data.startswith("admin:tool_detail:"):
+            item_id = int(data.split("admin:tool_detail:", 1)[1])
+            await show_admin_tool_detail(update, context, item_id)
+        elif data.startswith("admin:tool_del:"):
+            item_id = int(data.split("admin:tool_del:", 1)[1])
+            db.delete_tool_rental(item_id)
+            await query.answer("🗑️ បានលុបរួចរាល់!", show_alert=False)
+            await show_admin_tools_menu(update, context)
+        elif data == "admin:resellers":
+            await show_admin_resellers(update, context)
+        elif data == "admin:camstore_menu":
+            await show_admin_camstore_menu(update, context)
+        elif data == "admin:cs_refresh":
+            context.user_data.pop("camstore_products", None)
+            await show_admin_camstore_menu(update, context, page=0)
+        elif data == "admin:cs_clear_search":
+            context.user_data.pop("cs_search", None)
+            await show_admin_camstore_menu(update, context, page=0)
+        elif data.startswith("admin:cs_page:"):
+            pg = int(data.split("admin:cs_page:", 1)[1])
+            await show_admin_camstore_menu(update, context, page=pg)
+        elif data.startswith("admin:cs_del:"):
+            lpid = int(data.split("admin:cs_del:", 1)[1])
+            db.delete_product(lpid)
+            await query.answer("🗑️ បានដកទំនិញចេញពីហាង!", show_alert=False)
+            await show_admin_camstore_menu(update, context, page=0)
+        elif data.startswith("admin:reseller_detail:"):
+            uid = int(data.split("admin:reseller_detail:", 1)[1])
+            await show_admin_reseller_detail(update, context, uid)
+        elif data.startswith("admin:reseller_ok:"):
+            uid = int(data.split("admin:reseller_ok:", 1)[1])
+            key = db.create_or_rotate_reseller_key(uid, discount_pct=5.0)
+            await query.answer("✅ បានបើក Reseller API!")
+            try:
+                await query.edit_message_text(f"✅ បានអនុម័ត Reseller ID: <code>{uid}</code> (5% off)", parse_mode="HTML")
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=(
+                        "🎉 <b>គណនី Reseller API របស់អ្នកត្រូវបានអនុម័ត!</b>\n\n"
+                        f"🔐 API Key: <code>{key}</code>\n"
+                        "ចុច <b>🔑 Reseller API</b> លើម៉ឺនុយដើមដើម្បីមើលព័ត៌មាន API។"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        elif data.startswith("admin:reseller_toggle:"):
+            _, _, uid_s, st_s = data.split(":", 3)
+            uid, st = int(uid_s), int(st_s)
+            db.set_reseller_active(uid, st)
+            await query.answer("✅ បានកែប្រែស្ថានភាព!")
+            await show_admin_reseller_detail(update, context, uid)
+        elif data == "admin:ar_menu":
+            await show_admin_ar_menu(update, context)
+        elif data.startswith("admin:ar_del:"):
+            ar_id = int(data.split("admin:ar_del:", 1)[1])
+            if hasattr(db, "delete_auto_reply"):
+                db.delete_auto_reply(ar_id)
+            await query.answer("🗑️ បានលុប Auto-Reply!", show_alert=False)
+            await show_admin_ar_menu(update, context)
+        elif data.startswith("admin:topup_ok:"):
+            topup_id = int(data.split("admin:topup_ok:", 1)[1])
+            tp = db.get_topup(topup_id)
+            if not tp or tp["status"] != "pending":
+                await query.answer("សំណើនេះត្រូវបានដោះស្រាយរួចហើយ។", show_alert=True)
+                return
+            new_bal = db.add_user_credit(tp["user_id"], tp["amount"])
+            db.set_topup_status(topup_id, "approved")
+            await query.answer(f"✅ បានបន្ថែម {fmt_price(tp['amount'])}!")
+            try:
+                await query.edit_message_caption(
+                    caption=f"✅ <b>បានអនុម័ត #{topup_id}</b> (+{fmt_price(tp['amount'])}) ជូន {tp['customer_name']}",
+                    reply_markup=InlineKeyboardMarkup(
+                        [
+                            [
+                                InlineKeyboardButton(
+                                    f"↩️ ដកលុយវិញ (-{fmt_price(tp['amount'])})",
+                                    callback_data=f"admin:topup_rev:{topup_id}",
+                                    style="danger",
+                                ),
+                                InlineKeyboardButton(
+                                    "🧊 បង្កកគណនី",
+                                    callback_data=f"admin:freeze_toggle:{tp['user_id']}:1",
+                                    style="danger",
+                                ),
+                            ]
+                        ]
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(
+                    chat_id=tp["user_id"],
+                    text=(
+                        f"🎉 <b>ការដាក់ប្រាក់ {fmt_price(tp['amount'])} (#{topup_id}) ត្រូវបានអនុម័ត!</b>\n\n"
+                        f"💰 ទឹកប្រាក់ Credit បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(new_bal)}</b>"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        elif data.startswith("admin:topup_rev:"):
+            topup_id = int(data.split("admin:topup_rev:", 1)[1])
+            tp = db.get_topup(topup_id)
+            if not tp or tp["status"] != "approved":
+                await query.answer("សំណើនេះមិនអាចដកវិញបានទេ ឬបានដករួចហើយ។", show_alert=True)
+                return
+            new_bal = db.force_deduct_user_credit(tp["user_id"], float(tp["amount"]))
+            db.set_topup_status(topup_id, "reversed")
+            await query.answer(f"↩️ បានដក {fmt_price(tp['amount'])} វិញហើយ!")
+            try:
+                await query.edit_message_caption(
+                    caption=f"↩️ <b>បានដកលុយវិញ #{topup_id}</b> (-{fmt_price(tp['amount'])}) ពី {tp['customer_name']}",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(
+                    chat_id=tp["user_id"],
+                    text=(
+                        f"⚠️ <b>Admin បានដកទឹកប្រាក់ {fmt_price(tp['amount'])} (#{topup_id}) វិញហើយ!</b>\n\n"
+                        f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        elif data.startswith("admin:freeze_toggle:"):
+            _, _, uid_s, f_s = data.split(":", 3)
+            t_uid, f_val = int(uid_s), int(f_s)
+            db.set_user_frozen(t_uid, f_val)
+            await query.answer("🧊 បានបង្កកគណនី!" if f_val else "🔓 បានដោះបង្កកគណនី!")
+            try:
+                await context.bot.send_message(
+                    chat_id=t_uid,
+                    text=(
+                        "🧊 <b>គណនីរបស់អ្នកត្រូវបានបង្កកបណ្តោះអាសន្ន!</b> សូមទាក់ទង Admin។"
+                        if f_val
+                        else "🔓 <b>គណនីរបស់អ្នកត្រូវបានដោះបង្កកវិញហើយ!</b>"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            if query.message and not query.message.photo:
+                await show_admin_user_credit_panel(update, context, t_uid)
+        elif data.startswith("admin:ac_uid:"):
+            t_uid = int(data.split("admin:ac_uid:", 1)[1])
+            await show_admin_user_credit_panel(update, context, t_uid)
+        elif data.startswith("admin:topup_no:"):
+            topup_id = int(data.split("admin:topup_no:", 1)[1])
+            tp = db.get_topup(topup_id)
+            if not tp or tp["status"] != "pending":
+                await query.answer("សំណើនេះត្រូវបានដោះស្រាយរួចហើយ។", show_alert=True)
+                return
+            db.set_topup_status(topup_id, "rejected")
+            await query.answer("❌ បានបដិសេធសំណើដាក់ប្រាក់!")
+            try:
+                await query.edit_message_caption(
+                    caption=f"❌ <b>បានបដិសេធ #{topup_id}</b> ({fmt_price(tp['amount'])}) របស់ {tp['customer_name']}",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(
+                    chat_id=tp["user_id"],
+                    text=f"❌ សំណើដាក់ប្រាក់ {fmt_price(tp['amount'])} (#{topup_id}) ត្រូវបានបដិសេធ។ សូមទាក់ទង Admin។",
+                )
+            except Exception:
+                pass
+        elif data.startswith("admin:free_detail:"):
+            res_id = int(data.split("admin:free_detail:", 1)[1])
+            await show_admin_free_detail(update, context, res_id)
+        elif data.startswith("admin:free_items:"):
+            res_id = int(data.split("admin:free_items:", 1)[1])
+            await show_admin_free_items(update, context, res_id)
+        elif data.startswith("admin:free_item:"):
+            _, _, res_id_s, idx_s = data.split(":", 3)
+            await show_admin_free_item_detail(update, context, int(res_id_s), int(idx_s))
+        elif data.startswith("admin:free_idel:"):
+            _, _, res_id_s, idx_s = data.split(":", 3)
+            res_id, idx = int(res_id_s), int(idx_s)
+            r = db.get_free_resource(res_id)
+            if r and r.get("res_type") == "bundle":
+                try:
+                    items = json.loads(r.get("url") or "[]")
+                except Exception:
+                    items = []
+                if 0 <= idx < len(items):
+                    items.pop(idx)
+                    new_url = json.dumps(items, ensure_ascii=False)
+                    if hasattr(db, "update_free_resource_content"):
+                        db.update_free_resource_content(res_id, "bundle", file_id=None, url=new_url, description=r.get("description", ""))
+                    else:
+                        with db.get_conn() as conn:
+                            conn.execute("UPDATE free_resources SET url = ? WHERE id = ?", (new_url, res_id))
+            await query.answer("🗑️ បានលុបធាតុរួចរាល់!", show_alert=False)
+            await show_admin_free_items(update, context, res_id)
+        elif data.startswith("admin:free_del:"):
+            res_id = int(data.split("admin:free_del:", 1)[1])
+            db.delete_free_resource(res_id)
+            await query.answer("🗑️ បានលុបរួចរាល់!", show_alert=False)
+            await show_admin_free_menu(update, context)
+        elif data.startswith("admin:ord_status:"):
+            _, _, ord_id_str, new_status = data.split(":")
+            ord_id = int(ord_id_str)
+            db.update_order_status(ord_id, new_status)
+            order = db.get_order(ord_id)
+            status_txt = STATUS_LABELS.get(new_status, new_status)
+            await query.answer(f"បានប្តូរស្ថានភាព #{ord_id} -> {status_txt}")
+            if order:
+                try:
+                    await context.bot.send_message(
+                        chat_id=order["user_id"],
+                        text=f"📢 ការកម្ម៉ង់ <b>#{ord_id}</b> របស់អ្នកត្រូវបានប្តូរស្ថានភាពទៅជា៖ <b>{status_txt}</b>",
+                        parse_mode="HTML",
+                    )
+                except Exception as exc:
+                    logger.warning("Failed to notify customer %s: %s", order["user_id"], exc)
+                if new_status == "confirmed" and order.get("payment_proof_file_id"):
+                    await _deliver_camstore_items(
+                        context.bot, int(order["user_id"]), ord_id, order.get("items", [])
+                    )
+            if query.message and not query.message.photo:
+                await show_admin_orders(update, context)
+
+
+async def quick_reply_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    """Handle taps on the persistent 2x2 colored reply keyboard and auto-delete the user message."""
+    text = (update.message.text or "").strip() if update.message else ""
+    await _safe_delete(update.message)
+    if text == BTN_SHOP:
+        await show_categories(update, context)
+    elif text == BTN_CART:
+        await show_cart(update, context)
+    elif text == BTN_ORDERS:
+        await show_my_orders(update, context)
+    else:
+        await start_cmd(update, context)
+    return ConversationHandler.END
+
+
+
+async def start_cmd_end_conv(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await start_cmd(update, context)
+    return ConversationHandler.END
+
+
+
+async def end_conv_and_route(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await callback_router(update, context)
+    return ConversationHandler.END
+
+
+
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if isinstance(context.error, TimedOut):
+        logger.warning("Telegram API timed out (slow network): %s", context.error)
+    else:
+        logger.error("Unhandled exception while handling update:", exc_info=context.error)
+
+
+def _api_auth_reseller(handler: BaseHTTPRequestHandler, query_params: dict) -> dict | None:
+    key = (handler.headers.get("X-API-Key") or "").strip()
+    if not key and "api_key" in query_params:
+        key = (query_params["api_key"][0] or "").strip()
+    if not key or not hasattr(db, "get_reseller_by_key"):
+        return None
+    return db.get_reseller_by_key(key)
+
+
+def _send_json(handler: BaseHTTPRequestHandler, status: int, payload: dict) -> None:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def _build_api_docs_html(base_url: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{SHOP_NAME} — Reseller API Docs</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background:#0b1120; color:#e2e8f0; margin:0; padding:24px 16px 60px; line-height:1.6; }}
+  .wrap {{ max-width:860px; margin:0 auto; }}
+  .card {{ background:#111827; border:1px solid #334155; border-radius:12px; padding:18px 20px; margin-bottom:18px; }}
+  h1,h2,h3 {{ color:#38bdf8; margin-top:0; }}
+  code, pre {{ background:#020617; color:#cbd5e1; border-radius:8px; font-family:ui-monospace,monospace; }}
+  code {{ padding:2px 6px; font-size:13px; }}
+  pre {{ padding:14px; overflow-x:auto; border:1px solid #1e293b; font-size:13px; }}
+  .row {{ display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }}
+  input {{ flex:1; min-width:220px; padding:10px 12px; border-radius:8px; border:1px solid #334155; background:#020617; color:#fff; }}
+  button {{ padding:10px 16px; border-radius:8px; border:0; background:#0284c7; color:#fff; font-weight:600; cursor:pointer; }}
+  button:hover {{ background:#0369a1; }}
+  .badge {{ display:inline-block; padding:2px 8px; border-radius:6px; font-size:12px; font-weight:700; background:#0ea5e9; color:#020617; margin-right:6px; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>🔑 {SHOP_NAME} — Reseller API v1</h1>
+    <p>Base URL: <code>{base_url}</code><br>Auth Header: <code>X-API-Key: rk_YOUR_API_KEY</code></p>
+  </div>
+  <div class="card">
+    <h2>🧪 Interactive API Tester</h2>
+    <div class="row">
+      <input id="key" placeholder="Paste your rk_... API Key here">
+      <button onclick="testApi('/api/balance')">Test /api/balance</button>
+      <button onclick="testApi('/api/products')">Test /api/products</button>
+    </div>
+    <pre id="out" style="margin-top:12px">Click a button above to test...</pre>
+  </div>
+  <div class="card">
+    <h3><span class="badge">GET</span> /api/balance</h3>
+    <pre>curl -H "X-API-Key: rk_YOUR_KEY" {base_url}/api/balance</pre>
+    <h3><span class="badge">GET</span> /api/products</h3>
+    <pre>curl -H "X-API-Key: rk_YOUR_KEY" {base_url}/api/products</pre>
+    <h3><span class="badge">POST</span> /api/order</h3>
+    <pre>curl -X POST {base_url}/api/order \\
+  -H "X-API-Key: rk_YOUR_KEY" -H "Content-Type: application/json" \\
+  -d '{{"item_type":"tool","item_id":1,"qty":1,"note":"user@email.com"}}'</pre>
+  </div>
+</div>
+<script>
+async function testApi(path) {{
+  const k = document.getElementById('key').value.trim();
+  const out = document.getElementById('out');
+  out.textContent = 'Loading...';
+  try {{
+    const r = await fetch(path, {{ headers: {{ 'X-API-Key': k }} }});
+    out.textContent = JSON.stringify(await r.json(), null, 2);
+  }} catch (e) {{ out.textContent = String(e); }}
+}}
+</script>
+</body>
+</html>"""
+
+
+def start_health_server() -> None:
+    """Start HTTP healthcheck + Reseller JSON API server when PORT is set."""
+    port_str = os.getenv("PORT", "").strip()
+    if not port_str.isdigit():
+        return
+    port = int(port_str)
+
+    class _HealthHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            if parsed.path in ("/", "/health"):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"OK")
+                return
+
+            if parsed.path in ("/api/docs", "/api/v1/docs"):
+                host = self.headers.get("Host") or "localhost"
+                base = os.getenv("RENDER_EXTERNAL_URL", "").strip() or f"https://{host}"
+                html = _build_api_docs_html(base.rstrip("/")).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+                return
+
+            if parsed.path.startswith("/api/"):
+                qs = parse_qs(parsed.query)
+                reseller = _api_auth_reseller(self, qs)
+                if not reseller:
+                    _send_json(self, 401, {"ok": False, "error": "Invalid or missing X-API-Key"})
+                    return
+                uid = int(reseller["user_id"])
+            if hasattr(db, "is_user_frozen") and db.is_user_frozen(uid):
+                _send_json(self, 403, {"ok": False, "error": "Account is frozen"})
+                return
+                disc = float(reseller["discount_pct"])
+
+                if parsed.path == "/api/balance":
+                    _send_json(
+                        self,
+                        200,
+                        {
+                            "ok": True,
+                            "user_id": uid,
+                            "credit_balance": db.get_user_credit(uid),
+                            "discount_pct": disc,
+                        },
+                    )
+                    return
+
+                if parsed.path == "/api/products":
+                    mult = max(0.0, 1.0 - disc / 100.0)
+                    prods = [
+                        {
+                            "id": p["id"],
+                            "name": p["name"],
+                            "category": p["category"],
+                            "price": round(float(p["price"]) * mult, 2),
+                            "base_price": float(p["price"]),
+                            "stock": int(p["stock"]),
+                        }
+                        for p in db.get_all_products(active_only=True)
+                    ]
+                    tools = [
+                        {
+                            "id": t["id"],
+                            "name": t["name"],
+                            "deal_type": t["deal_type"],
+                            "duration": t.get("duration", ""),
+                            "price": round(float(t["price"]) * mult, 2),
+                            "base_price": float(t["price"]),
+                            "stock": int(t.get("stock", 1)),
+                        }
+                        for t in db.get_tool_rentals(active_only=True)
+                    ]
+                    _send_json(
+                        self,
+                        200,
+                        {"ok": True, "discount_pct": disc, "products": prods, "tools": tools},
+                    )
+                    return
+
+            _send_json(self, 404, {"ok": False, "error": "Not found"})
+
+        def do_POST(self):
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/order":
+                _send_json(self, 404, {"ok": False, "error": "Not found"})
+                return
+
+            qs = parse_qs(parsed.query)
+            reseller = _api_auth_reseller(self, qs)
+            if not reseller:
+                _send_json(self, 401, {"ok": False, "error": "Invalid or missing X-API-Key"})
+                return
+
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            except Exception:
+                _send_json(self, 400, {"ok": False, "error": "Invalid JSON"})
+                return
+
+            item_type = str(data.get("item_type", "tool")).lower()
+            item_id = int(data.get("item_id", 0) or 0)
+            qty = max(1, int(data.get("qty", 1) or 1))
+            note = str(data.get("note", "") or "-")
+            uid = int(reseller["user_id"])
+            if hasattr(db, "is_user_frozen") and db.is_user_frozen(uid):
+                _send_json(self, 403, {"ok": False, "error": "Account is frozen"})
+                return
+            mult = max(0.0, 1.0 - float(reseller["discount_pct"]) / 100.0)
+
+            if item_type == "tool":
+                it = db.get_tool_rental(item_id)
+                if not it or not it.get("is_active", 1):
+                    _send_json(self, 404, {"ok": False, "error": "Tool not found"})
+                    return
+                if int(it.get("stock", 1)) < qty:
+                    _send_json(self, 400, {"ok": False, "error": "Insufficient stock"})
+                    return
+                charged = round(float(it["price"]) * mult * qty, 2)
+                if not db.deduct_user_credit(uid, charged):
+                    _send_json(self, 402, {"ok": False, "error": "Insufficient credit balance"})
+                    return
+                if not db.deduct_tool_stock(item_id, qty):
+                    db.add_user_credit(uid, charged)
+                    _send_json(self, 400, {"ok": False, "error": "Insufficient stock"})
+                    return
+                _send_json(
+                    self,
+                    200,
+                    {
+                        "ok": True,
+                        "item_type": "tool",
+                        "item_id": item_id,
+                        "name": it["name"],
+                        "qty": qty,
+                        "charged": charged,
+                        "new_balance": db.get_user_credit(uid),
+                        "note": note,
+                    },
+                )
+                return
+
+            if item_type == "product":
+                p = db.get_product(item_id)
+                if not p or not p.get("is_active", 1):
+                    _send_json(self, 404, {"ok": False, "error": "Product not found"})
+                    return
+                if int(p["stock"]) < qty:
+                    _send_json(self, 400, {"ok": False, "error": "Insufficient stock"})
+                    return
+                charged = round(float(p["price"]) * mult * qty, 2)
+                if not db.deduct_user_credit(uid, charged):
+                    _send_json(self, 402, {"ok": False, "error": "Insufficient credit balance"})
+                    return
+                db.update_product_stock(item_id, int(p["stock"]) - qty)
+                _send_json(
+                    self,
+                    200,
+                    {
+                        "ok": True,
+                        "item_type": "product",
+                        "item_id": item_id,
+                        "name": p["name"],
+                        "qty": qty,
+                        "charged": charged,
+                        "new_balance": db.get_user_credit(uid),
+                        "note": note,
+                    },
+                )
+                return
+
+            _send_json(self, 400, {"ok": False, "error": "item_type must be 'tool' or 'product'"})
+
+        def log_message(self, format, *args):
+            return
+
+    server = HTTPServer(("0.0.0.0", port), _HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    logger.info("Healthcheck & Reseller API HTTP server listening on port %s", port)
+
+
+async def post_init(application: Application) -> None:
+    await application.bot.set_my_commands(
+        [
+            BotCommand("start", "ចាប់ផ្តើម / ម៉ឺនុយដើម"),
+            BotCommand("contact", "ទាក់ទង Admin"),
+        ],
+        scope=BotCommandScopeDefault(),
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            await application.bot.set_my_commands(
+                [
+                    BotCommand("start", "ចាប់ផ្តើម / ម៉ឺនុយដើម"),
+                    BotCommand("contact", "ទាក់ទង Admin"),
+                    BotCommand("admin", "គ្រប់គ្រងហាង (Admin)"),
+                ],
+                scope=BotCommandScopeChat(chat_id=admin_id),
+            )
+        except Exception:
+            pass
+    await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+
+
+def main() -> None:
+    if not BOT_TOKEN or BOT_TOKEN == "YOUR_TELEGRAM_BOT_TOKEN_HERE":
+        raise SystemExit(
+            "❌ សូមកំណត់ BOT_TOKEN នៅក្នុងឯកសារ .env ជាមុនសិន! (មើលការណែនាំក្នុង README.md)"
+        )
+
+    db.init_db()
+
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .defaults(Defaults(link_preview_options=LinkPreviewOptions(is_disabled=True)))
+        .post_init(post_init)
+        .connect_timeout(15.0)
+        .read_timeout(20.0)
+        .write_timeout(20.0)
+        .pool_timeout(10.0)
+        .concurrent_updates(True)
+        .build()
+    )
+
+    quick_btn_filter = filters.Regex(f"^({BTN_SHOP}|{BTN_CART}|{BTN_ORDERS}|{BTN_HOME})$")
+    common_fallbacks = [
+        CommandHandler("cancel", checkout_cancel),
+        CommandHandler("start", start_cmd_end_conv),
+        MessageHandler(quick_btn_filter, quick_reply_router),
+        CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
+        CallbackQueryHandler(
+            end_conv_and_route,
+            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|admin:menu|admin:list_prod|admin:orders|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
+        ),
+    ]
+
+    checkout_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(checkout_start, pattern="^checkout:start$")],
+        states={
+            CHK_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, checkout_name)],
+            CHK_PAYMENT: [
+                MessageHandler(filters.PHOTO, checkout_payment_photo),
+                CallbackQueryHandler(checkout_cod, pattern="^checkout:cod$"),
+                CallbackQueryHandler(checkout_credit, pattern="^checkout:credit$"),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    add_prod_conv = ConversationHandler(
+        entry_points=[
+            CallbackQueryHandler(admin_add_start, pattern="^admin:add_prod$"),
+            CallbackQueryHandler(admin_brand_selected, pattern="^admin:add_again"),
+            CallbackQueryHandler(admin_manage_brands, pattern="^admin:manage_brands$"),
+        ],
+        states={
+            ADD_BRAND_CHOICE: [
+                CallbackQueryHandler(admin_add_start, pattern="^admin:add_prod$"),
+                CallbackQueryHandler(admin_brand_selected, pattern="^admin:brand_idx:\\d+$"),
+                CallbackQueryHandler(admin_brand_selected, pattern="^admin:brand:"),
+                CallbackQueryHandler(admin_new_brand_prompt, pattern="^admin:new_brand$"),
+                CallbackQueryHandler(admin_manage_brands, pattern="^admin:manage_brands$"),
+                CallbackQueryHandler(admin_brand_edit_prompt, pattern="^admin:brand_edit:\\d+$"),
+                CallbackQueryHandler(admin_brand_delete_exec, pattern="^admin:brand_del_ok:\\d+$"),
+                CallbackQueryHandler(admin_brand_delete_confirm, pattern="^admin:brand_del:\\d+$"),
+            ],
+            ADD_NEW_BRAND: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_new_brand_save)],
+            EDIT_BRAND_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_brand_edit_save)],
+            ADD_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_name)],
+            ADD_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_price)],
+            ADD_STOCK: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_stock)],
+            ADD_DESC: [MessageHandler(filters.TEXT, admin_add_desc)],
+            ADD_PHOTO: [
+                MessageHandler(filters.PHOTO, admin_add_photo),
+                CommandHandler("skip", admin_skip_photo),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    set_qr_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_qr_start, pattern="^admin:set_qr$")],
+        states={
+            SET_QR: [MessageHandler(filters.PHOTO, admin_set_qr_save)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    set_banner_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_banner_start, pattern="^admin:set_banner$")],
+        states={
+            SET_BANNER: [
+                MessageHandler(filters.PHOTO | filters.VIDEO | filters.ANIMATION, admin_set_banner_save)
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    free_add_conv = ConversationHandler(
+        entry_points=[
+            CallbackQueryHandler(admin_free_add_start, pattern="^admin:free_add$"),
+            CallbackQueryHandler(admin_free_edit_title_start, pattern="^admin:free_edit_title:"),
+            CallbackQueryHandler(admin_free_edit_content_start, pattern="^admin:free_edit_content:"),
+            CallbackQueryHandler(admin_free_add_link_start, pattern="^admin:free_add_link:"),
+            CallbackQueryHandler(admin_free_edit_desc_start, pattern="^admin:free_edit_desc:"),
+            CallbackQueryHandler(admin_free_iedit_val_start, pattern="^admin:free_iedit_val:"),
+            CallbackQueryHandler(admin_free_iedit_note_start, pattern="^admin:free_iedit_note:"),
+            CallbackQueryHandler(admin_free_badd_start, pattern="^admin:free_badd:"),
+        ],
+        states={
+            FREE_TITLE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_add_title),
+                CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
+            ],
+            FREE_DESC: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_add_desc),
+                CallbackQueryHandler(admin_free_add_desc, pattern="^admin:free_skip_desc$"),
+                CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
+            ],
+            FREE_CONTENT: [
+                MessageHandler(
+                    filters.TEXT | filters.VIDEO | filters.Document.ALL | filters.PHOTO | filters.ANIMATION,
+                    admin_free_add_content,
+                ),
+                CallbackQueryHandler(admin_free_more_prompt, pattern="^admin:free_more$"),
+                CallbackQueryHandler(admin_free_save_bundle, pattern="^admin:free_save$"),
+                CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
+            ],
+            FREE_ITEM_INFO: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_item_info_save),
+                CallbackQueryHandler(admin_free_item_info_save, pattern="^admin:free_skip_item_info$"),
+                CallbackQueryHandler(admin_free_back, pattern="^admin:free_menu$"),
+            ],
+            FREE_EDIT_TITLE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_edit_title_save),
+            ],
+            FREE_EDIT_CONTENT: [
+                MessageHandler(
+                    filters.TEXT | filters.VIDEO | filters.Document.ALL | filters.PHOTO | filters.ANIMATION,
+                    admin_free_edit_content_save,
+                ),
+            ],
+            FREE_ADD_LINK: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_add_link_save),
+            ],
+            FREE_EDIT_DESC: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_edit_desc_save),
+            ],
+            FREE_IEDIT_VAL: [
+                MessageHandler(
+                    filters.TEXT | filters.VIDEO | filters.Document.ALL | filters.PHOTO | filters.ANIMATION,
+                    admin_free_iedit_val_save,
+                ),
+            ],
+            FREE_IEDIT_NOTE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_iedit_note_save),
+            ],
+            FREE_BADD_VAL: [
+                MessageHandler(
+                    filters.TEXT | filters.VIDEO | filters.Document.ALL | filters.PHOTO | filters.ANIMATION,
+                    admin_free_badd_val,
+                ),
+            ],
+            FREE_BADD_NOTE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_free_badd_note),
+                CallbackQueryHandler(admin_free_badd_note, pattern="^admin:free_badd_skip$"),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    set_pay_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_pay_start, pattern="^admin:set_pay$")],
+        states={
+            SET_PAY_INFO: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_set_pay_save)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    set_stock_msg_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_stock_msg_start, pattern="^admin:set_stock_msg$")],
+        states={
+            SET_STOCK_MSG: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_set_stock_msg_save)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    set_notice_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_set_notice_start, pattern="^admin:set_notice$")],
+        states={
+            SET_SHOP_NOTICE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_set_notice_save),
+                CallbackQueryHandler(admin_set_notice_save, pattern="^admin:clear_notice$"),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    broadcast_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_broadcast_start, pattern="^admin:broadcast$")],
+        states={
+            BROADCAST_MSG: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND | filters.PHOTO | filters.VIDEO, admin_broadcast_send),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    ar_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_ar_add_start, pattern="^admin:ar_add$")],
+        states={
+            AR_KEYWORDS: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_ar_add_keywords)],
+            AR_REPLY: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_ar_add_reply)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    credit_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(credit_topup_start, pattern="^credit:topup$")],
+        states={
+            TOPUP_AMOUNT: [
+                CallbackQueryHandler(credit_topup_amount, pattern="^credit:amt:"),
+                CallbackQueryHandler(credit_topup_custom_prompt, pattern="^credit:custom$"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, credit_topup_amount),
+            ],
+            TOPUP_PROOF: [
+                MessageHandler(filters.PHOTO | filters.Document.IMAGE, credit_topup_proof),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    tools_conv = ConversationHandler(
+        entry_points=[
+            CallbackQueryHandler(tool_order_start, pattern="^tools:order:"),
+            CallbackQueryHandler(admin_tool_add_start, pattern="^admin:tool_add$"),
+            CallbackQueryHandler(admin_tool_ef_start, pattern="^admin:tool_ef:"),
+        ],
+        states={
+            TOOL_ORDER_QTY: [
+                CallbackQueryHandler(tool_order_qty_action, pattern="^tools:qty_"),
+            ],
+            TOOL_ORDER_NOTE: [MessageHandler(filters.TEXT & ~filters.COMMAND, tool_order_note)],
+            TOOL_ORDER_PROOF: [
+                MessageHandler(filters.PHOTO, tool_order_proof),
+                CallbackQueryHandler(tool_order_pay_credit, pattern="^tools:pay_credit$"),
+            ],
+            TOOL_ADD_TYPE: [CallbackQueryHandler(admin_tool_add_type, pattern="^admin:tool_type:")],
+            TOOL_ADD_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_tool_add_name)],
+            TOOL_ADD_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_tool_add_price)],
+            TOOL_ADD_STOCK: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_tool_add_stock)],
+            TOOL_ADD_DUR: [MessageHandler(filters.TEXT, admin_tool_add_dur)],
+            TOOL_ADD_DESC: [MessageHandler(filters.TEXT, admin_tool_add_desc)],
+            TOOL_ADD_PHOTO: [
+                MessageHandler(filters.PHOTO, admin_tool_add_photo),
+                CommandHandler("skip", admin_tool_skip_photo),
+            ],
+            TOOL_EDIT_TEXT: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_tool_ef_save_text)],
+            TOOL_EDIT_PHOTO: [MessageHandler(filters.PHOTO, admin_tool_ef_save_photo)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    reseller_conv = ConversationHandler(
+        entry_points=[
+            CallbackQueryHandler(admin_reseller_disc_start, pattern="^admin:reseller_disc:"),
+            CallbackQueryHandler(admin_camstore_import_start, pattern="^admin:cs_imp:"),
+            CallbackQueryHandler(admin_camstore_search_start, pattern="^admin:cs_search$"),
+            CallbackQueryHandler(admin_add_credit_start, pattern="^admin:add_credit$"),
+            CallbackQueryHandler(admin_credit_mode_start, pattern="^admin:ac_mode:"),
+        ],
+        states={
+            RESELLER_SET_DISC: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_reseller_disc_save)],
+            CAMSTORE_IMPORT_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_import_save)],
+            CAMSTORE_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_search_run)],
+            ADMIN_CREDIT_UID: [
+                CallbackQueryHandler(admin_add_credit_uid, pattern="^admin:ac_uid:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_credit_uid),
+            ],
+            ADMIN_CREDIT_AMT: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_credit_amt)],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    edit_stock_conv = ConversationHandler(
+        entry_points=[
+            CallbackQueryHandler(admin_edit_field_start, pattern="^admin:edit_field:"),
+            CallbackQueryHandler(admin_edit_field_start, pattern="^admin:edit_stock:"),
+        ],
+        states={
+            EDIT_PROD_TEXT: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_edit_field_save_text),
+                CallbackQueryHandler(admin_edit_back_to_prod, pattern="^admin:prod_detail:\\d+$"),
+            ],
+            EDIT_PROD_PHOTO: [
+                MessageHandler(filters.PHOTO, admin_edit_field_save_photo),
+                CallbackQueryHandler(admin_edit_back_to_prod, pattern="^admin:prod_detail:\\d+$"),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+
+    app.add_handler(CommandHandler("start", start_cmd))
+    app.add_handler(CommandHandler("contact", contact_cmd))
+    app.add_handler(CommandHandler("myid", myid_cmd))
+    app.add_handler(CommandHandler("admin", admin_cmd))
+    app.add_handler(checkout_conv)
+    app.add_handler(add_prod_conv)
+    app.add_handler(set_qr_conv)
+    app.add_handler(set_banner_conv)
+    app.add_handler(free_add_conv)
+    app.add_handler(set_pay_conv)
+    app.add_handler(set_stock_msg_conv)
+    app.add_handler(set_notice_conv)
+    app.add_handler(broadcast_conv)
+    app.add_handler(ar_conv)
+    app.add_handler(credit_conv)
+    app.add_handler(tools_conv)
+    app.add_handler(reseller_conv)
+    app.add_handler(edit_stock_conv)
+    app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
+    app.add_handler(CallbackQueryHandler(callback_router))
+    app.add_error_handler(error_handler)
+
+    start_health_server()
+    logger.info("🤖 %s bot is running...", SHOP_NAME)
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()
