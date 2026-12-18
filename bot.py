@@ -703,6 +703,53 @@ async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     return CHK_PAYMENT
 
 
+async def _deliver_camstore_items(
+    bot: object, user_id: int, order_id: int, items: list[dict]
+) -> None:
+    if not CAMSTORE_API_KEY:
+        return
+    delivered_blocks: list[str] = []
+    errors: list[str] = []
+    for it in items:
+        prod_id = it.get("product_id")
+        cs_pid = db.get_setting(f"camstore_map:{prod_id}")
+        if not cs_pid:
+            continue
+        qty = int(it.get("quantity", 1))
+        cs_res = await asyncio.to_thread(_camstore_buy, cs_pid, qty)
+        logger.info("CamStore buy order #%s pid=%s cs_pid=%s -> %s", order_id, prod_id, cs_pid, cs_res)
+        if cs_res and cs_res.get("ok") and cs_res.get("delivered_data"):
+            delivered_blocks.append(
+                f"📦 <b>{it.get('name') or it.get('product_name', 'Item')}</b>:\n<code>{cs_res['delivered_data']}</code>"
+            )
+        else:
+            err = (cs_res or {}).get("error") or str(cs_res) or "Unknown error"
+            errors.append(f"{it.get('name') or it.get('product_name', prod_id)}: {err}")
+
+    if delivered_blocks:
+        try:
+            await bot.send_message(  # type: ignore[attr-defined]
+                chat_id=user_id,
+                text="🎁 <b>ទិន្នន័យទំនិញស្វ័យប្រវត្តិ៖</b>\n\n" + "\n\n".join(delivered_blocks),
+                parse_mode="HTML",
+            )
+        except Exception as exc:
+            logger.warning("Failed to send CamStore delivery to user %s: %s", user_id, exc)
+    if errors:
+        for admin_id in ADMIN_IDS:
+            try:
+                await bot.send_message(  # type: ignore[attr-defined]
+                    chat_id=admin_id,
+                    text=(
+                        f"⚠️ <b>CamStore KH មិនអាចទិញស្វ័យប្រវត្តិសម្រាប់ #{order_id}</b>\n"
+                        + "\n".join(f"• {e}" for e in errors)
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+
+
 async def finalize_order(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -733,25 +780,7 @@ async def finalize_order(
 
     if paid_by_credit:
         db.update_order_status(order_id, "confirmed")
-        if CAMSTORE_API_KEY:
-            delivered_blocks: list[str] = []
-            for it in items:
-                cs_pid = db.get_setting(f"camstore_map:{it['product_id']}")
-                if cs_pid:
-                    cs_res = await asyncio.to_thread(_camstore_buy, cs_pid, int(it["quantity"]))
-                    if cs_res and cs_res.get("ok") and cs_res.get("delivered_data"):
-                        delivered_blocks.append(
-                            f"📦 <b>{it['name']}</b>:\n<code>{cs_res['delivered_data']}</code>"
-                        )
-            if delivered_blocks:
-                try:
-                    await context.bot.send_message(
-                        chat_id=user.id,
-                        text="🎁 <b>ទិន្នន័យទំនិញស្វ័យប្រវត្តិ៖</b>\n\n" + "\n\n".join(delivered_blocks),
-                        parse_mode="HTML",
-                    )
-                except Exception:
-                    pass
+        await _deliver_camstore_items(context.bot, user.id, order_id, items)
 
     item_lines = "\n".join(
         f"  • {i['name']} x{i['quantity']} = {fmt_price(i['price'] * i['quantity'])}"
@@ -4610,6 +4639,10 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     )
                 except Exception as exc:
                     logger.warning("Failed to notify customer %s: %s", order["user_id"], exc)
+                if new_status == "confirmed" and order.get("payment_proof_file_id"):
+                    await _deliver_camstore_items(
+                        context.bot, int(order["user_id"]), ord_id, order.get("items", [])
+                    )
             if query.message and not query.message.photo:
                 await show_admin_orders(update, context)
 
