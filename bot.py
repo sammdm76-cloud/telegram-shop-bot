@@ -430,6 +430,9 @@ async def show_products_in_category(
     update: Update, context: ContextTypes.DEFAULT_TYPE, category: str
 ) -> None:
     products = db.get_products_by_category(category)
+    if products:
+        await _sync_camstore_stock_for_products(products)
+        products = db.get_products_by_category(category)
     if not products:
         kb = InlineKeyboardMarkup(
             [[InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")]]
@@ -471,6 +474,8 @@ async def show_product_detail(
     if not p or not p["is_active"]:
         await send_or_edit(update, "រកមិនឃើញទំនិញនេះទេ។")
         return
+    await _sync_camstore_stock_for_products([p])
+    p = db.get_product(product_id) or p
 
     text = (
         f"🏷️ <b>{p['name']}</b>\n"
@@ -703,13 +708,52 @@ async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     return CHK_PAYMENT
 
 
+_CS_STOCK_CACHE: dict[str, object] = {"ts": 0.0, "map": {}}
+
+
+async def _sync_camstore_stock_for_products(products: list[dict], force: bool = False) -> None:
+    if not CAMSTORE_API_KEY or not products:
+        return
+    mapped = []
+    for p in products:
+        pid = p.get("id") or p.get("product_id")
+        if pid is None:
+            continue
+        cs_pid = db.get_setting(f"camstore_map:{pid}")
+        if cs_pid:
+            mapped.append((int(pid), str(cs_pid), int(p.get("stock", 0))))
+    if not mapped:
+        return
+
+    now = time.time()
+    stock_map: dict[str, int] = _CS_STOCK_CACHE.get("map", {})  # type: ignore[assignment]
+    if force or (now - float(_CS_STOCK_CACHE.get("ts", 0.0)) > 20.0):
+        res = await asyncio.to_thread(_camstore_get, "/api/v1/products")
+        if res and res.get("ok"):
+            stock_map = {
+                str(cp.get("product_id")): int(cp.get("stock", 0))
+                for cp in res.get("products", [])
+            }
+            _CS_STOCK_CACHE["map"] = stock_map
+            _CS_STOCK_CACHE["ts"] = now
+
+    for local_pid, cs_pid, cur_stock in mapped:
+        if cs_pid in stock_map and stock_map[cs_pid] != cur_stock:
+            db.update_product_stock(local_pid, stock_map[cs_pid])
+
+
 async def _deliver_camstore_items(
-    bot: object, user_id: int, order_id: int, items: list[dict]
+    bot: object,
+    user_id: int,
+    order_id: int,
+    items: list[dict],
+    refund_on_fail: bool = False,
 ) -> None:
     if not CAMSTORE_API_KEY:
         return
     delivered_blocks: list[str] = []
     errors: list[str] = []
+    refund_total = 0.0
     for it in items:
         prod_id = it.get("product_id")
         cs_pid = db.get_setting(f"camstore_map:{prod_id}")
@@ -725,6 +769,28 @@ async def _deliver_camstore_items(
         else:
             err = (cs_res or {}).get("error") or str(cs_res) or "Unknown error"
             errors.append(f"{it.get('name') or it.get('product_name', prod_id)}: {err}")
+            if "stock" in err.lower() or "out" in err.lower():
+                db.update_product_stock(int(prod_id), 0)
+                _CS_STOCK_CACHE["ts"] = 0.0
+            if refund_on_fail:
+                unit_p = float(it.get("price") or it.get("unit_price") or 0.0)
+                refund_total += unit_p * qty
+
+    if refund_total > 0:
+        new_bal = db.add_user_credit(user_id, refund_total)
+        db.update_order_status(order_id, "cancelled")
+        try:
+            await bot.send_message(  # type: ignore[attr-defined]
+                chat_id=user_id,
+                text=(
+                    f"⚠️ <b>សូមអភ័យទោស! ទំនិញ #{order_id} អស់ស្តុកនៅប្រព័ន្ធមេហើយ</b>\n\n"
+                    f"💰 ប្រព័ន្ធបានបង្វិលទឹកប្រាក់ <b>{fmt_price(refund_total)}</b> ចូល Credit របស់អ្នកវិញហើយ!\n"
+                    f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+                ),
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
 
     if delivered_blocks:
         try:
@@ -780,7 +846,9 @@ async def finalize_order(
 
     if paid_by_credit:
         db.update_order_status(order_id, "confirmed")
-        await _deliver_camstore_items(context.bot, user.id, order_id, items)
+        await _deliver_camstore_items(
+            context.bot, user.id, order_id, items, refund_on_fail=True
+        )
 
     item_lines = "\n".join(
         f"  • {i['name']} x{i['quantity']} = {fmt_price(i['price'] * i['quantity'])}"
@@ -867,6 +935,16 @@ async def checkout_credit(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await query.answer()
         await show_cart(update, context)
         return ConversationHandler.END
+    await _sync_camstore_stock_for_products(cart, force=True)
+    cart = db.get_cart(user_id)
+    for item in cart:
+        if item["stock"] <= 0 or item["quantity"] > item["stock"]:
+            await query.answer(
+                get_stock_limit_msg({"name": item["name"], "stock": item["stock"]}),
+                show_alert=True,
+            )
+            await show_cart(update, context)
+            return ConversationHandler.END
     total = sum(i["subtotal"] for i in cart)
     if not db.deduct_user_credit(user_id, total):
         await query.answer("⚠️ ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!", show_alert=True)
