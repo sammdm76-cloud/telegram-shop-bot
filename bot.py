@@ -102,7 +102,7 @@ TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
     TOOL_ORDER_QTY,
 ) = range(50, 62)
 RESELLER_SET_DISC = 62
-CAMSTORE_IMPORT_PRICE = 63
+CAMSTORE_IMPORT_PRICE, CAMSTORE_SEARCH = range(63, 65)
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -1829,7 +1829,22 @@ def _camstore_buy(product_id: str, quantity: int = 1) -> dict | None:
         return None
 
 
-async def show_admin_camstore_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+def _get_camstore_imported_map() -> dict[str, int]:
+    """Return {camstore_product_id: local_product_id} for active imported products."""
+    mapping: dict[str, int] = {}
+    for lp in db.get_all_products(active_only=True):
+        cs_pid = db.get_setting(f"camstore_map:{lp['id']}")
+        if cs_pid:
+            mapping[str(cs_pid)] = int(lp["id"])
+    return mapping
+
+
+async def show_admin_camstore_menu(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    page: int = 0,
+    query_str: str | None = None,
+) -> None:
     if not CAMSTORE_API_KEY:
         await send_or_edit(
             update,
@@ -1845,31 +1860,95 @@ async def show_admin_camstore_menu(update: Update, context: ContextTypes.DEFAULT
         )
         return
 
-    prof = await asyncio.to_thread(_camstore_get, "/api/v1/profile")
-    prod_res = await asyncio.to_thread(_camstore_get, "/api/v1/products")
-    bal_txt = fmt_price(float(prof["balance"])) if prof and prof.get("ok") else "N/A"
-    products = prod_res.get("products", []) if prod_res and prod_res.get("ok") else []
-    context.user_data["camstore_products"] = products
+    if query_str is not None:
+        context.user_data["cs_search"] = query_str
+    active_search = (context.user_data.get("cs_search") or "").strip()
 
-    rows = []
-    for idx, p in enumerate(products[:20]):
+    products = context.user_data.get("camstore_products") if (page > 0 or active_search) else None
+    bal_txt = context.user_data.get("cs_bal_txt", "N/A")
+    if products is None:
+        prof = await asyncio.to_thread(_camstore_get, "/api/v1/profile")
+        prod_res = await asyncio.to_thread(_camstore_get, "/api/v1/products")
+        bal_txt = fmt_price(float(prof["balance"])) if prof and prof.get("ok") else "N/A"
+        products = prod_res.get("products", []) if prod_res and prod_res.get("ok") else []
+        context.user_data["camstore_products"] = products
+        context.user_data["cs_bal_txt"] = bal_txt
+
+    imported_map = _get_camstore_imported_map()
+    filtered = [
+        (idx, p)
+        for idx, p in enumerate(products)
+        if not active_search or active_search.lower() in str(p.get("name", "")).lower()
+    ]
+
+    per_page = 10
+    total_pages = max(1, (len(filtered) + per_page - 1) // per_page)
+    page = max(0, min(page, total_pages - 1))
+    chunk = filtered[page * per_page : (page + 1) * per_page]
+
+    rows = [
+        [
+            InlineKeyboardButton("🔍 ស្វែងរកទំនិញ", callback_data="admin:cs_search", style="primary"),
+            InlineKeyboardButton("🔄 Refresh", callback_data="admin:cs_refresh", style="primary"),
+        ]
+    ]
+    if active_search:
+        rows.append(
+            [InlineKeyboardButton(f"✖️ លុបពាក្យស្វែងរក ({active_search})", callback_data="admin:cs_clear_search", style="danger")]
+        )
+
+    for idx, p in chunk:
+        cs_id = str(p.get("product_id", ""))
+        is_imp = cs_id in imported_map
+        icon = "✅" if is_imp else "📥"
+        style = "success" if is_imp else "primary"
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"📥 {p['name']} • ${p['price']} (ស្តុក: {p['stock']})",
+                    f"{icon} {p['name']} • ${p['price']} (ស្តុក: {p['stock']})",
                     callback_data=f"admin:cs_imp:{idx}",
-                    style="primary",
+                    style=style,
                 )
             ]
         )
+
+    nav_row = []
+    if page > 0:
+        nav_row.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"admin:cs_page:{page - 1}"))
+    if page + 1 < total_pages:
+        nav_row.append(InlineKeyboardButton("➡️ បន្ទាប់", callback_data=f"admin:cs_page:{page + 1}"))
+    if nav_row:
+        rows.append(nav_row)
+
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     await send_or_edit(
         update,
-        f"🌐 <b>CamStore KH Supplier</b>\n"
-        f"💰 សមតុល្យ CamStore របស់អ្នក៖ <b>{bal_txt}</b>\n\n"
-        "ចុចលើទំនិញណាមួយដើម្បីនាំចូលមកលក់ក្នុងហាងរបស់អ្នក៖",
+        f"🌐 <b>CamStore KH Supplier</b> (ទំព័រ {page + 1}/{total_pages})\n"
+        f"💰 សមតុល្យ CamStore៖ <b>{bal_txt}</b> | ✅ = កំពុងលក់ក្នុងហាង\n\n"
+        "សូមជ្រើសរើស <b>តែទំនិញណាដែលអ្នកចង់យកមកលក់</b> ប៉ុណ្ណោះ៖",
         reply_markup=InlineKeyboardMarkup(rows),
     )
+
+
+async def admin_camstore_search_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    await send_or_edit(
+        update,
+        "🔍 <b>ស្វែងរកទំនិញក្នុង CamStore KH</b>\n\n"
+        "សូមវាយបញ្ចូលឈ្មោះទំនិញដែលអ្នកចង់រក (ឧ. <code>ChatGPT</code>, <code>Canva</code>, <code>CapCut</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:camstore_menu")]]
+        ),
+    )
+    return CAMSTORE_SEARCH
+
+
+async def admin_camstore_search_run(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    q = (update.message.text or "").strip()
+    await show_admin_camstore_menu(update, context, page=0, query_str=q)
+    return ConversationHandler.END
 
 
 async def admin_camstore_import_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -1884,15 +1963,21 @@ async def admin_camstore_import_start(update: Update, context: ContextTypes.DEFA
         return ConversationHandler.END
     p = prods[idx]
     context.user_data["cs_import_prod"] = p
+    imported_map = _get_camstore_imported_map()
+    local_pid = imported_map.get(str(p.get("product_id", "")))
+    btn_rows = []
+    if local_pid:
+        btn_rows.append(
+            [InlineKeyboardButton("🗑️ ដកទំនិញនេះចេញពីហាង", callback_data=f"admin:cs_del:{local_pid}", style="danger")]
+        )
+    btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:camstore_menu")])
     await send_or_edit(
         update,
         f"📥 <b>នាំចូល៖ {p['name']}</b>\n"
         f"💵 តម្លៃដើម CamStore៖ <b>${p['price']}</b>\n"
         f"📦 ស្តុក CamStore៖ <b>{p['stock']}</b>\n\n"
         "សូមវាយបញ្ចូល <b>តម្លៃលក់ក្នុងហាងរបស់អ្នក</b> (ឧ. <code>5</code>)៖",
-        reply_markup=InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:camstore_menu")]]
-        ),
+        reply_markup=InlineKeyboardMarkup(btn_rows),
     )
     return CAMSTORE_IMPORT_PRICE
 
@@ -4372,6 +4457,20 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await show_admin_resellers(update, context)
         elif data == "admin:camstore_menu":
             await show_admin_camstore_menu(update, context)
+        elif data == "admin:cs_refresh":
+            context.user_data.pop("camstore_products", None)
+            await show_admin_camstore_menu(update, context, page=0)
+        elif data == "admin:cs_clear_search":
+            context.user_data.pop("cs_search", None)
+            await show_admin_camstore_menu(update, context, page=0)
+        elif data.startswith("admin:cs_page:"):
+            pg = int(data.split("admin:cs_page:", 1)[1])
+            await show_admin_camstore_menu(update, context, page=pg)
+        elif data.startswith("admin:cs_del:"):
+            lpid = int(data.split("admin:cs_del:", 1)[1])
+            db.delete_product(lpid)
+            await query.answer("🗑️ បានដកទំនិញចេញពីហាង!", show_alert=False)
+            await show_admin_camstore_menu(update, context, page=0)
         elif data.startswith("admin:reseller_detail:"):
             uid = int(data.split("admin:reseller_detail:", 1)[1])
             await show_admin_reseller_detail(update, context, uid)
@@ -5106,10 +5205,12 @@ def main() -> None:
         entry_points=[
             CallbackQueryHandler(admin_reseller_disc_start, pattern="^admin:reseller_disc:"),
             CallbackQueryHandler(admin_camstore_import_start, pattern="^admin:cs_imp:"),
+            CallbackQueryHandler(admin_camstore_search_start, pattern="^admin:cs_search$"),
         ],
         states={
             RESELLER_SET_DISC: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_reseller_disc_save)],
             CAMSTORE_IMPORT_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_import_save)],
+            CAMSTORE_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_search_run)],
         },
         fallbacks=common_fallbacks,
         allow_reentry=True,
