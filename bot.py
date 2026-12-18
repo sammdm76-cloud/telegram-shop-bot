@@ -1202,12 +1202,14 @@ async def credit_topup_amount(update: Update, context: ContextTypes.DEFAULT_TYPE
             caption=(
                 f"💳 <b>ស្កេន Bakong KHQR ដើម្បីដាក់ប្រាក់ {fmt_price(amount)}</b>\n\n"
                 "⏳ បន្ទាប់ពីស្កេនបង់ប្រាក់រួច Credit នឹងចូលគណនីដោយស្វ័យប្រវត្តិក្នុង ៥ វិនាទី "
-                "<i>(ឬចុច 🔄 ពិនិត្យការទូទាត់)</i>"
+                "<i>(ឬចុច 🔄 ពិនិត្យការទូទាត់ ឬផ្ញើ Screenshot មកទីនេះ)</i>"
             ),
             reply_markup=kb,
             parse_mode="HTML",
         )
         _LAST_BOT_MSG[chat.id] = sent.message_id
+        context.user_data["topup_amount"] = amount
+        context.user_data["topup_khqr_md5"] = md5
         context.application.bot_data.setdefault("khqr_pending", {})[md5] = {
             "user_id": user.id,
             "username": user.username,
@@ -1218,7 +1220,7 @@ async def credit_topup_amount(update: Update, context: ContextTypes.DEFAULT_TYPE
             "done": False,
         }
         context.application.create_task(_poll_bakong_topup(context.application, md5))
-        return ConversationHandler.END
+        return TOPUP_PROOF
 
     context.user_data["topup_amount"] = amount
     pay_info = get_payment_info()
@@ -2351,12 +2353,23 @@ async def admin_add_credit_amt(update: Update, context: ContextTypes.DEFAULT_TYP
 async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     user = update.effective_user
     amount = float(context.user_data.pop("topup_amount", 0.0))
-    if amount <= 0 or not update.message or not update.message.photo:
+    khqr_md5 = context.user_data.pop("topup_khqr_md5", None)
+    if amount <= 0 or not update.message:
         return ConversationHandler.END
 
-    photo = update.message.photo[-1]
-    proof_id = photo.file_id
-    proof_uid = photo.file_unique_id
+    is_doc = False
+    if update.message.photo:
+        photo = update.message.photo[-1]
+        proof_id = photo.file_id
+        proof_uid = photo.file_unique_id
+    elif update.message.document and (update.message.document.mime_type or "").startswith("image/"):
+        is_doc = True
+        doc = update.message.document
+        proof_id = doc.file_id
+        proof_uid = doc.file_unique_id
+    else:
+        return ConversationHandler.END
+
     if hasattr(db, "is_proof_used") and db.is_proof_used(proof_uid):
         await update.message.reply_text(
             "🚫 <b>រូបភាពវិក្កយបត្រនេះត្រូវបានប្រើប្រាស់រួចហើយ!</b>\n"
@@ -2380,6 +2393,10 @@ async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return ConversationHandler.END
     if hasattr(db, "mark_proof_used"):
         db.mark_proof_used(proof_uid, user.id)
+    if khqr_md5:
+        pending = context.application.bot_data.get("khqr_pending", {})
+        if khqr_md5 in pending:
+            pending[khqr_md5]["done"] = True
     topup_id = db.create_topup(
         user_id=user.id,
         username=user.username,
@@ -2418,13 +2435,22 @@ async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE)
     )
     for admin_id in ADMIN_IDS:
         try:
-            await context.bot.send_photo(
-                chat_id=admin_id,
-                photo=proof_id,
-                caption=admin_caption,
-                reply_markup=admin_kb,
-                parse_mode="HTML",
-            )
+            if is_doc:
+                await context.bot.send_document(
+                    chat_id=admin_id,
+                    document=proof_id,
+                    caption=admin_caption,
+                    reply_markup=admin_kb,
+                    parse_mode="HTML",
+                )
+            else:
+                await context.bot.send_photo(
+                    chat_id=admin_id,
+                    photo=proof_id,
+                    caption=admin_caption,
+                    reply_markup=admin_kb,
+                    parse_mode="HTML",
+                )
         except Exception as exc:
             logger.warning("Failed to notify admin %s for topup: %s", admin_id, exc)
     return ConversationHandler.END
@@ -5595,7 +5621,7 @@ def main() -> None:
                 MessageHandler(filters.TEXT & ~filters.COMMAND, credit_topup_amount),
             ],
             TOPUP_PROOF: [
-                MessageHandler(filters.PHOTO, credit_topup_proof),
+                MessageHandler(filters.PHOTO | filters.Document.IMAGE, credit_topup_proof),
             ],
         },
         fallbacks=common_fallbacks,
