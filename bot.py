@@ -933,15 +933,19 @@ def _create_bakong_qr(amount: float, bill_number: str) -> tuple[bytes, str] | No
     try:
         from bakong_khqr import KHQR
 
+        def _ascii(s: str, fallback: str, limit: int) -> str:
+            cleaned = re.sub(r"[^\x20-\x7E]", "", s or "").strip()
+            return (cleaned or fallback)[:limit]
+
         khqr = KHQR(BAKONG_TOKEN)
         qr_res = khqr.create_qr(
             bank_account=BAKONG_ACCOUNT,
-            merchant_name=BAKONG_MERCHANT_NAME[:25],
-            merchant_city=BAKONG_MERCHANT_CITY[:15],
+            merchant_name=_ascii(BAKONG_MERCHANT_NAME, "Shop", 25),
+            merchant_city=_ascii(BAKONG_MERCHANT_CITY, "Phnom Penh", 15),
             amount=round(amount, 2),
             currency="USD",
-            store_label=SHOP_NAME[:25],
-            bill_number=bill_number[:25],
+            store_label=_ascii(SHOP_NAME, "Shop", 25),
+            bill_number=_ascii(bill_number, "INV", 25),
         )
         if isinstance(qr_res, dict):
             qr_str = qr_res.get("data", {}).get("qr", "")
@@ -976,6 +980,7 @@ def _check_bakong_paid(md5: str) -> bool:
 
         khqr = KHQR(BAKONG_TOKEN)
         status = khqr.check_payment(md5)
+        logger.info("Bakong check_payment %s -> %s", md5, status)
         if isinstance(status, dict):
             return str(status.get("status", "")).upper() == "PAID" or status.get("responseCode") == 0
         return str(status).upper() == "PAID"
