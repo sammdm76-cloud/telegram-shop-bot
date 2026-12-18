@@ -437,16 +437,20 @@ async def show_products_in_category(
         await send_or_edit(update, "មិនមានទំនិញក្នុងប្រភេទនេះទេ។", reply_markup=kb)
         return
 
+    labels = [
+        f"{p['name']} • {fmt_price(p['price'])}{'' if p['stock'] > 0 else ' (អស់)'}"
+        for p in products
+    ]
+    per_row = 1 if any(len(lbl) > 18 for lbl in labels) else 2
     rows = []
-    for i in range(0, len(products), 2):
-        pair = products[i : i + 2]
+    for i in range(0, len(products), per_row):
+        chunk = products[i : i + per_row]
         row = []
-        for p in pair:
-            stock_txt = "" if p["stock"] > 0 else " (អស់)"
+        for j, p in enumerate(chunk):
             btn_style = "success" if p["stock"] > 0 else "danger"
             row.append(
                 InlineKeyboardButton(
-                    f"{p['name']} • {fmt_price(p['price'])}{stock_txt}",
+                    labels[i + j],
                     callback_data=f"shop:prod:{p['id']}",
                     style=btn_style,
                 )
