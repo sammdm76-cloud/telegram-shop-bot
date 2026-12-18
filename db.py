@@ -748,6 +748,15 @@ def get_all_user_ids(db_path: Path = DB_PATH) -> list[int]:
         return [int(r[0]) for r in rows]
 
 
+def get_recent_users(limit: int = 15, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT user_id, first_name, credit_balance, last_seen FROM bot_users ORDER BY last_seen DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 def get_auto_replies(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
     with get_conn(db_path) as conn:
         rows = conn.execute("SELECT * FROM auto_replies ORDER BY id").fetchall()

@@ -103,6 +103,7 @@ TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
 ) = range(50, 62)
 RESELLER_SET_DISC = 62
 CAMSTORE_IMPORT_PRICE, CAMSTORE_SEARCH = range(63, 65)
+ADMIN_CREDIT_UID, ADMIN_CREDIT_AMT = range(65, 67)
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -2170,6 +2171,96 @@ async def admin_camstore_import_save(update: Update, context: ContextTypes.DEFAU
     return ConversationHandler.END
 
 
+async def admin_add_credit_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    users = db.get_recent_users(12) if hasattr(db, "get_recent_users") else []
+    rows = []
+    for u in users:
+        nm = u.get("first_name") or str(u["user_id"])
+        bal = float(u.get("credit_balance", 0))
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"👤 {nm} ({u['user_id']}) • {fmt_price(bal)}",
+                    callback_data=f"admin:ac_uid:{u['user_id']}",
+                    style="primary",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    await send_or_edit(
+        update,
+        "➕ <b>បន្ថែម Credit ឲ្យភ្ញៀវដោយផ្ទាល់</b>\n\n"
+        "សូមចុចលើឈ្មោះភ្ញៀវខាងក្រោម ឬ <b>វាយបញ្ចូល Telegram User ID</b> របស់ភ្ញៀវ៖",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+    return ADMIN_CREDIT_UID
+
+
+async def admin_add_credit_uid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if update.callback_query:
+        await update.callback_query.answer()
+        uid = int(update.callback_query.data.split("admin:ac_uid:", 1)[1])
+    else:
+        raw = (update.message.text or "").strip()
+        if not raw.isdigit():
+            await update.message.reply_text("⚠️ សូមវាយបញ្ចូល Telegram User ID ជាលេខ៖")
+            return ADMIN_CREDIT_UID
+        uid = int(raw)
+
+    context.user_data["admin_credit_uid"] = uid
+    bal = db.get_user_credit(uid)
+    msg = (
+        f"👤 User ID៖ <code>{uid}</code>\n"
+        f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(bal)}</b>\n\n"
+        "សូមវាយបញ្ចូល <b>ចំនួនទឹកប្រាក់ដែលចង់បន្ថែម</b> (ឧ. <code>10</code> ឬ <code>25.5</code>)៖"
+    )
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger")]])
+    if update.callback_query:
+        await send_or_edit(update, msg, reply_markup=kb)
+    else:
+        await update.message.reply_text(msg, reply_markup=kb, parse_mode="HTML")
+    return ADMIN_CREDIT_AMT
+
+
+async def admin_add_credit_amt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = context.user_data.get("admin_credit_uid")
+    if not uid:
+        return ConversationHandler.END
+    try:
+        amt = float((update.message.text or "").strip().replace("$", ""))
+        if amt <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលចំនួនទឹកប្រាក់ជាលេខវិជ្ជមាន (ឧ. 10)៖")
+        return ADMIN_CREDIT_AMT
+
+    new_bal = db.add_user_credit(uid, amt)
+    context.user_data.pop("admin_credit_uid", None)
+    await update.message.reply_text(
+        f"✅ បានបន្ថែម <b>{fmt_price(amt)}</b> ជូន User ID <code>{uid}</code>!\n"
+        f"🪙 Credit ថ្មី៖ <b>{fmt_price(new_bal)}</b>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]
+        ),
+        parse_mode="HTML",
+    )
+    try:
+        await context.bot.send_message(
+            chat_id=uid,
+            text=(
+                f"🎉 <b>Admin បានបន្ថែមទឹកប្រាក់ {fmt_price(amt)} ចូលគណនីរបស់អ្នក!</b>\n\n"
+                f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+            ),
+            parse_mode="HTML",
+        )
+    except Exception:
+        pass
+    return ConversationHandler.END
+
+
 async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     user = update.effective_user
     amount = float(context.user_data.pop("topup_amount", 0.0))
@@ -2272,6 +2363,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("🔑 គ្រប់គ្រង Reseller API", callback_data="admin:resellers", style="primary"),
             ],
             [InlineKeyboardButton("🌐 នាំចូលទំនិញ CamStore KH", callback_data="admin:camstore_menu", style="success")],
+            [InlineKeyboardButton("➕ បន្ថែម Credit ឲ្យភ្ញៀវ", callback_data="admin:add_credit", style="success")],
             [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
@@ -5364,11 +5456,17 @@ def main() -> None:
             CallbackQueryHandler(admin_reseller_disc_start, pattern="^admin:reseller_disc:"),
             CallbackQueryHandler(admin_camstore_import_start, pattern="^admin:cs_imp:"),
             CallbackQueryHandler(admin_camstore_search_start, pattern="^admin:cs_search$"),
+            CallbackQueryHandler(admin_add_credit_start, pattern="^admin:add_credit$"),
         ],
         states={
             RESELLER_SET_DISC: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_reseller_disc_save)],
             CAMSTORE_IMPORT_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_import_save)],
             CAMSTORE_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_search_run)],
+            ADMIN_CREDIT_UID: [
+                CallbackQueryHandler(admin_add_credit_uid, pattern="^admin:ac_uid:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_credit_uid),
+            ],
+            ADMIN_CREDIT_AMT: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_add_credit_amt)],
         },
         fallbacks=common_fallbacks,
         allow_reentry=True,
