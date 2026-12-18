@@ -1,8 +1,6 @@
 """Telegram Mini Shop Bot (Khmer UI) with Customer Cart, Checkout, and Admin Panel."""
 
 import asyncio
-import hashlib
-import hmac
 import io
 import json
 import logging
@@ -28,14 +26,12 @@ from telegram import (
 from telegram.error import BadRequest, TimedOut
 from telegram.ext import (
     Application,
-    ApplicationHandlerStop,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     ConversationHandler,
     Defaults,
     MessageHandler,
-    TypeHandler,
     filters,
 )
 
@@ -56,9 +52,6 @@ BAKONG_MERCHANT_NAME = os.getenv("BAKONG_MERCHANT_NAME", SHOP_NAME).strip() or "
 BAKONG_MERCHANT_CITY = os.getenv("BAKONG_MERCHANT_CITY", "Phnom Penh").strip() or "Phnom Penh"
 CAMSTORE_API_KEY = os.getenv("CAMSTORE_API_KEY", "").strip()
 CAMSTORE_BASE_URL = os.getenv("CAMSTORE_BASE_URL", "https://camstorekh.com").strip().rstrip("/")
-BOT_LOCKED_ENV = os.getenv("BOT_LOCKED", "").strip() == "1"
-ADMIN_PIN_ENV = os.getenv("ADMIN_PIN", "").strip()
-SECURITY_ALERT_CHAT_ID = os.getenv("SECURITY_ALERT_CHAT_ID", "").strip()
 
 ADMIN_IDS: set[int] = set()
 for raw_id in os.getenv("ADMIN_IDS", "").split(","):
@@ -135,417 +128,6 @@ STATUS_LABELS = {
 
 def is_admin(user_id: int) -> bool:
     return user_id in ADMIN_IDS
-
-
-# ---------------------------------------------------------------------------
-# High-Security Protection System (Lockdown, Admin PIN 2FA, Anti-Flood, Alerts)
-# ---------------------------------------------------------------------------
-
-_ADMIN_UNLOCKED_UNTIL: dict[int, float] = {}
-_PIN_FAIL_COUNT: dict[int, int] = {}
-_PIN_LOCKOUT_UNTIL: dict[int, float] = {}
-_SEC_ALERT_LAST: dict[tuple[int, str], float] = {}
-_FLOOD_TIMESTAMPS: dict[int, list[float]] = {}
-_FLOOD_BLOCKED_UNTIL: dict[int, float] = {}
-
-
-def _hash_pin(pin: str) -> str:
-    return hashlib.sha256(f"tgshop_sec:{pin}".encode("utf-8")).hexdigest()
-
-
-def get_admin_pin_hash() -> str:
-    if ADMIN_PIN_ENV:
-        return _hash_pin(ADMIN_PIN_ENV)
-    return db.get_setting("admin_pin_hash", "") or ""
-
-
-def has_admin_pin() -> bool:
-    return bool(get_admin_pin_hash())
-
-
-def verify_admin_pin(pin: str) -> bool:
-    expected = get_admin_pin_hash()
-    return bool(expected) and hmac.compare_digest(_hash_pin(pin), expected)
-
-
-def is_bot_locked() -> bool:
-    return BOT_LOCKED_ENV or (db.get_setting("bot_locked", "0") == "1")
-
-
-def is_admin_unlocked(user_id: int) -> bool:
-    if not has_admin_pin():
-        return True
-    return time.time() < _ADMIN_UNLOCKED_UNTIL.get(user_id, 0)
-
-
-async def send_security_alert(
-    bot,
-    title: str,
-    detail: str,
-    throttle_key: tuple[int, str] | None = None,
-) -> None:
-    now = time.time()
-    if throttle_key:
-        if now - _SEC_ALERT_LAST.get(throttle_key, 0) < 60:
-            return
-        _SEC_ALERT_LAST[throttle_key] = now
-
-    targets = set(ADMIN_IDS)
-    if SECURITY_ALERT_CHAT_ID:
-        try:
-            targets.add(int(SECURITY_ALERT_CHAT_ID))
-        except ValueError:
-            pass
-
-    msg = f"🚨 <b>{title}</b>\n\n{detail}\n\n🕒 <i>{time.strftime('%Y-%m-%d %H:%M:%S')}</i>"
-    for chat_id in targets:
-        try:
-            await bot.send_message(chat_id=chat_id, text=msg, parse_mode="HTML")
-        except Exception:
-            pass
-
-
-def _is_admin_action(update: Update) -> bool:
-    if update.callback_query and (update.callback_query.data or "").startswith("admin:"):
-        return True
-    if update.message and update.message.text:
-        txt = update.message.text.strip().lower()
-        cmd = txt.split()[0].split("@")[0] if txt.startswith("/") else ""
-        if cmd in {"/admin", "/setpin", "/lockadmin", "/broadcast"}:
-            return True
-    return False
-
-
-async def security_gate_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
-    if not user or user.is_bot:
-        return
-
-    text = (update.message.text or "").strip() if update.message else ""
-    cb_data = (update.callback_query.data or "") if update.callback_query else ""
-    cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
-
-    # Always allow security commands to reach their own strict handlers
-    if cmd in {"/unlock", "/lock", "/panic", "/pin", "/myid"}:
-        return
-
-    now = time.time()
-    uname = f"@{user.username}" if user.username else f"ID: {user.id}"
-
-    # 1) Anti-Flood / Brute-force protection
-    if now < _FLOOD_BLOCKED_UNTIL.get(user.id, 0):
-        if update.callback_query:
-            try:
-                await update.callback_query.answer(
-                    "🚫 អ្នកត្រូវបានបិទបណ្តោះអាសន្នដោយសារផ្ញើសំណើញឹកញាប់ពេក!",
-                    show_alert=True,
-                )
-            except Exception:
-                pass
-        raise ApplicationHandlerStop
-
-    stamps = [t for t in _FLOOD_TIMESTAMPS.get(user.id, []) if now - t < 10]
-    stamps.append(now)
-    _FLOOD_TIMESTAMPS[user.id] = stamps
-    if len(stamps) > 25 and not is_admin(user.id):
-        _FLOOD_BLOCKED_UNTIL[user.id] = now + 300
-        await send_security_alert(
-            context.bot,
-            "ការព្រមានសុវត្ថិភាព៖ ការវាយប្រហារ Spam/Flood!",
-            f"👤 {user.first_name} ({uname})\n🆔 <code>{user.id}</code>\n⛔ បានបិទគណនីរយៈពេល ៥ នាទី។",
-            throttle_key=(user.id, "flood"),
-        )
-        if update.effective_chat:
-            try:
-                await update.effective_chat.send_message(
-                    "🚨 <b>ប្រព័ន្ធការពារសុវត្ថិភាព!</b>\nអ្នកបានផ្ញើសំណើញឹកញាប់ពេក។ សូមរង់ចាំ ៥ នាទី។",
-                    parse_mode="HTML",
-                )
-            except Exception:
-                pass
-        raise ApplicationHandlerStop
-
-    # 2) Full Bot Emergency Lockdown
-    if is_bot_locked():
-        if update.callback_query:
-            try:
-                await update.callback_query.answer(
-                    "🚨 ប្រព័ន្ធត្រូវបានចាក់សោសុវត្ថិភាព! មិនអាចប្រើប្រាស់បានទេ។",
-                    show_alert=True,
-                )
-            except Exception:
-                pass
-        elif update.effective_chat:
-            try:
-                await update.effective_chat.send_message(
-                    "🚨 <b>ការព្រមានសុវត្ថិភាព៖ BOT ត្រូវបានចាក់សោបន្ទាន់!</b>\n\n"
-                    "⛔ ប្រព័ន្ធកំពុងស្ថិតក្នុងការការពារសុវត្ថិភាពកម្រិតខ្ពស់។ មិនអាចប្រើប្រាស់មុខងារណាមួយបានទេ!\n\n"
-                    "<i>(ម្ចាស់ហាងអាចដោះសោវិញដោយវាយ <code>/unlock លេខកូដ</code>)</i>",
-                    parse_mode="HTML",
-                )
-            except Exception:
-                pass
-
-        action_desc = cb_data or text[:80] or "ផ្ញើឯកសារ/រូបភាព"
-        await send_security_alert(
-            context.bot,
-            "មានអ្នកព្យាយាមប្រើ Bot ពេលកំពុងចាក់សោ!",
-            f"👤 {user.first_name} ({uname})\n🆔 <code>{user.id}</code>\n⚡ សកម្មភាព៖ <code>{action_desc}</code>",
-            throttle_key=(user.id, "locked"),
-        )
-        raise ApplicationHandlerStop
-
-    # 3) Admin 2FA PIN Gate + Unauthorized Admin Access Alert
-    if _is_admin_action(update):
-        if not is_admin(user.id):
-            await send_security_alert(
-                context.bot,
-                "ការព្រមាន៖ ជនមិនស្គាល់ព្យាយាមចូល Admin Panel!",
-                f"👤 {user.first_name} ({uname})\n🆔 <code>{user.id}</code>\n⚡ សកម្មភាព៖ <code>{cb_data or text[:80]}</code>",
-                throttle_key=(user.id, "unauth_admin"),
-            )
-            return
-        if not is_admin_unlocked(user.id):
-            if update.callback_query:
-                try:
-                    await update.callback_query.answer(
-                        "🔐 Admin ត្រូវបានចាក់សោ! សូមវាយ /pin លេខកូដសម្ងាត់ ជាមុនសិន។",
-                        show_alert=True,
-                    )
-                except Exception:
-                    pass
-            elif update.effective_chat:
-                await _safe_delete(update.message)
-                try:
-                    await update.effective_chat.send_message(
-                        "🔐 <b>ប្រព័ន្ធការពារសុវត្ថិភាព Admin!</b>\n\n"
-                        "Admin Panel ត្រូវបានចាក់សោដោយលេខកូដសម្ងាត់ 2FA។\n"
-                        "សូមវាយ៖ <code>/pin លេខកូដរបស់អ្នក</code> ដើម្បីដោះសោ (៣០ នាទី)។",
-                        parse_mode="HTML",
-                    )
-                except Exception:
-                    pass
-            await send_security_alert(
-                context.bot,
-                "ការព្រមាន៖ មានការព្យាយាមបើក Admin Panel ពេលជាប់សោ PIN!",
-                f"👤 {user.first_name} ({uname})\n🆔 <code>{user.id}</code>\n⚡ សកម្មភាព៖ <code>{cb_data or text[:80]}</code>",
-                throttle_key=(user.id, "admin_pin_locked"),
-            )
-            raise ApplicationHandlerStop
-
-
-async def lock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
-    await _safe_delete(update.message)
-    if not user or not is_admin(user.id):
-        await send_security_alert(
-            context.bot,
-            "ការព្រមាន៖ មានអ្នកព្យាយាមចុច /lock!",
-            f"👤 {user.first_name if user else ''} (ID: <code>{user.id if user else 0}</code>)",
-            throttle_key=(user.id if user else 0, "unauth_lock"),
-        )
-        return
-    db.set_setting("bot_locked", "1")
-    _ADMIN_UNLOCKED_UNTIL.clear()
-    if update.effective_chat:
-        await update.effective_chat.send_message(
-            "🚨 <b>បានចាក់សោ Bot បន្ទាន់រួចរាល់ (LOCKDOWN ON)!</b>\n\n"
-            "🔒 គ្មានអ្នកណាម្នាក់អាចប្រើ Bot បានទៀតទេ រហូតដល់អ្នកវាយ <code>/unlock លេខកូដ</code>។",
-            parse_mode="HTML",
-        )
-    await send_security_alert(
-        context.bot,
-        "Bot ត្រូវបានចាក់សោបន្ទាន់ (/lock)!",
-        f"👤 ចាក់សោដោយ៖ {user.first_name} (ID: <code>{user.id}</code>)",
-    )
-
-
-async def unlock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
-    await _safe_delete(update.message)
-    if not user or not is_admin(user.id):
-        return
-    now = time.time()
-    if now < _PIN_LOCKOUT_UNTIL.get(user.id, 0):
-        rem = int((_PIN_LOCKOUT_UNTIL[user.id] - now) // 60) + 1
-        if update.effective_chat:
-            await update.effective_chat.send_message(
-                f"⛔ វាយខុសច្រើនដងពេក! សូមរង់ចាំ {rem} នាទីទៀត។"
-            )
-        return
-
-    pin = " ".join(context.args).strip() if context.args else ""
-    if has_admin_pin() and not verify_admin_pin(pin):
-        fails = _PIN_FAIL_COUNT.get(user.id, 0) + 1
-        _PIN_FAIL_COUNT[user.id] = fails
-        if fails >= 3:
-            _PIN_LOCKOUT_UNTIL[user.id] = now + 900
-            _PIN_FAIL_COUNT[user.id] = 0
-        await send_security_alert(
-            context.bot,
-            "ការព្រមាន៖ វាយលេខកូដ /unlock ខុស!",
-            f"👤 {user.first_name} (ID: <code>{user.id}</code>)\n❌ ចំនួនខុស៖ {fails}/3",
-        )
-        if update.effective_chat:
-            await update.effective_chat.send_message(
-                "❌ <b>លេខកូដសម្ងាត់មិនត្រឹមត្រូវ!</b>\nសូមវាយ៖ <code>/unlock លេខកូដរបស់អ្នក</code>",
-                parse_mode="HTML",
-            )
-        return
-
-    _PIN_FAIL_COUNT[user.id] = 0
-    if BOT_LOCKED_ENV:
-        if update.effective_chat:
-            await update.effective_chat.send_message(
-                "⚠️ <b>BOT_LOCKED=1</b> កំពុងបើកក្នុង Render Environment Variables!\n"
-                "សូមចូល Render ទៅប្តូរ <code>BOT_LOCKED=0</code> ទើបអាចបើក Bot វិញបាន។",
-                parse_mode="HTML",
-            )
-        return
-
-    db.set_setting("bot_locked", "0")
-    _ADMIN_UNLOCKED_UNTIL[user.id] = now + 1800
-    if update.effective_chat:
-        await update.effective_chat.send_message(
-            "✅ <b>បានដោះសោ Bot វិញរួចរាល់!</b>\n🟢 ប្រព័ន្ធដំណើរការធម្មតាឡើងវិញហើយ។",
-            parse_mode="HTML",
-        )
-    await send_security_alert(
-        context.bot,
-        "Bot ត្រូវបានដោះសោវិញ (/unlock)",
-        f"👤 ដោះសោដោយ៖ {user.first_name} (ID: <code>{user.id}</code>)",
-    )
-
-
-async def setpin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
-    await _safe_delete(update.message)
-    if not user or not is_admin(user.id):
-        return
-    if ADMIN_PIN_ENV:
-        if update.effective_chat:
-            await update.effective_chat.send_message(
-                "ℹ️ លេខកូដ <code>ADMIN_PIN</code> កំពុងកំណត់តាម Render Environment Variables។",
-                parse_mode="HTML",
-            )
-        return
-    pin = " ".join(context.args).strip() if context.args else ""
-    if len(pin) < 4:
-        if update.effective_chat:
-            await update.effective_chat.send_message(
-                "⚠️ សូមវាយលេខកូដយ៉ាងតិច ៤ ខ្ទង់!\nឧទាហរណ៍៖ <code>/setpin 246810</code>",
-                parse_mode="HTML",
-            )
-        return
-    db.set_setting("admin_pin_hash", _hash_pin(pin))
-    _ADMIN_UNLOCKED_UNTIL[user.id] = time.time() + 1800
-    if update.effective_chat:
-        await update.effective_chat.send_message(
-            "🔐 <b>បានកំណត់លេខកូដសម្ងាត់ Admin (2FA PIN) រួចរាល់!</b>\n\n"
-            "• ការចូល Admin Panel លើកក្រោយត្រូវវាយ៖ <code>/pin លេខកូដ</code>\n"
-            "• ប្រើ <code>/lock</code> ឬ <code>/panic</code> ដើម្បីចាក់សោ Bot ទាំងមូលភ្លាមៗ\n"
-            "• ប្រើ <code>/lockadmin</code> ដើម្បីចាក់សោ Admin Panel ភ្លាមៗ",
-            parse_mode="HTML",
-        )
-    await send_security_alert(
-        context.bot,
-        "បានប្តូរលេខកូដសម្ងាត់ Admin PIN",
-        f"👤 ដោយ៖ {user.first_name} (ID: <code>{user.id}</code>)",
-    )
-
-
-async def pin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
-    await _safe_delete(update.message)
-    if not user or not is_admin(user.id):
-        return
-    if not has_admin_pin():
-        if update.effective_chat:
-            await update.effective_chat.send_message(
-                "ℹ️ មិនទាន់បានកំណត់ Admin PIN ទេ។ វាយ <code>/setpin លេខកូដ</code> ដើម្បីបើកការការពារ។",
-                parse_mode="HTML",
-            )
-        return
-    now = time.time()
-    if now < _PIN_LOCKOUT_UNTIL.get(user.id, 0):
-        rem = int((_PIN_LOCKOUT_UNTIL[user.id] - now) // 60) + 1
-        if update.effective_chat:
-            await update.effective_chat.send_message(
-                f"⛔ វាយ PIN ខុសច្រើនដងពេក! សូមរង់ចាំ {rem} នាទីទៀត។"
-            )
-        return
-
-    pin = " ".join(context.args).strip() if context.args else ""
-    if not verify_admin_pin(pin):
-        fails = _PIN_FAIL_COUNT.get(user.id, 0) + 1
-        _PIN_FAIL_COUNT[user.id] = fails
-        if fails >= 3:
-            _PIN_LOCKOUT_UNTIL[user.id] = now + 900
-            _PIN_FAIL_COUNT[user.id] = 0
-            db.set_setting("bot_locked", "1")
-            await send_security_alert(
-                context.bot,
-                "ប្រកាសអាសន្ន៖ វាយ Admin PIN ខុស ៣ ដង! Bot ត្រូវបានចាក់សោស្វ័យប្រវត្តិ!",
-                f"👤 {user.first_name} (ID: <code>{user.id}</code>)",
-            )
-        else:
-            await send_security_alert(
-                context.bot,
-                "ការព្រមាន៖ វាយ Admin PIN ខុស!",
-                f"👤 {user.first_name} (ID: <code>{user.id}</code>)\n❌ ចំនួនខុស៖ {fails}/3",
-            )
-        if update.effective_chat:
-            await update.effective_chat.send_message(
-                f"❌ <b>លេខកូដ PIN មិនត្រឹមត្រូវ ({fails}/3)!</b>",
-                parse_mode="HTML",
-            )
-        return
-
-    _PIN_FAIL_COUNT[user.id] = 0
-    _ADMIN_UNLOCKED_UNTIL[user.id] = now + 1800
-    if update.effective_chat:
-        await update.effective_chat.send_message(
-            "🔓 <b>បានដោះសោ Admin Panel រួចរាល់ (សុពលភាព ៣០ នាទី)!</b>\nសូមវាយ <code>/admin</code> ដើម្បីចូលគ្រប់គ្រង។",
-            parse_mode="HTML",
-        )
-
-
-async def lockadmin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
-    await _safe_delete(update.message)
-    if not user or not is_admin(user.id):
-        return
-    _ADMIN_UNLOCKED_UNTIL.pop(user.id, None)
-    if update.effective_chat:
-        await update.effective_chat.send_message("🔐 បានចាក់សោ Admin Panel ភ្លាមៗរួចរាល់!")
-
-
-async def show_security_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    locked_txt = "🔒 <b>កំពុងចាក់សោ (LOCKED)</b>" if is_bot_locked() else "🟢 <b>ដំណើរការធម្មតា</b>"
-    pin_txt = "✅ <b>បានបើកការការពារ 2FA PIN</b>" if has_admin_pin() else "⚠️ <b>មិនទាន់កំណត់ PIN</b>"
-    alert_txt = "✅ <b>បានភ្ជាប់</b>" if SECURITY_ALERT_CHAT_ID else "មិនទាន់ដាក់ (ផ្ញើទៅ Admin ID)"
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("🚨 ចាក់សោ Bot បន្ទាន់ (Lockdown)", callback_data="admin:sec_lock", style="danger")],
-            [InlineKeyboardButton("🔐 ចាក់សោ Admin Panel ឥឡូវនេះ", callback_data="admin:sec_lockadmin", style="primary")],
-            [InlineKeyboardButton("🔑 របៀបដាក់ / ប្តូរ Admin PIN", callback_data="admin:sec_pin_help", style="success")],
-            [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")],
-        ]
-    )
-    await send_or_edit(
-        update,
-        "🛡️ <b>មជ្ឈមណ្ឌលសុវត្ថិភាព (Security Center)</b>\n\n"
-        f"• ស្ថានភាព Bot៖ {locked_txt}\n"
-        f"• លេខកូដ Admin PIN៖ {pin_txt}\n"
-        f"• ឆាតទទួលសារព្រមានបម្រុង៖ {alert_txt}\n\n"
-        "<b>ពាក្យបញ្ជារហ័ស៖</b>\n"
-        "• <code>/lock</code> ឬ <code>/panic</code> — ចាក់សោ Bot ទាំងមូលភ្លាមៗ\n"
-        "• <code>/unlock លេខកូដ</code> — បើកសោ Bot វិញ\n"
-        "• <code>/setpin លេខកូដ</code> — កំណត់លេខកូដការពារ Admin\n"
-        "• <code>/pin លេខកូដ</code> — ដោះសោ Admin (៣០ នាទី)\n"
-        "• <code>/lockadmin</code> — ចាក់សោ Admin ភ្លាមៗ",
-        reply_markup=kb,
-    )
 
 
 def fmt_price(amount: float) -> str:
@@ -2921,7 +2503,6 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             [InlineKeyboardButton("🌐 នាំចូលទំនិញ CamStore KH", callback_data="admin:camstore_menu", style="success")],
             [InlineKeyboardButton("💰 គ្រប់គ្រង Credit / បង្កកគណនី", callback_data="admin:add_credit", style="success")],
             [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
-            [InlineKeyboardButton("🛡️ សុវត្ថិភាព & ចាក់សោ Bot (Security)", callback_data="admin:security", style="danger")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
     )
@@ -5214,31 +4795,6 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             return
         if data == "admin:menu":
             await show_admin_menu(update, context)
-        elif data == "admin:security":
-            await show_security_menu(update, context)
-        elif data == "admin:sec_lock":
-            db.set_setting("bot_locked", "1")
-            _ADMIN_UNLOCKED_UNTIL.clear()
-            await query.answer("🚨 បានចាក់សោ Bot បន្ទាន់រួចរាល់!", show_alert=True)
-            await send_security_alert(
-                context.bot,
-                "Bot ត្រូវបានចាក់សោបន្ទាន់តាម Admin Menu!",
-                f"👤 ដោយ៖ {update.effective_user.first_name} (ID: <code>{user_id}</code>)",
-            )
-            await show_security_menu(update, context)
-        elif data == "admin:sec_lockadmin":
-            _ADMIN_UNLOCKED_UNTIL.pop(user_id, None)
-            await query.answer("🔐 បានចាក់សោ Admin Panel ភ្លាមៗ!", show_alert=True)
-        elif data == "admin:sec_pin_help":
-            await query.answer()
-            await send_or_edit(
-                update,
-                "🔑 <b>របៀបដាក់ ឬប្តូរលេខកូដសម្ងាត់ Admin PIN</b>\n\n"
-                "សូមវាយពាក្យបញ្ជាក្នុងឆាត Bot៖\n"
-                "<code>/setpin 246810</code>\n\n"
-                "<i>(ប្តូរ 246810 ទៅជាលេខកូដសម្ងាត់ផ្ទាល់ខ្លួនរបស់អ្នកយ៉ាងតិច ៤ ខ្ទង់។ Bot នឹងលុបសារលេខកូដរបស់អ្នកចេញពីឆាតភ្លាមៗដើម្បីសុវត្ថិភាព!)</i>",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:security")]]),
-            )
         elif data == "admin:list_prod":
             await show_admin_products(update, context)
         elif data.startswith("admin:list_cat:"):
@@ -6145,17 +5701,10 @@ def main() -> None:
         allow_reentry=True,
     )
 
-    app.add_handler(TypeHandler(Update, security_gate_handler), group=-1)
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("contact", contact_cmd))
     app.add_handler(CommandHandler("myid", myid_cmd))
     app.add_handler(CommandHandler("admin", admin_cmd))
-    app.add_handler(CommandHandler("lock", lock_cmd))
-    app.add_handler(CommandHandler("panic", lock_cmd))
-    app.add_handler(CommandHandler("unlock", unlock_cmd))
-    app.add_handler(CommandHandler("setpin", setpin_cmd))
-    app.add_handler(CommandHandler("pin", pin_cmd))
-    app.add_handler(CommandHandler("lockadmin", lockadmin_cmd))
     app.add_handler(checkout_conv)
     app.add_handler(add_prod_conv)
     app.add_handler(set_qr_conv)
