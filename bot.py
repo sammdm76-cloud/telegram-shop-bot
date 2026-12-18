@@ -1555,7 +1555,33 @@ async def tool_order_pay_credit(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def tool_order_proof(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    proof_id = update.message.photo[-1].file_id
+    user = update.effective_user
+    photo = update.message.photo[-1]
+    proof_id = photo.file_id
+    proof_uid = photo.file_unique_id
+    if hasattr(db, "is_proof_used") and db.is_proof_used(proof_uid):
+        await update.message.reply_text(
+            "🚫 <b>រូបភាពវិក្កយបត្រនេះត្រូវបានប្រើប្រាស់រួចហើយ!</b>\n"
+            "សូមកុំផ្ញើរូបភាពដដែលៗ ឬទាក់ទង Admin។",
+            reply_markup=main_menu_keyboard(user.id),
+            parse_mode="HTML",
+        )
+        uname = f"@{user.username}" if user.username else f"ID: {user.id}"
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=(
+                        f"🚨 <b>ការព្រមានរូបវិក្កយបត្រដដែលៗ!</b>\n\n"
+                        f"👤 {user.first_name} ({uname}) បានព្យាយាមផ្ញើរូបវិក្កយបត្រចាស់ដែលធ្លាប់ប្រើរួច។"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        return ConversationHandler.END
+    if hasattr(db, "mark_proof_used"):
+        db.mark_proof_used(proof_uid, user.id)
     return await _finish_tool_order(update, context, proof_id=proof_id, paid_by_credit=False)
 
 
@@ -2328,7 +2354,32 @@ async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if amount <= 0 or not update.message or not update.message.photo:
         return ConversationHandler.END
 
-    proof_id = update.message.photo[-1].file_id
+    photo = update.message.photo[-1]
+    proof_id = photo.file_id
+    proof_uid = photo.file_unique_id
+    if hasattr(db, "is_proof_used") and db.is_proof_used(proof_uid):
+        await update.message.reply_text(
+            "🚫 <b>រូបភាពវិក្កយបត្រនេះត្រូវបានប្រើប្រាស់រួចហើយ!</b>\n"
+            "សូមកុំផ្ញើរូបភាពដដែលៗ ឬទាក់ទង Admin។",
+            reply_markup=main_menu_keyboard(user.id),
+            parse_mode="HTML",
+        )
+        uname = f"@{user.username}" if user.username else f"ID: {user.id}"
+        for admin_id in ADMIN_IDS:
+            try:
+                await context.bot.send_message(
+                    chat_id=admin_id,
+                    text=(
+                        f"🚨 <b>ការព្រមានរូបវិក្កយបត្រដដែលៗ!</b>\n\n"
+                        f"👤 {user.first_name} ({uname}) បានព្យាយាមផ្ញើរូបវិក្កយបត្រចាស់ដែលធ្លាប់ប្រើរួច។"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+        return ConversationHandler.END
+    if hasattr(db, "mark_proof_used"):
+        db.mark_proof_used(proof_uid, user.id)
     topup_id = db.create_topup(
         user_id=user.id,
         username=user.username,

@@ -800,6 +800,18 @@ def force_deduct_user_credit(user_id: int, amount: float, db_path: Path = DB_PAT
         return new_bal
 
 
+def is_proof_used(file_unique_id: str, db_path: Path = DB_PATH) -> bool:
+    if not file_unique_id:
+        return False
+    return get_setting(f"used_proof:{file_unique_id}", None, db_path) is not None
+
+
+def mark_proof_used(file_unique_id: str, user_id: int, db_path: Path = DB_PATH) -> None:
+    if not file_unique_id:
+        return
+    set_setting(f"used_proof:{file_unique_id}", str(user_id), db_path)
+
+
 def get_auto_replies(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
     with get_conn(db_path) as conn:
         rows = conn.execute("SELECT * FROM auto_replies ORDER BY id").fetchall()
