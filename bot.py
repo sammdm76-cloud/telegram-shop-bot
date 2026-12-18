@@ -1150,6 +1150,7 @@ async def _render_tool_qty_prompt(
     update: Update, context: ContextTypes.DEFAULT_TYPE, it: dict, qty: int
 ) -> None:
     stock = int(it.get("stock", 1))
+    remaining = max(0, stock - qty)
     total = float(it["price"]) * qty
     kb = InlineKeyboardMarkup(
         [
@@ -1165,7 +1166,7 @@ async def _render_tool_qty_prompt(
     await send_or_edit(
         update,
         f"🛠️ <b>បញ្ជាទិញ / ជួល៖ {it['name']}</b>\n\n"
-        f"📦 នៅសល់ក្នុងស្តុក៖ <b>{stock}</b>\n"
+        f"📦 នៅសល់ក្នុងស្តុក៖ <b>{remaining}</b>\n"
         f"🔢 ចំនួនដែលរើស៖ <b>{qty}</b>\n"
         f"💰 សរុបត្រូវបង់៖ <b>{fmt_price(total)}</b>\n\n"
         "សូមចុច <b>➖ / ➕</b> ដើម្បីរើសចំនួន រួចចុច <b>✅ បន្ត</b>៖",
