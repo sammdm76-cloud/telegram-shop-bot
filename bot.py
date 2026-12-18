@@ -829,13 +829,18 @@ async def credit_topup_start(update: Update, context: ContextTypes.DEFAULT_TYPE)
     kb = InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("$5", callback_data="credit:amt:5", style="primary"),
+                InlineKeyboardButton("$1", callback_data="credit:amt:1", style="primary"),
+                InlineKeyboardButton("$2", callback_data="credit:amt:2", style="primary"),
                 InlineKeyboardButton("$10", callback_data="credit:amt:10", style="primary"),
-                InlineKeyboardButton("$20", callback_data="credit:amt:20", style="primary"),
             ],
             [
+                InlineKeyboardButton("$20", callback_data="credit:amt:20", style="primary"),
                 InlineKeyboardButton("$50", callback_data="credit:amt:50", style="primary"),
                 InlineKeyboardButton("$100", callback_data="credit:amt:100", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("$200", callback_data="credit:amt:200", style="primary"),
+                InlineKeyboardButton("✏️ Enter Custom Amount", callback_data="credit:custom", style="success"),
             ],
             [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")],
         ]
@@ -844,8 +849,21 @@ async def credit_topup_start(update: Update, context: ContextTypes.DEFAULT_TYPE)
         update,
         f"💰 <b>ដាក់ប្រាក់ចូលគណនី (Buy Credit)</b>\n\n"
         f"🪙 ទឹកប្រាក់បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(bal)}</b>\n\n"
-        "សូមជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម ឬ <b>វាយបញ្ចូលចំនួនទឹកប្រាក់</b> (ឧ. <code>15</code> ឬ <code>25.5</code>)៖",
+        "សូមជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម ឬចុច <b>Enter Custom Amount</b>：",
         reply_markup=kb,
+    )
+    return TOPUP_AMOUNT
+
+
+async def credit_topup_custom_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    await send_or_edit(
+        update,
+        "✏️ <b>បញ្ចូលចំនួនទឹកប្រាក់ដោយខ្លួនឯង (Custom Amount)</b>\n\n"
+        "សូមវាយបញ្ចូលចំនួនទឹកប្រាក់ជាលេខ (ឧ. <code>5</code>, <code>15</code> ឬ <code>25.5</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="credit:topup")]]
+        ),
     )
     return TOPUP_AMOUNT
 
@@ -4409,6 +4427,7 @@ def main() -> None:
         states={
             TOPUP_AMOUNT: [
                 CallbackQueryHandler(credit_topup_amount, pattern="^credit:amt:"),
+                CallbackQueryHandler(credit_topup_custom_prompt, pattern="^credit:custom$"),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, credit_topup_amount),
             ],
             TOPUP_PROOF: [
