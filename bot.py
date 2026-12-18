@@ -50,6 +50,8 @@ BAKONG_TOKEN = os.getenv("BAKONG_TOKEN", "").strip()
 BAKONG_ACCOUNT = os.getenv("BAKONG_ACCOUNT", "").strip()
 BAKONG_MERCHANT_NAME = os.getenv("BAKONG_MERCHANT_NAME", SHOP_NAME).strip() or "Shop"
 BAKONG_MERCHANT_CITY = os.getenv("BAKONG_MERCHANT_CITY", "Phnom Penh").strip() or "Phnom Penh"
+CAMSTORE_API_KEY = os.getenv("CAMSTORE_API_KEY", "").strip()
+CAMSTORE_BASE_URL = os.getenv("CAMSTORE_BASE_URL", "https://camstorekh.com").strip().rstrip("/")
 
 ADMIN_IDS: set[int] = set()
 for raw_id in os.getenv("ADMIN_IDS", "").split(","):
@@ -100,6 +102,7 @@ TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
     TOOL_ORDER_QTY,
 ) = range(50, 62)
 RESELLER_SET_DISC = 62
+CAMSTORE_IMPORT_PRICE = 63
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -726,6 +729,25 @@ async def finalize_order(
 
     if paid_by_credit:
         db.update_order_status(order_id, "confirmed")
+        if CAMSTORE_API_KEY:
+            delivered_blocks: list[str] = []
+            for it in items:
+                cs_pid = db.get_setting(f"camstore_map:{it['product_id']}")
+                if cs_pid:
+                    cs_res = await asyncio.to_thread(_camstore_buy, cs_pid, int(it["quantity"]))
+                    if cs_res and cs_res.get("ok") and cs_res.get("delivered_data"):
+                        delivered_blocks.append(
+                            f"📦 <b>{it['name']}</b>:\n<code>{cs_res['delivered_data']}</code>"
+                        )
+            if delivered_blocks:
+                try:
+                    await context.bot.send_message(
+                        chat_id=user.id,
+                        text="🎁 <b>ទិន្នន័យទំនិញស្វ័យប្រវត្តិ៖</b>\n\n" + "\n\n".join(delivered_blocks),
+                        parse_mode="HTML",
+                    )
+                except Exception:
+                    pass
 
     item_lines = "\n".join(
         f"  • {i['name']} x{i['quantity']} = {fmt_price(i['price'] * i['quantity'])}"
@@ -1649,6 +1671,7 @@ async def show_reseller_menu(update: Update, context: ContextTypes.DEFAULT_TYPE)
         )
         kb = InlineKeyboardMarkup(
             [
+                [InlineKeyboardButton("📖 មើលឯកសារ API (Web)", url=f"{base}/api/docs", style="primary")],
                 [InlineKeyboardButton("🔄 ប្តូរ API Key ថ្មី", callback_data="reseller:rotate", style="primary")],
                 [InlineKeyboardButton("💰 ដាក់ប្រាក់ Credit", callback_data="credit:topup", style="success")],
                 [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")],
@@ -1766,6 +1789,148 @@ async def admin_reseller_disc_save(update: Update, context: ContextTypes.DEFAULT
     return ConversationHandler.END
 
 
+# ---------------------------------------------------------------------------
+# CamStore KH Supplier Integration
+# ---------------------------------------------------------------------------
+
+
+def _camstore_get(path: str) -> dict | None:
+    if not CAMSTORE_API_KEY:
+        return None
+    try:
+        import httpx
+
+        r = httpx.get(
+            f"{CAMSTORE_BASE_URL}{path}",
+            headers={"X-API-Key": CAMSTORE_API_KEY},
+            timeout=15.0,
+        )
+        return r.json()
+    except Exception as exc:
+        logger.warning("CamStore GET %s failed: %s", path, exc)
+        return None
+
+
+def _camstore_buy(product_id: str, quantity: int = 1) -> dict | None:
+    if not CAMSTORE_API_KEY:
+        return None
+    try:
+        import httpx
+
+        r = httpx.post(
+            f"{CAMSTORE_BASE_URL}/api/v1/buy",
+            headers={"X-API-Key": CAMSTORE_API_KEY, "Content-Type": "application/json"},
+            json={"product_id": str(product_id), "quantity": int(quantity)},
+            timeout=20.0,
+        )
+        return r.json()
+    except Exception as exc:
+        logger.warning("CamStore POST buy failed: %s", exc)
+        return None
+
+
+async def show_admin_camstore_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not CAMSTORE_API_KEY:
+        await send_or_edit(
+            update,
+            "🌐 <b>នាំចូលទំនិញពី CamStore KH</b>\n\n"
+            "⚠️ មិនទាន់បានកំណត់ <code>CAMSTORE_API_KEY</code> នៅក្នុង Render Environment Variables ទេ។\n\n"
+            "សូមយក API Key ពី <code>@CamStoreKHbot</code> → ដាក់ក្នុង Render Environment Variable ឈ្មោះ <code>CAMSTORE_API_KEY</code>។",
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("📖 មើល CamStore API Docs", url="https://camstorekh.com/api/v1/docs", style="primary")],
+                    [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")],
+                ]
+            ),
+        )
+        return
+
+    prof = await asyncio.to_thread(_camstore_get, "/api/v1/profile")
+    prod_res = await asyncio.to_thread(_camstore_get, "/api/v1/products")
+    bal_txt = fmt_price(float(prof["balance"])) if prof and prof.get("ok") else "N/A"
+    products = prod_res.get("products", []) if prod_res and prod_res.get("ok") else []
+    context.user_data["camstore_products"] = products
+
+    rows = []
+    for idx, p in enumerate(products[:20]):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"📥 {p['name']} • ${p['price']} (ស្តុក: {p['stock']})",
+                    callback_data=f"admin:cs_imp:{idx}",
+                    style="primary",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    await send_or_edit(
+        update,
+        f"🌐 <b>CamStore KH Supplier</b>\n"
+        f"💰 សមតុល្យ CamStore របស់អ្នក៖ <b>{bal_txt}</b>\n\n"
+        "ចុចលើទំនិញណាមួយដើម្បីនាំចូលមកលក់ក្នុងហាងរបស់អ្នក៖",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+
+
+async def admin_camstore_import_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    idx = int(query.data.split("admin:cs_imp:", 1)[1])
+    prods = context.user_data.get("camstore_products", [])
+    if idx < 0 or idx >= len(prods):
+        await show_admin_camstore_menu(update, context)
+        return ConversationHandler.END
+    p = prods[idx]
+    context.user_data["cs_import_prod"] = p
+    await send_or_edit(
+        update,
+        f"📥 <b>នាំចូល៖ {p['name']}</b>\n"
+        f"💵 តម្លៃដើម CamStore៖ <b>${p['price']}</b>\n"
+        f"📦 ស្តុក CamStore៖ <b>{p['stock']}</b>\n\n"
+        "សូមវាយបញ្ចូល <b>តម្លៃលក់ក្នុងហាងរបស់អ្នក</b> (ឧ. <code>5</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:camstore_menu")]]
+        ),
+    )
+    return CAMSTORE_IMPORT_PRICE
+
+
+async def admin_camstore_import_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    p = context.user_data.get("cs_import_prod")
+    if not p:
+        return ConversationHandler.END
+    try:
+        sell_price = float((update.message.text or "").strip().replace("$", ""))
+        if sell_price <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលតម្លៃលក់ជាលេខ (ឧ. 5)៖")
+        return CAMSTORE_IMPORT_PRICE
+
+    db.add_brand("Digital Tools")
+    new_pid = db.add_product(
+        name=str(p["name"]),
+        category="Digital Tools",
+        price=sell_price,
+        description=str(p.get("description") or ""),
+        stock=int(p.get("stock", 10)),
+        image_file_id=None,
+    )
+    db.set_setting(f"camstore_map:{new_pid}", str(p["product_id"]))
+    context.user_data.pop("cs_import_prod", None)
+    await update.message.reply_text(
+        f"✅ បាននាំចូល <b>{p['name']}</b> ក្នុងតម្លៃ <b>{fmt_price(sell_price)}</b> រួចរាល់!\n"
+        "<i>(ពេលភ្ញៀវទិញដោយ Credit, Bot នឹងបញ្ជាទិញពី CamStore KH ដោយស្វ័យប្រវត្តិ)</i>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🌐 ត្រឡប់ទៅ CamStore KH", callback_data="admin:camstore_menu", style="success")]]
+        ),
+        parse_mode="HTML",
+    )
+    return ConversationHandler.END
+
+
 async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     user = update.effective_user
     amount = float(context.user_data.pop("topup_amount", 0.0))
@@ -1867,6 +2032,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("🛠️ គ្រប់គ្រងលក់ / ជួល Tool & Box", callback_data="admin:tools_menu", style="primary"),
                 InlineKeyboardButton("🔑 គ្រប់គ្រង Reseller API", callback_data="admin:resellers", style="primary"),
             ],
+            [InlineKeyboardButton("🌐 នាំចូលទំនិញ CamStore KH", callback_data="admin:camstore_menu", style="success")],
             [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
@@ -4204,6 +4370,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await show_admin_tools_menu(update, context)
         elif data == "admin:resellers":
             await show_admin_resellers(update, context)
+        elif data == "admin:camstore_menu":
+            await show_admin_camstore_menu(update, context)
         elif data.startswith("admin:reseller_detail:"):
             uid = int(data.split("admin:reseller_detail:", 1)[1])
             await show_admin_reseller_detail(update, context, uid)
@@ -4396,6 +4564,69 @@ def _send_json(handler: BaseHTTPRequestHandler, status: int, payload: dict) -> N
     handler.wfile.write(body)
 
 
+def _build_api_docs_html(base_url: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{SHOP_NAME} — Reseller API Docs</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background:#0b1120; color:#e2e8f0; margin:0; padding:24px 16px 60px; line-height:1.6; }}
+  .wrap {{ max-width:860px; margin:0 auto; }}
+  .card {{ background:#111827; border:1px solid #334155; border-radius:12px; padding:18px 20px; margin-bottom:18px; }}
+  h1,h2,h3 {{ color:#38bdf8; margin-top:0; }}
+  code, pre {{ background:#020617; color:#cbd5e1; border-radius:8px; font-family:ui-monospace,monospace; }}
+  code {{ padding:2px 6px; font-size:13px; }}
+  pre {{ padding:14px; overflow-x:auto; border:1px solid #1e293b; font-size:13px; }}
+  .row {{ display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }}
+  input {{ flex:1; min-width:220px; padding:10px 12px; border-radius:8px; border:1px solid #334155; background:#020617; color:#fff; }}
+  button {{ padding:10px 16px; border-radius:8px; border:0; background:#0284c7; color:#fff; font-weight:600; cursor:pointer; }}
+  button:hover {{ background:#0369a1; }}
+  .badge {{ display:inline-block; padding:2px 8px; border-radius:6px; font-size:12px; font-weight:700; background:#0ea5e9; color:#020617; margin-right:6px; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>🔑 {SHOP_NAME} — Reseller API v1</h1>
+    <p>Base URL: <code>{base_url}</code><br>Auth Header: <code>X-API-Key: rk_YOUR_API_KEY</code></p>
+  </div>
+  <div class="card">
+    <h2>🧪 Interactive API Tester</h2>
+    <div class="row">
+      <input id="key" placeholder="Paste your rk_... API Key here">
+      <button onclick="testApi('/api/balance')">Test /api/balance</button>
+      <button onclick="testApi('/api/products')">Test /api/products</button>
+    </div>
+    <pre id="out" style="margin-top:12px">Click a button above to test...</pre>
+  </div>
+  <div class="card">
+    <h3><span class="badge">GET</span> /api/balance</h3>
+    <pre>curl -H "X-API-Key: rk_YOUR_KEY" {base_url}/api/balance</pre>
+    <h3><span class="badge">GET</span> /api/products</h3>
+    <pre>curl -H "X-API-Key: rk_YOUR_KEY" {base_url}/api/products</pre>
+    <h3><span class="badge">POST</span> /api/order</h3>
+    <pre>curl -X POST {base_url}/api/order \\
+  -H "X-API-Key: rk_YOUR_KEY" -H "Content-Type: application/json" \\
+  -d '{{"item_type":"tool","item_id":1,"qty":1,"note":"user@email.com"}}'</pre>
+  </div>
+</div>
+<script>
+async function testApi(path) {{
+  const k = document.getElementById('key').value.trim();
+  const out = document.getElementById('out');
+  out.textContent = 'Loading...';
+  try {{
+    const r = await fetch(path, {{ headers: {{ 'X-API-Key': k }} }});
+    out.textContent = JSON.stringify(await r.json(), null, 2);
+  }} catch (e) {{ out.textContent = String(e); }}
+}}
+</script>
+</body>
+</html>"""
+
+
 def start_health_server() -> None:
     """Start HTTP healthcheck + Reseller JSON API server when PORT is set."""
     port_str = os.getenv("PORT", "").strip()
@@ -4410,6 +4641,17 @@ def start_health_server() -> None:
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"OK")
+                return
+
+            if parsed.path in ("/api/docs", "/api/v1/docs"):
+                host = self.headers.get("Host") or "localhost"
+                base = os.getenv("RENDER_EXTERNAL_URL", "").strip() or f"https://{host}"
+                html = _build_api_docs_html(base.rstrip("/")).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
                 return
 
             if parsed.path.startswith("/api/"):
@@ -4617,7 +4859,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|admin:menu|admin:list_prod|admin:orders|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|admin:menu|admin:list_prod|admin:orders|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
         ),
     ]
 
@@ -4861,9 +5103,13 @@ def main() -> None:
     )
 
     reseller_conv = ConversationHandler(
-        entry_points=[CallbackQueryHandler(admin_reseller_disc_start, pattern="^admin:reseller_disc:")],
+        entry_points=[
+            CallbackQueryHandler(admin_reseller_disc_start, pattern="^admin:reseller_disc:"),
+            CallbackQueryHandler(admin_camstore_import_start, pattern="^admin:cs_imp:"),
+        ],
         states={
             RESELLER_SET_DISC: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_reseller_disc_save)],
+            CAMSTORE_IMPORT_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_import_save)],
         },
         fallbacks=common_fallbacks,
         allow_reentry=True,
