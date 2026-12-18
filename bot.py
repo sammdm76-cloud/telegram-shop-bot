@@ -703,26 +703,17 @@ async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
         )
     btn_rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="checkout:cancel", style="danger")])
     kb = InlineKeyboardMarkup(btn_rows)
-    pay_info = get_payment_info()
-    qr_id = get_qr_file_id()
     pay_text = (
-        f"💳 <b>(ជំហាន ២/២) ការទូទាត់ប្រាក់</b>\n\n"
+        f"💳 <b>(ជំហាន ២/២) ការទូទាត់ប្រាក់ដោយ Credit</b>\n\n"
         f"👤 {name} | 📞 {phone} | 📍 {address}\n"
         f"💰 ទឹកប្រាក់ត្រូវបង់៖ <b>{fmt_price(total)}</b>\n"
-        f"🪙 Credit របស់អ្នក៖ <b>{fmt_price(credit)}</b>\n"
-        f"🏦 {pay_info}\n\n"
-        "សូមចុច <b>បង់ដោយ Credit</b> (បើមានទឹកប្រាក់គ្រប់) ឬស្កេន QR រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ៖"
+        f"🪙 Credit របស់អ្នក៖ <b>{fmt_price(credit)}</b>\n\n"
+        "👇 សូមចុចប៊ូតុងខាងក្រោមដើម្បីបញ្ជាក់ការទូទាត់៖"
     )
     chat = update.effective_chat
     await _safe_delete(update.message)
     if chat:
         await _delete_prev_bot_msg(update.get_bot(), chat.id)
-    if qr_id and chat:
-        sent = await chat.send_photo(
-            photo=qr_id, caption=pay_text, reply_markup=kb, parse_mode="HTML"
-        )
-        _LAST_BOT_MSG[chat.id] = sent.message_id
-    elif chat:
         sent = await chat.send_message(pay_text, reply_markup=kb, parse_mode="HTML")
         _LAST_BOT_MSG[chat.id] = sent.message_id
     return CHK_PAYMENT
@@ -1449,21 +1440,19 @@ async def tool_order_note(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         )
     rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data=f"tools:view:{item_id}", style="danger")])
     kb = InlineKeyboardMarkup(rows)
-
-    pay_info = get_payment_info()
-    qr_id = get_qr_file_id()
     pay_text = (
-        f"💳 <b>ទូទាត់សម្រាប់៖ {it['name']} x{qty}</b>\n\n"
+        f"💳 <b>ទូទាត់ដោយ Credit សម្រាប់៖ {it['name']} x{qty}</b>\n\n"
         f"📝 ព័ត៌មានភ្ញៀវ៖ {note}\n"
         f"💵 សរុបត្រូវបង់៖ <b>{fmt_price(total)}</b>\n"
-        f"🪙 Credit របស់អ្នក៖ <b>{fmt_price(credit)}</b>\n"
-        f"🏦 {pay_info}\n\n"
-        "សូមចុច <b>បង់ដោយ Credit</b> ឬស្កេន QR រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ៖"
+        f"🪙 Credit របស់អ្នក៖ <b>{fmt_price(credit)}</b>\n\n"
+        "👇 សូមចុចប៊ូតុងខាងក្រោមដើម្បីបញ្ជាក់ការទូទាត់៖"
     )
-    if qr_id:
-        await update.message.reply_photo(photo=qr_id, caption=pay_text, reply_markup=kb, parse_mode="HTML")
-    else:
-        await update.message.reply_text(pay_text, reply_markup=kb, parse_mode="HTML")
+    chat = update.effective_chat
+    await _safe_delete(update.message)
+    if chat:
+        await _delete_prev_bot_msg(update.get_bot(), chat.id)
+        sent = await chat.send_message(pay_text, reply_markup=kb, parse_mode="HTML")
+        _LAST_BOT_MSG[chat.id] = sent.message_id
     return TOOL_ORDER_PROOF
 
 
