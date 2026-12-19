@@ -235,7 +235,7 @@ async def security_gate_handler(update: Update, context: ContextTypes.DEFAULT_TY
     cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
 
     # Always allow security commands to reach their own strict handlers
-    if cmd in {"/unlock", "/lock", "/panic", "/pin", "/myid"}:
+    if cmd in {"/unlock", "/unlockbot", "/unlockboot", "/lock", "/lockbot", "/lockboot", "/panic", "/pin", "/myid"}:
         return
 
     now = time.time()
@@ -595,7 +595,7 @@ async def show_security_menu(update: Update, context: ContextTypes.DEFAULT_TYPE)
         f"• Auto-Lock Admin៖ <b>{al_mins} នាទី</b>\n"
         f"• ឆាតទទួលសារព្រមានបម្រុង៖ {alert_txt}\n\n"
         "<b>ពាក្យបញ្ជារហ័ស៖</b>\n"
-        "• <code>/lock</code> ឬ <code>/panic</code> — ចាក់សោ Bot ទាំងមូលភ្លាមៗ\n"
+        "• <code>/lockboot</code> ឬ <code>/lock boot</code> — ចាក់សោ Bot ទាំងមូលភ្លាមៗ\n"
         "• <code>/unlock លេខកូដ</code> — បើកសោ Bot វិញ\n"
         "• <code>/setpin លេខកូដ</code> — កំណត់លេខកូដការពារ Admin\n"
         f"• <code>/pin លេខកូដ</code> — ដោះសោ Admin ({al_mins} នាទី)\n"
@@ -6258,8 +6258,12 @@ def main() -> None:
     app.add_handler(CommandHandler("myid", myid_cmd))
     app.add_handler(CommandHandler("admin", admin_cmd))
     app.add_handler(CommandHandler("lock", lock_cmd))
+    app.add_handler(CommandHandler("lockbot", lock_cmd))
+    app.add_handler(CommandHandler("lockboot", lock_cmd))
     app.add_handler(CommandHandler("panic", lock_cmd))
     app.add_handler(CommandHandler("unlock", unlock_cmd))
+    app.add_handler(CommandHandler("unlockbot", unlock_cmd))
+    app.add_handler(CommandHandler("unlockboot", unlock_cmd))
     app.add_handler(CommandHandler("setpin", setpin_cmd))
     app.add_handler(CommandHandler("pin", pin_cmd))
     app.add_handler(CommandHandler("lockadmin", lockadmin_cmd))
