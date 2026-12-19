@@ -515,9 +515,21 @@ async def lockadmin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await _safe_delete(update.message)
     if not user or not is_admin(user.id):
         return
+    if not has_admin_pin():
+        if update.effective_chat:
+            await update.effective_chat.send_message(
+                "⚠️ <b>មិនទាន់អាចចាក់សោ Admin Panel បានទេ ព្រោះអ្នកមិនទាន់កំណត់ Admin PIN!</b>\n\n"
+                "សូមវាយ៖ <code>/setpin លេខកូដរបស់អ្នក</code> (យ៉ាងតិច ៤ ខ្ទង់) ជាមុនសិន។",
+                parse_mode="HTML",
+            )
+        return
     _ADMIN_UNLOCKED_UNTIL.pop(user.id, None)
     if update.effective_chat:
-        await update.effective_chat.send_message("🔐 បានចាក់សោ Admin Panel ភ្លាមៗរួចរាល់!")
+        await update.effective_chat.send_message(
+            "🔐 <b>បានចាក់សោ Admin Panel ភ្លាមៗរួចរាល់!</b>\n"
+            "ដើម្បីបើកវិញ សូមវាយ <code>/pin លេខកូដរបស់អ្នក</code>។",
+            parse_mode="HTML",
+        )
 
 
 async def show_security_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -5227,8 +5239,22 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             )
             await show_security_menu(update, context)
         elif data == "admin:sec_lockadmin":
+            if not has_admin_pin():
+                await query.answer(
+                    "⚠️ មិនទាន់បានកំណត់ Admin PIN ទេ! សូមវាយ /setpin លេខកូដ ជាមុនសិន។",
+                    show_alert=True,
+                )
+                return
             _ADMIN_UNLOCKED_UNTIL.pop(user_id, None)
             await query.answer("🔐 បានចាក់សោ Admin Panel ភ្លាមៗ!", show_alert=True)
+            await send_or_edit(
+                update,
+                "🔐 <b>Admin Panel ត្រូវបានចាក់សោរួចរាល់!</b>\n\n"
+                "ដើម្បីបើកប្រើ Admin វិញ សូមវាយ៖ <code>/pin លេខកូដរបស់អ្នក</code>",
+                reply_markup=InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="primary")]]
+                ),
+            )
         elif data == "admin:sec_pin_help":
             await query.answer()
             await send_or_edit(
