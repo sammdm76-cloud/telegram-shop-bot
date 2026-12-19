@@ -220,7 +220,7 @@ def _is_admin_action(update: Update) -> bool:
     if update.message and update.message.text:
         txt = update.message.text.strip().lower()
         cmd = txt.split()[0].split("@")[0] if txt.startswith("/") else ""
-        if cmd in {"/admin", "/setpin", "/lockadmin", "/autolock", "/broadcast"}:
+        if cmd in {"/admin", "/setpin", "/lockadmin", "/autolock", "/broadcast", "/migratelocal", "/backup"}:
             return True
     return False
 
@@ -545,6 +545,46 @@ async def lockadmin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
 
 
+async def migratelocal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if not user or not is_admin(user.id):
+        return
+    if not os.getenv("DATABASE_URL", "").strip():
+        await update.message.reply_text(
+            "ℹ️ បច្ចុប្បន្ន Bot កំពុងប្រើ <code>shop.db</code> ក្នុង Server ផ្ទាល់រួចហើយ!",
+            parse_mode="HTML",
+        )
+        return
+    status_msg = await update.message.reply_text("⏳ កំពុងផ្ទេរទិន្នន័យទាំងអស់ពី Neon មកក្នុង <code>shop.db</code>...", parse_mode="HTML")
+    try:
+        counts = await asyncio.to_thread(db.migrate_pg_to_sqlite)
+        summary = "\n".join(f"• {k}: <b>{v}</b>" for k, v in counts.items())
+        await status_msg.edit_text(
+            "✅ <b>បានផ្ទេរទិន្នន័យពី Neon មក <code>shop.db</code> ជោគជ័យ!</b>\n\n"
+            f"{summary}\n\n"
+            "👉 <b>ជំហានបន្ទាប់</b>៖ ចូល <b>Anajak Cloud → Files → .env</b> → លុបបន្ទាត់ <code>DATABASE_URL=...</code> ចោល → <b>Save</b> → ចុច <b>Restart Server</b>!",
+            parse_mode="HTML",
+        )
+    except Exception as exc:
+        await status_msg.edit_text(f"❌ ផ្ទេរទិន្នន័យបរាជ័យ៖ <code>{exc}</code>", parse_mode="HTML")
+
+
+async def backup_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if not user or not is_admin(user.id):
+        return
+    if not db.DB_PATH.exists():
+        await update.message.reply_text("⚠️ មិនទាន់មានឯកសារ <code>shop.db</code> នៅលើ Server នេះទេ។", parse_mode="HTML")
+        return
+    with open(db.DB_PATH, "rb") as f:
+        await update.message.reply_document(
+            document=f,
+            filename=f"shop_backup_{time.strftime('%Y%m%d_%H%M')}.db",
+            caption="💾 <b>Backup Database (shop.db)</b>",
+            parse_mode="HTML",
+        )
+
+
 async def autolock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     await _safe_delete(update.message)
@@ -766,12 +806,21 @@ async def send_or_edit(
 # ---------------------------------------------------------------------------
 
 
+_SEEN_USERS_TS: dict[int, float] = {}
+
+
 def _record_user_safe(user: object) -> None:
     if not user:
         return
     try:
+        uid = int(getattr(user, "id", 0) or 0)
+        now = time.time()
+        if uid and (now - _SEEN_USERS_TS.get(uid, 0.0) < 3600.0):
+            return
         if hasattr(db, "record_user"):
-            db.record_user(user.id, getattr(user, "first_name", "") or "")  # type: ignore[attr-defined]
+            db.record_user(uid, getattr(user, "first_name", "") or "")  # type: ignore[attr-defined]
+            if uid:
+                _SEEN_USERS_TS[uid] = now
     except Exception:
         pass
 
@@ -5143,10 +5192,19 @@ async def admin_skip_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 # ---------------------------------------------------------------------------
 
 
+async def _answer_cb_bg(query) -> None:
+    try:
+        await query.answer()
+    except Exception:
+        pass
+
+
 async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     data = query.data
-    if not data.startswith(("cart:add:", "cart:inc:")):
+    if data.startswith(("menu:", "shop:", "free:", "tools:list", "tools:view:", "orders:", "cart:view")):
+        asyncio.create_task(_answer_cb_bg(query))
+    elif not data.startswith(("cart:add:", "cart:inc:")):
         await query.answer()
     user_id = update.effective_user.id
     _record_user_safe(update.effective_user)
@@ -5956,6 +6014,8 @@ def main() -> None:
         .read_timeout(20.0)
         .write_timeout(20.0)
         .pool_timeout(10.0)
+        .connection_pool_size(16)
+        .get_updates_connection_pool_size(4)
         .concurrent_updates(True)
         .build()
     )
@@ -6268,6 +6328,8 @@ def main() -> None:
     app.add_handler(CommandHandler("pin", pin_cmd))
     app.add_handler(CommandHandler("lockadmin", lockadmin_cmd))
     app.add_handler(CommandHandler("autolock", autolock_cmd))
+    app.add_handler(CommandHandler("migratelocal", migratelocal_cmd))
+    app.add_handler(CommandHandler("backup", backup_cmd))
     app.add_handler(checkout_conv)
     app.add_handler(add_prod_conv)
     app.add_handler(set_qr_conv)

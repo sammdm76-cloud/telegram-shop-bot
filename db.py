@@ -3,6 +3,8 @@
 import os
 import secrets
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +41,20 @@ class _PgCursor:
         return [_PgRow(r) for r in self._cur.fetchall()]
 
 
+_READ_CACHE: dict[Any, tuple[float, Any]] = {}
+
+
+def _rc_get(key: Any, ttl: float = 15.0) -> Any:
+    entry = _READ_CACHE.get(key)
+    if entry is not None and (time.time() - entry[0] < ttl):
+        return entry[1]
+    return None
+
+
+def _rc_set(key: Any, val: Any) -> None:
+    _READ_CACHE[key] = (time.time(), val)
+
+
 class _PgConn:
     """Thin wrapper around a psycopg connection matching sqlite3.Connection usage."""
 
@@ -48,15 +64,41 @@ class _PgConn:
         self._conn = conn
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> _PgCursor:
+        if not sql.lstrip().upper().startswith(("SELECT", "PRAGMA")):
+            _READ_CACHE.clear()
         pg_sql = sql.replace("?", "%s")
         cur = self._conn.cursor()
         cur.execute(pg_sql, params)
         return _PgCursor(cur)
 
     def executemany(self, sql: str, seq_of_params: list[tuple[Any, ...]]) -> None:
+        _READ_CACHE.clear()
         pg_sql = sql.replace("?", "%s")
         with self._conn.cursor() as cur:
             cur.executemany(pg_sql, seq_of_params)
+
+
+_PG_LOCAL = threading.local()
+
+
+def _get_pg_conn(database_url: str):
+    import psycopg
+    from psycopg.rows import dict_row
+
+    conn = getattr(_PG_LOCAL, "conn", None)
+    last_used = getattr(_PG_LOCAL, "last_used", 0.0)
+    if conn is not None:
+        if getattr(conn, "closed", True) or (time.time() - last_used > 240):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+    if conn is None:
+        conn = psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10)
+        _PG_LOCAL.conn = conn
+    _PG_LOCAL.last_used = time.time()
+    return conn
 
 
 @contextmanager
@@ -65,17 +107,26 @@ def get_conn(db_path: Path = DB_PATH):
     database_url = _get_database_url()
     if database_url and db_path == DB_PATH:
         import psycopg
-        from psycopg.rows import dict_row
 
-        conn = psycopg.connect(database_url, row_factory=dict_row)
+        conn = _get_pg_conn(database_url)
         try:
             yield _PgConn(conn)
             conn.commit()
-        except Exception:
-            conn.rollback()
+            _PG_LOCAL.last_used = time.time()
+        except (psycopg.OperationalError, psycopg.InterfaceError):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            _PG_LOCAL.conn = None
+            conn = _get_pg_conn(database_url)
             raise
-        finally:
-            conn.close()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                _PG_LOCAL.conn = None
+            raise
         return
 
     conn = sqlite3.connect(db_path)
@@ -376,28 +427,49 @@ def get_categories(db_path: Path = DB_PATH) -> list[str]:
 
 
 def get_products_by_category(category: str, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    if db_path == DB_PATH:
+        cached = _rc_get(("prods_cat", category))
+        if cached is not None:
+            return [dict(r) for r in cached]
     with get_conn(db_path) as conn:
         rows = conn.execute(
             "SELECT * FROM products WHERE is_active = 1 AND category = ? ORDER BY id",
             (category,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        res = [dict(r) for r in rows]
+        if db_path == DB_PATH:
+            _rc_set(("prods_cat", category), res)
+        return [dict(r) for r in res]
 
 
 def get_all_products(active_only: bool = True, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    if db_path == DB_PATH:
+        cached = _rc_get(("all_prods", active_only))
+        if cached is not None:
+            return [dict(r) for r in cached]
     with get_conn(db_path) as conn:
         query = "SELECT * FROM products"
         if active_only:
             query += " WHERE is_active = 1"
         query += " ORDER BY category, id"
         rows = conn.execute(query).fetchall()
-        return [dict(r) for r in rows]
+        res = [dict(r) for r in rows]
+        if db_path == DB_PATH:
+            _rc_set(("all_prods", active_only), res)
+        return [dict(r) for r in res]
 
 
 def get_product(product_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    if db_path == DB_PATH:
+        cached = _rc_get(("prod", product_id))
+        if cached is not None:
+            return dict(cached)
     with get_conn(db_path) as conn:
         row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-        return dict(row) if row else None
+        res = dict(row) if row else None
+        if db_path == DB_PATH and res is not None:
+            _rc_set(("prod", product_id), res)
+        return dict(res) if res is not None else None
 
 
 def add_product(
@@ -493,6 +565,10 @@ def clear_cart(user_id: int, db_path: Path = DB_PATH) -> None:
 
 
 def get_cart(user_id: int, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    if db_path == DB_PATH:
+        cached = _rc_get(("cart", user_id))
+        if cached is not None:
+            return [dict(r) for r in cached]
     with get_conn(db_path) as conn:
         rows = conn.execute(
             """
@@ -505,7 +581,10 @@ def get_cart(user_id: int, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
             """,
             (user_id,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        res = [dict(r) for r in rows]
+        if db_path == DB_PATH:
+            _rc_set(("cart", user_id), res)
+        return [dict(r) for r in res]
 
 
 def create_order(
@@ -611,10 +690,22 @@ def update_order_status(order_id: int, status: str, db_path: Path = DB_PATH) -> 
         conn.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
 
 
+_SETTINGS_CACHE: dict[str, str | None] = {}
+_SETTINGS_CACHE_TS: dict[str, float] = {}
+
+
 def get_setting(key: str, default: str | None = None, db_path: Path = DB_PATH) -> str | None:
+    now = time.time()
+    if db_path == DB_PATH and key in _SETTINGS_CACHE and (now - _SETTINGS_CACHE_TS.get(key, 0.0) < 15.0):
+        val = _SETTINGS_CACHE[key]
+        return val if val is not None else default
     with get_conn(db_path) as conn:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-        return row["value"] if row else default
+        val = row["value"] if row else None
+        if db_path == DB_PATH:
+            _SETTINGS_CACHE[key] = val
+            _SETTINGS_CACHE_TS[key] = now
+        return val if val is not None else default
 
 
 def set_setting(key: str, value: str, db_path: Path = DB_PATH) -> None:
@@ -627,9 +718,16 @@ def set_setting(key: str, value: str, db_path: Path = DB_PATH) -> None:
             """,
             (key, value),
         )
+    if db_path == DB_PATH:
+        _SETTINGS_CACHE[key] = value
+        _SETTINGS_CACHE_TS[key] = time.time()
 
 
 def get_brands(db_path: Path = DB_PATH) -> list[str]:
+    if db_path == DB_PATH:
+        cached = _rc_get("brands")
+        if cached is not None:
+            return list(cached)
     with get_conn(db_path) as conn:
         order_col = "id" if getattr(conn, "is_postgres", False) else "rowid"
         rows = conn.execute(f"SELECT name FROM brands ORDER BY {order_col}").fetchall()
@@ -640,6 +738,8 @@ def get_brands(db_path: Path = DB_PATH) -> list[str]:
         for r in cat_rows:
             if r["category"] not in brands:
                 brands.append(r["category"])
+        if db_path == DB_PATH:
+            _rc_set("brands", list(brands))
         return brands
 
 
@@ -675,15 +775,29 @@ def delete_brand(name: str, db_path: Path = DB_PATH) -> None:
 
 
 def get_free_resources(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    if db_path == DB_PATH:
+        cached = _rc_get("free_res")
+        if cached is not None:
+            return [dict(r) for r in cached]
     with get_conn(db_path) as conn:
         rows = conn.execute("SELECT * FROM free_resources ORDER BY id DESC").fetchall()
-        return [dict(r) for r in rows]
+        res = [dict(r) for r in rows]
+        if db_path == DB_PATH:
+            _rc_set("free_res", res)
+        return [dict(r) for r in res]
 
 
 def get_free_resource(res_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    if db_path == DB_PATH:
+        cached = _rc_get(("free_res_one", res_id))
+        if cached is not None:
+            return dict(cached)
     with get_conn(db_path) as conn:
         row = conn.execute("SELECT * FROM free_resources WHERE id = ?", (res_id,)).fetchone()
-        return dict(row) if row else None
+        res = dict(row) if row else None
+        if db_path == DB_PATH and res is not None:
+            _rc_set(("free_res_one", res_id), res)
+        return dict(res) if res is not None else None
 
 
 def add_free_resource(
@@ -839,11 +953,18 @@ def delete_auto_reply(ar_id: int, db_path: Path = DB_PATH) -> None:
 
 
 def get_user_credit(user_id: int, db_path: Path = DB_PATH) -> float:
+    if db_path == DB_PATH:
+        cached = _rc_get(("credit", user_id))
+        if cached is not None:
+            return float(cached)
     with get_conn(db_path) as conn:
         row = conn.execute(
             "SELECT credit_balance FROM bot_users WHERE user_id = ?", (user_id,)
         ).fetchone()
-        return float(row["credit_balance"]) if row else 0.0
+        val = float(row["credit_balance"]) if row else 0.0
+        if db_path == DB_PATH:
+            _rc_set(("credit", user_id), val)
+        return val
 
 
 def add_user_credit(user_id: int, amount: float, db_path: Path = DB_PATH) -> float:
@@ -923,19 +1044,33 @@ def set_topup_status(topup_id: int, status: str, db_path: Path = DB_PATH) -> Non
 
 
 def get_tool_rentals(active_only: bool = True, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    if db_path == DB_PATH:
+        cached = _rc_get(("tools", active_only))
+        if cached is not None:
+            return [dict(r) for r in cached]
     with get_conn(db_path) as conn:
         q = "SELECT * FROM tool_rentals"
         if active_only:
             q += " WHERE is_active = 1"
         q += " ORDER BY id DESC"
         rows = conn.execute(q).fetchall()
-        return [dict(r) for r in rows]
+        res = [dict(r) for r in rows]
+        if db_path == DB_PATH:
+            _rc_set(("tools", active_only), res)
+        return [dict(r) for r in res]
 
 
 def get_tool_rental(item_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    if db_path == DB_PATH:
+        cached = _rc_get(("tool_one", item_id))
+        if cached is not None:
+            return dict(cached)
     with get_conn(db_path) as conn:
         row = conn.execute("SELECT * FROM tool_rentals WHERE id = ?", (item_id,)).fetchone()
-        return dict(row) if row else None
+        res = dict(row) if row else None
+        if db_path == DB_PATH and res is not None:
+            _rc_set(("tool_one", item_id), res)
+        return dict(res) if res is not None else None
 
 
 def add_tool_rental(
@@ -1074,3 +1209,83 @@ def update_free_resource_content(
             """,
             (res_type, file_id, url, description, res_id),
         )
+
+
+def migrate_pg_to_sqlite(db_path: Path = DB_PATH) -> dict[str, int]:
+    """Copy all tables from PostgreSQL (DATABASE_URL) into local SQLite shop.db."""
+    database_url = _get_database_url()
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is not set.")
+
+    import psycopg
+    from psycopg.rows import dict_row
+
+    # 1. Initialize local SQLite schema without touching PostgreSQL
+    saved_url = os.environ.pop("DATABASE_URL", None)
+    try:
+        init_db(db_path)
+    finally:
+        if saved_url is not None:
+            os.environ["DATABASE_URL"] = saved_url
+
+    tables = [
+        "brands",
+        "products",
+        "cart_items",
+        "orders",
+        "order_items",
+        "settings",
+        "free_resources",
+        "bot_users",
+        "auto_replies",
+        "topups",
+        "tool_rentals",
+        "resellers",
+    ]
+    clear_order = [
+        "order_items",
+        "orders",
+        "cart_items",
+        "products",
+        "brands",
+        "settings",
+        "free_resources",
+        "bot_users",
+        "auto_replies",
+        "topups",
+        "tool_rentals",
+        "resellers",
+    ]
+
+    counts: dict[str, int] = {}
+    pg_conn = psycopg.connect(database_url, row_factory=dict_row, connect_timeout=15)
+    sq_conn = sqlite3.connect(db_path)
+    try:
+        sq_conn.execute("PRAGMA foreign_keys = OFF")
+        for tbl in clear_order:
+            sq_conn.execute(f"DELETE FROM {tbl}")
+
+        for tbl in tables:
+            with pg_conn.cursor() as cur:
+                cur.execute(f"SELECT * FROM {tbl}")
+                rows = cur.fetchall()
+            counts[tbl] = len(rows)
+            if not rows:
+                continue
+            cols = list(rows[0].keys())
+            col_list = ", ".join(cols)
+            placeholders = ", ".join("?" for _ in cols)
+            values = [tuple(r[c] for c in cols) for r in rows]
+            sq_conn.executemany(
+                f"INSERT OR REPLACE INTO {tbl} ({col_list}) VALUES ({placeholders})",
+                values,
+            )
+        sq_conn.commit()
+    except Exception:
+        sq_conn.rollback()
+        raise
+    finally:
+        pg_conn.close()
+        sq_conn.close()
+
+    return counts
