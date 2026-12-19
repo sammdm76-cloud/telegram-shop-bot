@@ -172,6 +172,15 @@ def is_bot_locked() -> bool:
     return BOT_LOCKED_ENV or (db.get_setting("bot_locked", "0") == "1")
 
 
+def get_admin_autolock_minutes() -> int:
+    raw = db.get_setting("admin_autolock_mins", "30") or "30"
+    try:
+        mins = int(raw)
+        return mins if 1 <= mins <= 1440 else 30
+    except ValueError:
+        return 30
+
+
 def is_admin_unlocked(user_id: int) -> bool:
     if not has_admin_pin():
         return True
@@ -211,7 +220,7 @@ def _is_admin_action(update: Update) -> bool:
     if update.message and update.message.text:
         txt = update.message.text.strip().lower()
         cmd = txt.split()[0].split("@")[0] if txt.startswith("/") else ""
-        if cmd in {"/admin", "/setpin", "/lockadmin", "/broadcast"}:
+        if cmd in {"/admin", "/setpin", "/lockadmin", "/autolock", "/broadcast"}:
             return True
     return False
 
@@ -320,7 +329,7 @@ async def security_gate_handler(update: Update, context: ContextTypes.DEFAULT_TY
                     await update.effective_chat.send_message(
                         "🔐 <b>ប្រព័ន្ធការពារសុវត្ថិភាព Admin!</b>\n\n"
                         "Admin Panel ត្រូវបានចាក់សោដោយលេខកូដសម្ងាត់ 2FA។\n"
-                        "សូមវាយ៖ <code>/pin លេខកូដរបស់អ្នក</code> ដើម្បីដោះសោ (៣០ នាទី)។",
+                        f"សូមវាយ៖ <code>/pin លេខកូដរបស់អ្នក</code> ដើម្បីដោះសោ ({get_admin_autolock_minutes()} នាទី)។",
                         parse_mode="HTML",
                     )
                 except Exception:
@@ -404,7 +413,7 @@ async def unlock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
 
     db.set_setting("bot_locked", "0")
-    _ADMIN_UNLOCKED_UNTIL[user.id] = now + 1800
+    _ADMIN_UNLOCKED_UNTIL[user.id] = now + get_admin_autolock_minutes() * 60
     if update.effective_chat:
         await update.effective_chat.send_message(
             "✅ <b>បានដោះសោ Bot វិញរួចរាល់!</b>\n🟢 ប្រព័ន្ធដំណើរការធម្មតាឡើងវិញហើយ។",
@@ -438,7 +447,7 @@ async def setpin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             )
         return
     db.set_setting("admin_pin_hash", _hash_pin(pin))
-    _ADMIN_UNLOCKED_UNTIL[user.id] = time.time() + 1800
+    _ADMIN_UNLOCKED_UNTIL[user.id] = time.time() + get_admin_autolock_minutes() * 60
     if update.effective_chat:
         await update.effective_chat.send_message(
             "🔐 <b>បានកំណត់លេខកូដសម្ងាត់ Admin (2FA PIN) រួចរាល់!</b>\n\n"
@@ -502,10 +511,11 @@ async def pin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     _PIN_FAIL_COUNT[user.id] = 0
-    _ADMIN_UNLOCKED_UNTIL[user.id] = now + 1800
+    mins = get_admin_autolock_minutes()
+    _ADMIN_UNLOCKED_UNTIL[user.id] = now + mins * 60
     if update.effective_chat:
         await update.effective_chat.send_message(
-            "🔓 <b>បានដោះសោ Admin Panel រួចរាល់ (សុពលភាព ៣០ នាទី)!</b>\nសូមវាយ <code>/admin</code> ដើម្បីចូលគ្រប់គ្រង។",
+            f"🔓 <b>បានដោះសោ Admin Panel រួចរាល់ (សុពលភាព {mins} នាទី)!</b>\nសូមវាយ <code>/admin</code> ដើម្បីចូលគ្រប់គ្រង។",
             parse_mode="HTML",
         )
 
@@ -532,14 +542,44 @@ async def lockadmin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
 
 
+async def autolock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    await _safe_delete(update.message)
+    if not user or not is_admin(user.id):
+        return
+    raw = " ".join(context.args).strip() if context.args else ""
+    try:
+        mins = int(raw)
+        if not (1 <= mins <= 1440):
+            raise ValueError
+    except ValueError:
+        if update.effective_chat:
+            await update.effective_chat.send_message(
+                "⚠️ សូមវាយចំនួននាទីពី <b>1 ដល់ 1440</b>!\n"
+                "ឧទាហរណ៍៖ <code>/autolock 5</code> (ចាក់សោស្វ័យប្រវត្តិក្រោយ ៥ នាទី)",
+                parse_mode="HTML",
+            )
+        return
+    db.set_setting("admin_autolock_mins", str(mins))
+    if user.id in _ADMIN_UNLOCKED_UNTIL:
+        _ADMIN_UNLOCKED_UNTIL[user.id] = time.time() + mins * 60
+    if update.effective_chat:
+        await update.effective_chat.send_message(
+            f"⏱️ <b>បានកំណត់ Auto-Lock Admin រៀងរាល់ {mins} នាទី រួចរាល់!</b>",
+            parse_mode="HTML",
+        )
+
+
 async def show_security_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     locked_txt = "🔒 <b>កំពុងចាក់សោ (LOCKED)</b>" if is_bot_locked() else "🟢 <b>ដំណើរការធម្មតា</b>"
     pin_txt = "✅ <b>បានបើកការការពារ 2FA PIN</b>" if has_admin_pin() else "⚠️ <b>មិនទាន់កំណត់ PIN</b>"
+    al_mins = get_admin_autolock_minutes()
     alert_txt = "✅ <b>បានភ្ជាប់</b>" if SECURITY_ALERT_CHAT_ID else "មិនទាន់ដាក់ (ផ្ញើទៅ Admin ID)"
     kb = InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("🚨 ចាក់សោ Bot បន្ទាន់ (Lockdown)", callback_data="admin:sec_lock", style="danger")],
             [InlineKeyboardButton("🔐 ចាក់សោ Admin Panel ឥឡូវនេះ", callback_data="admin:sec_lockadmin", style="primary")],
+            [InlineKeyboardButton(f"⏱️ កំណត់ម៉ោង Auto-Lock ({al_mins} នាទី)", callback_data="admin:sec_autolock", style="primary")],
             [InlineKeyboardButton("🔑 របៀបដាក់ / ប្តូរ Admin PIN", callback_data="admin:sec_pin_help", style="success")],
             [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")],
         ]
@@ -549,12 +589,14 @@ async def show_security_menu(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "🛡️ <b>មជ្ឈមណ្ឌលសុវត្ថិភាព (Security Center)</b>\n\n"
         f"• ស្ថានភាព Bot៖ {locked_txt}\n"
         f"• លេខកូដ Admin PIN៖ {pin_txt}\n"
+        f"• Auto-Lock Admin៖ <b>{al_mins} នាទី</b>\n"
         f"• ឆាតទទួលសារព្រមានបម្រុង៖ {alert_txt}\n\n"
         "<b>ពាក្យបញ្ជារហ័ស៖</b>\n"
         "• <code>/lock</code> ឬ <code>/panic</code> — ចាក់សោ Bot ទាំងមូលភ្លាមៗ\n"
         "• <code>/unlock លេខកូដ</code> — បើកសោ Bot វិញ\n"
         "• <code>/setpin លេខកូដ</code> — កំណត់លេខកូដការពារ Admin\n"
-        "• <code>/pin លេខកូដ</code> — ដោះសោ Admin (៣០ នាទី)\n"
+        f"• <code>/pin លេខកូដ</code> — ដោះសោ Admin ({al_mins} នាទី)\n"
+        "• <code>/autolock នាទី</code> — កំណត់ម៉ោង Auto-Lock ដោយខ្លួនឯង\n"
         "• <code>/lockadmin</code> — ចាក់សោ Admin ភ្លាមៗ",
         reply_markup=kb,
     )
@@ -5255,6 +5297,42 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     [[InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="primary")]]
                 ),
             )
+        elif data == "admin:sec_autolock":
+            await query.answer()
+            cur = get_admin_autolock_minutes()
+            kb = InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton("1 នាទី", callback_data="admin:sec_set_al:1", style="primary"),
+                        InlineKeyboardButton("3 នាទី", callback_data="admin:sec_set_al:3", style="primary"),
+                        InlineKeyboardButton("5 នាទី", callback_data="admin:sec_set_al:5", style="primary"),
+                    ],
+                    [
+                        InlineKeyboardButton("10 នាទី", callback_data="admin:sec_set_al:10", style="primary"),
+                        InlineKeyboardButton("15 នាទី", callback_data="admin:sec_set_al:15", style="primary"),
+                        InlineKeyboardButton("30 នាទី", callback_data="admin:sec_set_al:30", style="primary"),
+                    ],
+                    [
+                        InlineKeyboardButton("60 នាទី (1 ម៉ោង)", callback_data="admin:sec_set_al:60", style="success"),
+                        InlineKeyboardButton("120 នាទី (2 ម៉ោង)", callback_data="admin:sec_set_al:120", style="success"),
+                    ],
+                    [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:security")],
+                ]
+            )
+            await send_or_edit(
+                update,
+                f"⏱️ <b>កំណត់ម៉ោង Auto-Lock Admin Panel</b>\n\n"
+                f"បច្ចុប្បន្ន៖ <b>{cur} នាទី</b>\n\n"
+                "សូមជ្រើសរើសរយៈពេលខាងក្រោម ឬវាយពាក្យបញ្ជា <code>/autolock លេខនាទី</code> (ពី 1 ដល់ 1440 នាទី)៖",
+                reply_markup=kb,
+            )
+        elif data.startswith("admin:sec_set_al:"):
+            mins = int(data.split("admin:sec_set_al:", 1)[1])
+            db.set_setting("admin_autolock_mins", str(mins))
+            if user_id in _ADMIN_UNLOCKED_UNTIL:
+                _ADMIN_UNLOCKED_UNTIL[user_id] = time.time() + mins * 60
+            await query.answer(f"✅ បានកំណត់ Auto-Lock {mins} នាទី!", show_alert=True)
+            await show_security_menu(update, context)
         elif data == "admin:sec_pin_help":
             await query.answer()
             await send_or_edit(
@@ -6182,6 +6260,7 @@ def main() -> None:
     app.add_handler(CommandHandler("setpin", setpin_cmd))
     app.add_handler(CommandHandler("pin", pin_cmd))
     app.add_handler(CommandHandler("lockadmin", lockadmin_cmd))
+    app.add_handler(CommandHandler("autolock", autolock_cmd))
     app.add_handler(checkout_conv)
     app.add_handler(add_prod_conv)
     app.add_handler(set_qr_conv)
