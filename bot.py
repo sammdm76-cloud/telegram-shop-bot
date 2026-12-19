@@ -344,6 +344,9 @@ async def security_gate_handler(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def lock_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if context.args and context.args[0].strip().lower() == "admin":
+        await lockadmin_cmd(update, context)
+        return
     user = update.effective_user
     await _safe_delete(update.message)
     if not user or not is_admin(user.id):
