@@ -6750,6 +6750,8 @@ def start_health_server() -> None:
                         "ok": True,
                         "shop_name": SHOP_NAME,
                         "currency": CURRENCY,
+                        "shop_notice": (db.get_setting("shop_notice", "") or "").strip(),
+                        "contact_url": ADMIN_CONTACT_URL,
                         "user_name": tg_user.get("first_name") or "Customer",
                         "credit": db.get_user_credit(uid),
                         "brands": db.get_brands(),
@@ -6768,6 +6770,7 @@ def start_health_server() -> None:
                             {
                                 "id": t["id"],
                                 "name": t["name"],
+                                "deal_type": t.get("deal_type", "rent"),
                                 "duration": t.get("duration", ""),
                                 "price": float(t["price"]),
                                 "stock": int(t.get("stock", 1)),

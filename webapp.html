@@ -3,134 +3,326 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>Mini Shop App</title>
+  <title>HomeUnlockBot • Premium Store</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
-      --bg: #0b1120;
-      --card: #162033;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #0ea5e9;
-      --accent-text: #ffffff;
-      --price-color: #4ade80;
-      --danger: #ef4444;
-      --border: rgba(148, 163, 184, 0.22);
+      --pearl: #f8fafc;
+      --sky: #e0f2fe;
+      --lavender: #ede9fe;
+      --gold-bg: #fef3c7;
+      --gold-text: #92400e;
+      --gold-border: rgba(217, 119, 6, 0.32);
+      --glass: rgba(255, 255, 255, 0.78);
+      --glass-strong: rgba(255, 255, 255, 0.92);
+      --glass-border: rgba(255, 255, 255, 0.95);
+      --text: #0f172a;
+      --subtext: #475569;
+      --primary: #3b82f6;
+      --primary-deep: #2563eb;
+      --emerald: #059669;
+      --danger: #dc2626;
+      --shadow-soft: 0 10px 28px rgba(30, 41, 59, 0.08);
+      --shadow-card: 0 6px 18px rgba(59, 130, 246, 0.07);
     }
+
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
-      margin: 0; padding: 0 0 76px 0;
-      background: var(--bg); color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 0 0 84px 0;
+      min-height: 100vh;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Khmer OS Battambang", sans-serif;
       font-size: 14px;
+      background:
+        radial-gradient(circle at 12% 8%, var(--sky) 0%, transparent 45%),
+        radial-gradient(circle at 88% 12%, var(--lavender) 0%, transparent 46%),
+        radial-gradient(circle at 50% 95%, var(--gold-bg) 0%, transparent 50%),
+        var(--pearl);
+      background-attachment: fixed;
     }
+
+    /* Glass Header */
     .header {
-      position: sticky; top: 0; z-index: 20;
-      background: var(--card); border-bottom: 1px solid var(--border);
-      padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      position: sticky; top: 0; z-index: 30;
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+      padding: 12px 14px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
     }
-    .shop-title { font-weight: 700; font-size: 15px; line-height: 1.25; }
-    .user-sub { font-size: 12px; color: var(--muted); }
+    .brand-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-logo {
+      width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
+      background: linear-gradient(145deg, #ffffff 0%, #e0f2fe 45%, #ede9fe 100%);
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      box-shadow: 0 4px 12px rgba(59, 130, 246, 0.16), inset 0 1px 0 #ffffff;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .chrome-title {
+      font-weight: 800; font-size: 16px; letter-spacing: -0.2px; line-height: 1.2;
+      background: linear-gradient(135deg, #0f172a 0%, #475569 38%, #1e293b 52%, #64748b 72%, #0f172a 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.9));
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .user-sub { font-size: 12px; color: var(--subtext); font-weight: 600; }
+
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .icon-btn {
+      width: 36px; height: 36px; border-radius: 11px; border: 1px solid rgba(148, 163, 184, 0.25);
+      background: var(--glass-strong); color: var(--text); font-size: 15px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 3px 8px rgba(15, 23, 42, 0.06), inset 0 1px 0 #fff;
+      transition: transform .15s ease;
+    }
+    .icon-btn:active { transform: scale(0.95); }
+
     .credit-pill {
-      background: #16a34a; color: #ffffff;
-      border: 1px solid #15803d;
-      padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: 13px;
-      display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;
+      background: linear-gradient(145deg, #fef3c7 0%, #fde68a 100%);
+      color: var(--gold-text);
+      border: 1px solid var(--gold-border);
+      padding: 7px 12px; border-radius: 999px; font-weight: 800; font-size: 13px;
+      display: flex; align-items: center; gap: 5px; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(217, 119, 6, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+      transition: transform .15s ease;
     }
+    .credit-pill:active { transform: translateY(1px); }
+
+    /* Hero + Announcement */
+    .section { padding: 10px 14px 4px; }
+    .hero-card {
+      background: linear-gradient(135deg, rgba(255,255,255,0.88) 0%, rgba(224,242,254,0.78) 55%, rgba(237,233,254,0.82) 100%);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border);
+      border-radius: 20px; padding: 14px;
+      box-shadow: var(--shadow-soft);
+    }
+    .hero-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .hero-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: linear-gradient(135deg, #fef3c7, #fde68a); color: var(--gold-text);
+      border: 1px solid var(--gold-border);
+    }
+    .hero-sub { font-size: 12px; color: var(--subtext); margin-top: 6px; line-height: 1.45; }
+
+    .promo-banner {
+      margin-top: 10px; padding: 10px 12px; border-radius: 14px;
+      background: linear-gradient(135deg, rgba(254, 243, 199, 0.72), rgba(255, 255, 255, 0.88));
+      border: 1px solid var(--gold-border);
+      color: #78350f; font-size: 12.5px; font-weight: 600; line-height: 1.45;
+      display: none;
+    }
+
+    /* Quick Action Tiles */
+    .quick-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px;
+    }
+    .q-tile {
+      background: var(--glass-strong);
+      border: 1px solid var(--glass-border);
+      border-radius: 14px; padding: 10px 4px; text-align: center; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05), inset 0 1px 0 #fff;
+      transition: transform .15s ease, box-shadow .15s ease;
+    }
+    .q-tile:active { transform: translateY(1px); }
+    .q-ico { font-size: 20px; display: block; margin-bottom: 3px; }
+    .q-lbl { font-size: 11px; font-weight: 700; color: var(--text); }
+
+    /* Search + Categories */
     .search-wrap { padding: 10px 14px 4px; }
     .search-input {
-      width: 100%; padding: 10px 12px; border-radius: 12px;
-      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      width: 100%; padding: 11px 14px; border-radius: 14px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: var(--glass-strong); color: var(--text);
       font-size: 14px; outline: none;
+      box-shadow: inset 0 2px 4px rgba(15, 23, 42, 0.03), 0 4px 12px rgba(15, 23, 42, 0.04);
     }
-    .cats {
-      display: flex; gap: 8px; overflow-x: auto; padding: 8px 14px; scrollbar-width: none;
-    }
+    .search-input::placeholder { color: #64748b; }
+
+    .cats { display: flex; gap: 8px; overflow-x: auto; padding: 8px 14px; scrollbar-width: none; }
     .cats::-webkit-scrollbar { display: none; }
     .chip {
-      flex: 0 0 auto; padding: 7px 13px; border-radius: 999px;
-      background: var(--card); color: var(--text); border: 1px solid var(--border);
-      font-size: 13px; font-weight: 600; cursor: pointer;
+      flex: 0 0 auto; padding: 8px 14px; border-radius: 999px;
+      background: var(--glass-strong); color: var(--subtext);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      font-size: 12.5px; font-weight: 700; cursor: pointer;
+      box-shadow: 0 3px 8px rgba(15, 23, 42, 0.04), inset 0 1px 0 #fff;
+      transition: all .15s ease;
     }
-    .chip.active { background: var(--accent); color: var(--accent-text); border-color: transparent; }
-    .grid {
-      display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 8px 14px;
+    .chip.active {
+      background: linear-gradient(145deg, #60a5fa 0%, #2563eb 100%);
+      color: #ffffff; border-color: transparent;
+      box-shadow: 0 5px 14px rgba(37, 99, 235, 0.28), inset 0 1px 0 rgba(255,255,255,0.45);
     }
+
+    /* Glass Product Cards */
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 8px 14px; }
     .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-      padding: 11px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+      background: var(--glass);
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--glass-border);
+      border-radius: 18px; padding: 12px;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+      box-shadow: var(--shadow-card), inset 0 1px 0 #ffffff;
+      animation: fadeUp .22s ease;
+    }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+    .prod-cat {
+      font-size: 10.5px; font-weight: 700; color: #4f46e5;
+      background: rgba(237, 233, 254, 0.9); display: inline-block;
+      padding: 2px 8px; border-radius: 999px; margin-bottom: 4px;
     }
     .prod-name {
-      font-weight: 600; font-size: 13px; line-height: 1.35;
+      font-weight: 700; font-size: 13px; line-height: 1.35; color: var(--text);
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     }
-    .prod-cat { font-size: 11px; color: var(--muted); }
     .prod-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 2px; }
-    .price { font-weight: 800; font-size: 15px; color: var(--price-color); }
-    .stock { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(56,189,248,.18); color: #38bdf8; }
-    .stock.out { background: rgba(239,68,68,.2); color: #f87171; }
-    .btn {
-      width: 100%; padding: 9px 10px; border: 0; border-radius: 10px;
-      background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 13px; cursor: pointer;
+    .price { font-weight: 800; font-size: 15px; color: var(--emerald); }
+    .stock {
+      font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+      background: #e0f2fe; color: #0369a1;
     }
-    .btn:disabled { background: #334155; color: #94a3b8; opacity: 1; cursor: not-allowed; }
-    .btn-sec { background: rgba(148,163,184,.18); color: var(--text); }
-    .btn-danger { background: var(--danger); color: #fff; }
+    .stock.out { background: #fee2e2; color: var(--danger); }
+
+    /* Glossy 3D Buttons */
+    .btn {
+      width: 100%; padding: 10px 12px; border: 0; border-radius: 12px;
+      background: linear-gradient(180deg, #60a5fa 0%, #2563eb 100%);
+      color: #ffffff; font-weight: 700; font-size: 13px; cursor: pointer;
+      box-shadow: 0 5px 14px rgba(37, 99, 235, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+      transition: transform .12s ease, box-shadow .12s ease;
+    }
+    .btn:active { transform: translateY(1px); box-shadow: 0 2px 6px rgba(37, 99, 235, 0.2); }
+    .btn:disabled {
+      background: linear-gradient(180deg, #e2e8f0 0%, #cbd5e1 100%);
+      color: #64748b; box-shadow: none; cursor: not-allowed;
+    }
+    .btn-gold {
+      background: linear-gradient(180deg, #fcd34d 0%, #d97706 100%);
+      color: #ffffff;
+      box-shadow: 0 5px 14px rgba(217, 119, 6, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    }
+    .btn-sec {
+      background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+      color: var(--text); border: 1px solid rgba(148, 163, 184, 0.35);
+      box-shadow: 0 3px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 #fff;
+    }
+
     .list { padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
     .row-card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px;
+      background: var(--glass);
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--glass-border);
+      border-radius: 18px; padding: 14px;
+      box-shadow: var(--shadow-card), inset 0 1px 0 #fff;
     }
+
+    /* Glass Bottom Tabbar */
     .tabbar {
       position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
-      background: var(--card); border-top: 1px solid var(--border);
-      display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 4px;
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border-top: 1px solid rgba(148, 163, 184, 0.24);
+      display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 4px 8px;
+      box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.05);
     }
     .tab-btn {
-      background: none; border: 0; color: var(--text); opacity: 0.7; padding: 6px 2px;
+      background: none; border: 0; color: var(--subtext); padding: 5px 2px;
       font-size: 11px; font-weight: 700; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
     }
-    .tab-btn.active { color: var(--accent); opacity: 1; }
-    .tab-icon { font-size: 18px; }
+    .tab-btn.active { color: var(--primary-deep); }
+    .tab-icon { font-size: 19px; }
+
+    /* Modals */
     .modal-bg {
-      position: fixed; inset: 0; background: rgba(0,0,0,.65); z-index: 50;
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35);
+      backdrop-filter: blur(4px); z-index: 50;
       display: none; align-items: flex-end; justify-content: center;
     }
     .modal-bg.open { display: flex; }
     .modal {
-      width: 100%; max-width: 520px; background: var(--bg); border-top-left-radius: 20px; border-top-right-radius: 20px;
-      padding: 16px; border-top: 1px solid var(--border); max-height: 85vh; overflow-y: auto;
+      width: 100%; max-width: 520px;
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+      border-top-left-radius: 24px; border-top-right-radius: 24px;
+      padding: 18px; border-top: 1px solid #fff;
+      box-shadow: 0 -10px 35px rgba(15, 23, 42, 0.14);
+      max-height: 86vh; overflow-y: auto;
     }
-    .qty-row { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+    .qty-row { display: flex; align-items: center; gap: 7px; margin: 14px 0; flex-wrap: wrap; }
     .qty-btn {
-      padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border);
-      background: var(--card); color: var(--text); font-weight: 700; cursor: pointer;
+      padding: 8px 13px; border-radius: 11px; border: 1px solid rgba(148, 163, 184, 0.32);
+      background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+      color: var(--text); font-weight: 700; cursor: pointer;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05), inset 0 1px 0 #fff;
     }
-    .qty-btn.active { background: var(--accent); color: var(--accent-text); border-color: transparent; }
-    .topup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+    .topup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
     .qr-box { text-align: center; margin-top: 12px; }
-    .qr-box img { max-width: 240px; border-radius: 12px; background: #fff; padding: 6px; }
+    .qr-box img {
+      max-width: 230px; border-radius: 16px; background: #fff; padding: 8px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1); border: 1px solid rgba(148, 163, 184, 0.25);
+    }
     .toast {
-      position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 60;
-      background: #111827; color: #fff; padding: 10px 16px; border-radius: 12px;
-      border: 1px solid var(--border); font-size: 13px; display: none; max-width: 90%; text-align: center;
+      position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 60;
+      background: rgba(15, 23, 42, 0.92); color: #fff; padding: 10px 16px; border-radius: 12px;
+      font-size: 13px; font-weight: 600; display: none; max-width: 90%; text-align: center;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.22);
     }
   </style>
 </head>
 <body>
   <div class="header">
-    <div>
-      <div class="shop-title" id="shopName">🛍️ Mini Shop</div>
-      <div class="user-sub" id="userLabel">កំពុងផ្ទុក...</div>
+    <div class="brand-wrap">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <path d="M7 10V7a5 5 0 0 1 9.8-1.5" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round"/>
+          <rect x="4" y="10" width="16" height="11" rx="3.5" fill="url(#g1)" stroke="#1e293b" stroke-width="1.4"/>
+          <circle cx="12" cy="15.5" r="1.6" fill="#fff"/>
+          <defs>
+            <linearGradient id="g1" x1="4" y1="10" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#60a5fa"/>
+              <stop offset="1" stop-color="#7c3aed"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
+      <div style="min-width:0;">
+        <div class="chrome-title" id="shopName">HomeUnlockBot</div>
+        <div class="user-sub" id="userLabel">សូមស្វាគមន៍</div>
+      </div>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;">
-      <button class="chip" onclick="loadData(true)" title="Refresh">🔄</button>
+    <div class="header-actions">
+      <button class="icon-btn" onclick="loadData(true)" title="Refresh">🔄</button>
       <div class="credit-pill" onclick="switchTab('topup')">💰 <span id="creditVal">$0</span></div>
     </div>
   </div>
 
   <div id="view-shop">
+    <div class="section">
+      <div class="hero-card">
+        <div class="hero-top">
+          <div>
+            <div class="hero-badge">✨ PREMIUM DIGITAL STORE</div>
+            <div class="hero-sub">ទិញ និងជួល Tool រហ័ស ទំនុកចិត្តខ្ពស់ ២៤/៧</div>
+          </div>
+          <button class="btn btn-gold" style="width:auto;padding:8px 12px;font-size:12px;" onclick="openContact()">💬 Admin</button>
+        </div>
+        <div class="promo-banner" id="promoBanner"></div>
+        <div class="quick-grid">
+          <div class="q-tile" onclick="selectDigitalTools()"><span class="q-ico">🛒</span><span class="q-lbl">Buy Tool</span></div>
+          <div class="q-tile" onclick="switchTab('tools')"><span class="q-ico">⏳</span><span class="q-lbl">Rent Tool</span></div>
+          <div class="q-tile" onclick="switchTab('topup')"><span class="q-ico">💳</span><span class="q-lbl">Deposit</span></div>
+          <div class="q-tile" onclick="switchTab('orders')"><span class="q-ico">📦</span><span class="q-lbl">Orders</span></div>
+        </div>
+      </div>
+    </div>
+
     <div class="search-wrap">
-      <input class="search-input" id="searchBox" placeholder="🔍 ស្វែងរកទំនិញ..." oninput="renderProducts()" />
+      <input class="search-input" id="searchBox" placeholder="🔍 ស្វែងរក Tool ឬសេវាកម្ម..." oninput="renderProducts()" />
     </div>
     <div class="cats" id="catList"></div>
     <div class="grid" id="prodGrid"></div>
@@ -143,8 +335,8 @@
   <div id="view-topup" style="display:none;">
     <div class="list">
       <div class="row-card">
-        <div style="font-weight:700;font-size:15px;">💰 ដាក់ប្រាក់ចូលគណនី (Bakong KHQR)</div>
-        <div style="font-size:12px;color:var(--muted);margin-top:4px;">ជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម៖</div>
+        <div style="font-weight:800;font-size:15px;">💳 ដាក់ប្រាក់ចូលគណនី (Bakong KHQR)</div>
+        <div style="font-size:12px;color:var(--subtext);margin-top:4px;">ជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម៖</div>
         <div class="topup-grid">
           <button class="qty-btn" onclick="createTopup(1)">$1</button>
           <button class="qty-btn" onclick="createTopup(2)">$2</button>
@@ -167,23 +359,23 @@
   </div>
 
   <div class="tabbar">
-    <button class="tab-btn active" id="tab-shop" onclick="switchTab('shop')"><span class="tab-icon">🛍️</span>ទំនិញ</button>
-    <button class="tab-btn" id="tab-tools" onclick="switchTab('tools')"><span class="tab-icon">🛠️</span>Tool/Box</button>
-    <button class="tab-btn" id="tab-topup" onclick="switchTab('topup')"><span class="tab-icon">💰</span>ដាក់ប្រាក់</button>
-    <button class="tab-btn" id="tab-orders" onclick="switchTab('orders')"><span class="tab-icon">📦</span>ការកម្ម៉ង់</button>
+    <button class="tab-btn active" id="tab-shop" onclick="switchTab('shop')"><span class="tab-icon">🛍️</span>Buy Tool</button>
+    <button class="tab-btn" id="tab-tools" onclick="switchTab('tools')"><span class="tab-icon">🛠️</span>Rent Tool</button>
+    <button class="tab-btn" id="tab-topup" onclick="switchTab('topup')"><span class="tab-icon">💰</span>Deposit</button>
+    <button class="tab-btn" id="tab-orders" onclick="switchTab('orders')"><span class="tab-icon">📦</span>Orders</button>
   </div>
 
   <div class="modal-bg" id="buyModal" onclick="if(event.target===this)closeModal()">
     <div class="modal">
       <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
-        <div style="font-weight:700;font-size:16px;" id="mTitle"></div>
+        <div style="font-weight:800;font-size:16px;" id="mTitle"></div>
         <button class="chip" onclick="closeModal()">✕</button>
       </div>
-      <div style="font-size:12px;color:var(--muted);margin-top:4px;" id="mCat"></div>
-      <div style="margin-top:10px;white-space:pre-wrap;font-size:13px;line-height:1.45;" id="mDesc"></div>
-      <div class="qty-row" id="mQtyRow">
+      <div style="font-size:12px;color:var(--subtext);margin-top:4px;font-weight:600;" id="mCat"></div>
+      <div style="margin-top:10px;white-space:pre-wrap;font-size:13px;line-height:1.5;color:#334155;" id="mDesc"></div>
+      <div class="qty-row">
         <button class="qty-btn" onclick="setQty(curQty-1)">➖</button>
-        <span style="font-weight:700;min-width:60px;text-align:center;" id="mQtyVal">x1</span>
+        <span style="font-weight:800;min-width:52px;text-align:center;" id="mQtyVal">x1</span>
         <button class="qty-btn" onclick="setQty(curQty+1)">➕</button>
         <button class="qty-btn" onclick="setQty(2)">2</button>
         <button class="qty-btn" onclick="setQty(3)">3</button>
@@ -196,11 +388,11 @@
   <div class="modal-bg" id="resultModal" onclick="if(event.target===this)closeResult()">
     <div class="modal">
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <div style="font-weight:700;font-size:16px;color:#4ade80;" id="rTitle">✅ ទិញជោគជ័យ!</div>
+        <div style="font-weight:800;font-size:16px;color:var(--emerald);" id="rTitle">✅ ទិញជោគជ័យ!</div>
         <button class="chip" onclick="closeResult()">✕</button>
       </div>
-      <div style="font-size:12px;color:var(--muted);margin-top:4px;">បានផ្ញើចូលឆាត Telegram របស់អ្នកផងដែរ</div>
-      <pre id="rBody" style="background:#0b1120;border:1px solid var(--border);border-radius:10px;padding:10px;margin:12px 0;white-space:pre-wrap;word-break:break-all;font-size:13px;color:#f8fafc;"></pre>
+      <div style="font-size:12px;color:var(--subtext);margin-top:4px;">បានផ្ញើចូលឆាត Telegram របស់អ្នកផងដែរ</div>
+      <pre id="rBody" style="background:#f1f5f9;border:1px solid rgba(148,163,184,0.3);border-radius:12px;padding:12px;margin:12px 0;white-space:pre-wrap;word-break:break-all;font-size:13px;color:#0f172a;"></pre>
       <div style="display:flex;gap:8px;">
         <button class="btn" onclick="copyResult()">📋 ចម្លង (Copy)</button>
         <button class="btn btn-sec" onclick="closeResult()">បិទ</button>
@@ -215,16 +407,18 @@ const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : 
 if (tg) {
   tg.ready();
   tg.expand();
-  try { tg.setHeaderColor('#162033'); tg.setBackgroundColor('#0b1120'); } catch (e) {}
+  try { tg.setHeaderColor('#f8fafc'); tg.setBackgroundColor('#f8fafc'); } catch (e) {}
 }
 const initData = tg ? tg.initData : "";
 
-let state = { currency: "$", credit: 0, brands: [], products: [], tools: [], orders: [] };
+let state = { currency: "$", credit: 0, shop_notice: "", contact_url: "", brands: [], products: [], tools: [], orders: [] };
 let activeCat = "ALL";
 let selectedProd = null;
 let curQty = 1;
-let activeMd5 = null;
 
+function esc(s) {
+  return String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+}
 function fmt(n) {
   const num = Number(n || 0);
   return state.currency + (Number.isInteger(num) ? num : num.toFixed(2).replace(/\.?0+$/, ""));
@@ -234,6 +428,17 @@ function toast(msg) {
   el.textContent = msg; el.style.display = "block";
   clearTimeout(window._tTimer);
   window._tTimer = setTimeout(() => el.style.display = "none", 3200);
+}
+function openContact() {
+  const url = state.contact_url || "https://t.me/";
+  if (tg && tg.openTelegramLink && url.startsWith("https://t.me/")) tg.openTelegramLink(url);
+  else window.open(url, "_blank");
+}
+function selectDigitalTools() {
+  switchTab("shop");
+  const dt = (state.brands || []).find(b => b.toLowerCase() === "digital tools");
+  activeCat = dt || "ALL";
+  renderCats(); renderProducts();
 }
 async function api(path, body = null) {
   const opts = {
@@ -249,9 +454,12 @@ async function loadData(showMsg = false) {
     const res = await api("/webapp/api/init");
     if (!res.ok) { toast("⚠️ " + (res.error || "Auth failed")); return; }
     state = res;
-    document.getElementById("shopName").textContent = "🛍️ " + (res.shop_name || "Shop");
-    document.getElementById("userLabel").textContent = res.user_name || "Customer";
+    document.getElementById("shopName").textContent = res.shop_name || "HomeUnlockBot";
+    document.getElementById("userLabel").textContent = "👤 " + (res.user_name || "Customer");
     document.getElementById("creditVal").textContent = fmt(res.credit);
+    const pb = document.getElementById("promoBanner");
+    if (res.shop_notice) { pb.textContent = "📢 " + res.shop_notice; pb.style.display = "block"; }
+    else { pb.style.display = "none"; }
     renderCats();
     renderProducts();
     renderTools();
@@ -269,9 +477,12 @@ function switchTab(name) {
 }
 function renderCats() {
   const wrap = document.getElementById("catList");
-  const cats = ["ALL", ...(state.brands || [])];
+  const sorted = [...(state.brands || [])].sort((a, b) =>
+    (a.toLowerCase() === "digital tools" ? 0 : 1) - (b.toLowerCase() === "digital tools" ? 0 : 1)
+  );
+  const cats = ["ALL", ...sorted];
   wrap.innerHTML = cats.map(c =>
-    `<button class="chip ${activeCat === c ? "active" : ""}" onclick="activeCat='${c.replace(/'/g,"\\'")}';renderCats();renderProducts();">${c === "ALL" ? "ទាំងអស់" : c}</button>`
+    `<button class="chip ${activeCat === c ? "active" : ""}" onclick="activeCat='${esc(c).replace(/'/g,"\\'")}';renderCats();renderProducts();">${c === "ALL" ? "ទាំងអស់" : esc(c)}</button>`
   ).join("");
 }
 function renderProducts() {
@@ -282,12 +493,15 @@ function renderProducts() {
     return true;
   });
   const grid = document.getElementById("prodGrid");
-  if (!list.length) { grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:30px;">មិនមានទំនិញទេ</div>`; return; }
+  if (!list.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនមានទំនិញទេ</div>`;
+    return;
+  }
   grid.innerHTML = list.map(p => `
     <div class="card">
       <div>
-        <div class="prod-cat">${p.category}</div>
-        <div class="prod-name">${p.name}</div>
+        <div class="prod-cat">${esc(p.category)}</div>
+        <div class="prod-name">${esc(p.name)}</div>
       </div>
       <div>
         <div class="prod-foot">
@@ -295,7 +509,7 @@ function renderProducts() {
           <span class="stock ${p.stock <= 0 ? "out" : ""}">${p.stock > 0 ? "ស្តុក " + p.stock : "អស់"}</span>
         </div>
         <button class="btn" style="margin-top:8px;" ${p.stock <= 0 ? "disabled" : ""} onclick="openBuy(${p.id})">
-          ${p.stock > 0 ? "មើល / ទិញ" : "អស់ស្តុក"}
+          ${p.stock > 0 ? "⚡ មើល / ទិញ" : "អស់ស្តុក"}
         </button>
       </div>
     </div>
@@ -303,25 +517,34 @@ function renderProducts() {
 }
 function renderTools() {
   const el = document.getElementById("toolsList");
-  if (!(state.tools || []).length) { el.innerHTML = `<div style="text-align:center;color:var(--muted);padding:30px;">មិនទាន់មាន Tool/Box ទេ</div>`; return; }
+  if (!(state.tools || []).length) {
+    el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">មិនទាន់មាន Tool/Box ទេ</div>`;
+    return;
+  }
   el.innerHTML = state.tools.map(t => `
     <div class="row-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <b>${t.name}</b>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <b style="font-size:14px;">${esc(t.name)}</b>
         <span class="price">${fmt(t.price)}</span>
       </div>
-      <div style="font-size:12px;color:var(--muted);margin:4px 0;">${t.duration || ""} • ស្តុក៖ ${t.stock}</div>
-      <div style="font-size:12px;">${t.description || ""}</div>
+      <div style="font-size:12px;color:var(--subtext);margin:4px 0;">
+        ${t.deal_type === "sale" ? "🏷️ លក់" : "⏳ ជួល"} ${t.duration ? "• " + esc(t.duration) : ""} • ស្តុក៖ ${t.stock}
+      </div>
+      ${t.description ? `<div style="font-size:12.5px;color:#334155;margin-bottom:8px;">${esc(t.description)}</div>` : ""}
+      <button class="btn btn-gold" onclick="openContact()">💬 កក់ / ទាក់ទង Admin</button>
     </div>
   `).join("");
 }
 function renderOrders() {
   const el = document.getElementById("ordersList");
-  if (!(state.orders || []).length) { el.innerHTML = `<div style="text-align:center;color:var(--muted);padding:30px;">មិនទាន់មានការកម្ម៉ង់ទេ</div>`; return; }
+  if (!(state.orders || []).length) {
+    el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">មិនទាន់មានការកម្ម៉ង់ទេ</div>`;
+    return;
+  }
   el.innerHTML = state.orders.map(o => `
     <div class="row-card">
       <div style="display:flex;justify-content:space-between;"><b>#${o.id}</b><span class="price">${fmt(o.total_amount)}</span></div>
-      <div style="font-size:12px;color:var(--muted);margin-top:4px;">ស្ថានភាព៖ ${o.status} • ${o.created_at}</div>
+      <div style="font-size:12px;color:var(--subtext);margin-top:4px;">ស្ថានភាព៖ <b>${esc(o.status)}</b> • ${esc(o.created_at)}</div>
     </div>
   `).join("");
 }
@@ -381,12 +604,11 @@ async function createTopup(amt) {
   const box = document.getElementById("qrResult");
   box.innerHTML = "⏳ កំពុងបង្កើត Bakong KHQR...";
   const res = await api("/webapp/api/topup", { amount: amt });
-  if (!res.ok) { box.innerHTML = `⚠️ ${res.error || "Failed"}`; return; }
-  activeMd5 = res.md5;
+  if (!res.ok) { box.innerHTML = `<div style="color:var(--danger);font-weight:700;">⚠️ ${esc(res.error || "Failed")}</div>`; return; }
   box.innerHTML = `
-    <div style="font-weight:700;margin-bottom:8px;">ស្កេនបង់ប្រាក់ ${fmt(amt)}</div>
+    <div style="font-weight:800;margin-bottom:8px;">ស្កេនបង់ប្រាក់ ${fmt(amt)}</div>
     <img src="data:image/png;base64,${res.qr_base64}" alt="KHQR" />
-    <div style="margin-top:10px;display:flex;gap:8px;">
+    <div style="margin-top:12px;">
       <button class="btn" onclick="checkTopup('${res.md5}')">🔄 ពិនិត្យការទូទាត់ (Check Paid)</button>
     </div>
   `;
