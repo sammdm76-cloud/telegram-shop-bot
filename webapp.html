@@ -64,11 +64,11 @@
       display: flex; align-items: center; justify-content: center;
     }
     .chrome-title {
-      font-weight: 800; font-size: 17px; letter-spacing: -0.1px; line-height: 1.55;
+      font-weight: 800; font-size: 17px; letter-spacing: -0.1px; line-height: 1.65;
       color: #0f172a;
       text-shadow: 0 1px 0 rgba(255, 255, 255, 0.95);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      padding: 1px 0;
+      white-space: nowrap; overflow-x: hidden; text-overflow: ellipsis;
+      padding: 2px 0;
     }
     .user-sub { font-size: 13px; color: var(--muted-ink); font-weight: 600; line-height: 1.45; }
 
@@ -294,7 +294,7 @@
         </svg>
       </div>
       <div style="min-width:0;">
-        <div class="chrome-title" id="shopName">HomeUnlockBot</div>
+        <div class="chrome-title" id="shopName">សូមស្វាគមន៍</div>
         <div class="user-sub" id="userLabel">សូមស្វាគមន៍</div>
       </div>
     </div>
@@ -537,7 +537,7 @@ async function loadData(showMsg = false) {
     const res = await api("/webapp/api/init");
     if (!res.ok) { toast("⚠️ " + (res.error || "Auth failed")); return; }
     state = res;
-    document.getElementById("shopName").textContent = res.shop_name || "HomeUnlockBot";
+    document.getElementById("shopName").textContent = "សូមស្វាគមន៍";
     document.getElementById("userLabel").textContent = "👤 " + (res.user_name || "Customer");
     document.getElementById("creditVal").textContent = fmt(res.credit);
     const tc = document.getElementById("topupCreditInfo");
