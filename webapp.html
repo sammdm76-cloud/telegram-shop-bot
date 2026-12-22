@@ -741,9 +741,12 @@ function setQty(q) {
   if (!selectedProd) return;
   curQty = Math.max(1, Math.min(selectedProd.stock, q));
   const total = Number(selectedProd.price || 0) * curQty;
+  const cred = Number(state.credit || 0);
+  const credEl = document.getElementById("mCreditInfo");
+  if (credEl) credEl.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
   document.getElementById("mQtyVal").textContent = "x" + curQty;
   document.getElementById("mBuyBtn").textContent = `⚡ ទិញភ្លាមៗ (${fmt(total)})`;
-  document.getElementById("mShortageBox").style.display = total > Number(state.credit || 0) ? "block" : "none";
+  document.getElementById("mShortageBox").style.display = total > cred ? "block" : "none";
 }
 function openToolModal(tid) {
   selectedTool = (state.tools || []).find(x => x.id === tid);
@@ -765,9 +768,12 @@ function setToolQty(q) {
   if (!selectedTool) return;
   curToolQty = Math.max(1, Math.min(Math.max(1, Number(selectedTool.stock || 1)), q));
   const total = Number(selectedTool.price || 0) * curToolQty;
+  const cred = Number(state.credit || 0);
+  const credEl = document.getElementById("tCreditInfo");
+  if (credEl) credEl.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
   document.getElementById("tQtyVal").textContent = "x" + curToolQty;
   document.getElementById("tBuyBtn").textContent = `💳 កក់ / ទិញ (${fmt(total)})`;
-  document.getElementById("tShortageBox").style.display = total > Number(state.credit || 0) ? "block" : "none";
+  document.getElementById("tShortageBox").style.display = total > cred ? "block" : "none";
 }
 async function confirmToolOrder() {
   if (!selectedTool) return;
