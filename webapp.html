@@ -7,14 +7,21 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
-      --bg: var(--tg-theme-bg-color, #0f172a);
-      --card: var(--tg-theme-secondary-bg-color, #1e293b);
-      --text: var(--tg-theme-text-color, #f8fafc);
-      --muted: var(--tg-theme-hint-color, #94a3b8);
-      --accent: var(--tg-theme-button-color, #22c55e);
+      --bg: var(--tg-theme-bg-color, #f1f5f9);
+      --card: var(--tg-theme-secondary-bg-color, #ffffff);
+      --text: var(--tg-theme-text-color, #0f172a);
+      --muted: var(--tg-theme-hint-color, #475569);
+      --accent: var(--tg-theme-button-color, #0284c7);
       --accent-text: var(--tg-theme-button-text-color, #ffffff);
-      --danger: #ef4444;
-      --border: rgba(148, 163, 184, 0.16);
+      --price-color: #15803d;
+      --danger: #dc2626;
+      --border: rgba(100, 116, 139, 0.25);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --price-color: #4ade80;
+        --border: rgba(148, 163, 184, 0.22);
+      }
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
@@ -31,9 +38,9 @@
     .shop-title { font-weight: 700; font-size: 15px; line-height: 1.25; }
     .user-sub { font-size: 12px; color: var(--muted); }
     .credit-pill {
-      background: rgba(34, 197, 94, 0.16); color: #4ade80;
-      border: 1px solid rgba(34, 197, 94, 0.35);
-      padding: 6px 10px; border-radius: 999px; font-weight: 700; font-size: 13px;
+      background: #16a34a; color: #ffffff;
+      border: 1px solid #15803d;
+      padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: 13px;
       display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;
     }
     .search-wrap { padding: 10px 14px 4px; }
@@ -48,7 +55,7 @@
     .cats::-webkit-scrollbar { display: none; }
     .chip {
       flex: 0 0 auto; padding: 7px 13px; border-radius: 999px;
-      background: var(--card); color: var(--muted); border: 1px solid var(--border);
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
       font-size: 13px; font-weight: 600; cursor: pointer;
     }
     .chip.active { background: var(--accent); color: var(--accent-text); border-color: transparent; }
@@ -65,14 +72,14 @@
     }
     .prod-cat { font-size: 11px; color: var(--muted); }
     .prod-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 2px; }
-    .price { font-weight: 800; font-size: 15px; color: #4ade80; }
-    .stock { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: rgba(59,130,246,.16); color: #60a5fa; }
-    .stock.out { background: rgba(239,68,68,.16); color: #f87171; }
+    .price { font-weight: 800; font-size: 15px; color: var(--price-color); }
+    .stock { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(37,99,235,.14); color: #1d4ed8; }
+    .stock.out { background: rgba(220,38,38,.14); color: #dc2626; }
     .btn {
       width: 100%; padding: 9px 10px; border: 0; border-radius: 10px;
       background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 13px; cursor: pointer;
     }
-    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn:disabled { background: #94a3b8; color: #ffffff; opacity: .9; cursor: not-allowed; }
     .btn-sec { background: rgba(148,163,184,.18); color: var(--text); }
     .btn-danger { background: var(--danger); color: #fff; }
     .list { padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
@@ -85,10 +92,10 @@
       display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 4px;
     }
     .tab-btn {
-      background: none; border: 0; color: var(--muted); padding: 6px 2px;
-      font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+      background: none; border: 0; color: var(--text); opacity: 0.7; padding: 6px 2px;
+      font-size: 11px; font-weight: 700; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
     }
-    .tab-btn.active { color: var(--accent); }
+    .tab-btn.active { color: var(--accent); opacity: 1; }
     .tab-icon { font-size: 18px; }
     .modal-bg {
       position: fixed; inset: 0; background: rgba(0,0,0,.65); z-index: 50;
