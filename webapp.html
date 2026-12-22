@@ -7,21 +7,15 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
-      --bg: var(--tg-theme-bg-color, #f1f5f9);
-      --card: var(--tg-theme-secondary-bg-color, #ffffff);
-      --text: var(--tg-theme-text-color, #0f172a);
-      --muted: var(--tg-theme-hint-color, #475569);
-      --accent: var(--tg-theme-button-color, #0284c7);
-      --accent-text: var(--tg-theme-button-text-color, #ffffff);
-      --price-color: #15803d;
-      --danger: #dc2626;
-      --border: rgba(100, 116, 139, 0.25);
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --price-color: #4ade80;
-        --border: rgba(148, 163, 184, 0.22);
-      }
+      --bg: #0b1120;
+      --card: #162033;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #0ea5e9;
+      --accent-text: #ffffff;
+      --price-color: #4ade80;
+      --danger: #ef4444;
+      --border: rgba(148, 163, 184, 0.22);
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
@@ -73,13 +67,13 @@
     .prod-cat { font-size: 11px; color: var(--muted); }
     .prod-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 2px; }
     .price { font-weight: 800; font-size: 15px; color: var(--price-color); }
-    .stock { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(37,99,235,.14); color: #1d4ed8; }
-    .stock.out { background: rgba(220,38,38,.14); color: #dc2626; }
+    .stock { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(56,189,248,.18); color: #38bdf8; }
+    .stock.out { background: rgba(239,68,68,.2); color: #f87171; }
     .btn {
       width: 100%; padding: 9px 10px; border: 0; border-radius: 10px;
       background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 13px; cursor: pointer;
     }
-    .btn:disabled { background: #94a3b8; color: #ffffff; opacity: .9; cursor: not-allowed; }
+    .btn:disabled { background: #334155; color: #94a3b8; opacity: 1; cursor: not-allowed; }
     .btn-sec { background: rgba(148,163,184,.18); color: var(--text); }
     .btn-danger { background: var(--danger); color: #fff; }
     .list { padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
@@ -203,7 +197,11 @@
 
 <script>
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-if (tg) { tg.ready(); tg.expand(); }
+if (tg) {
+  tg.ready();
+  tg.expand();
+  try { tg.setHeaderColor('#162033'); tg.setBackgroundColor('#0b1120'); } catch (e) {}
+}
 const initData = tg ? tg.initData : "";
 
 let state = { currency: "$", credit: 0, brands: [], products: [], tools: [], orders: [] };
