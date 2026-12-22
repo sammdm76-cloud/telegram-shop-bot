@@ -224,7 +224,7 @@ def _is_admin_action(update: Update) -> bool:
     if update.message and update.message.text:
         txt = update.message.text.strip().lower()
         cmd = txt.split()[0].split("@")[0] if txt.startswith("/") else ""
-        if cmd in {"/admin", "/setpin", "/lockadmin", "/autolock", "/broadcast", "/migratelocal", "/backup", "/setbakong", "/setmacrosecret"}:
+        if cmd in {"/admin", "/setpin", "/lockadmin", "/autolock", "/broadcast", "/migratelocal", "/backup", "/setbakong", "/testkhqr", "/setmacrosecret"}:
             return True
     return False
 
