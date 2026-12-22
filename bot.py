@@ -6668,34 +6668,37 @@ def _verify_tg_webapp_init_data(init_data: str) -> dict | None:
 
 def _deliver_camstore_sync(user_id: int, order_id: int, prod: dict, qty: int) -> None:
     """Deliver CamStore digital item synchronously from Mini App worker thread."""
-    if not CAMSTORE_API_KEY:
-        return
     cs_pid = db.get_setting(f"camstore_map:{prod['id']}")
-    if not cs_pid:
-        return
-    res = _camstore_post("/api/v1/order", {"product_id": cs_pid, "quantity": qty})
-    if res and res.get("ok"):
-        creds = res.get("credentials") or res.get("data") or res.get("items") or res
-        if isinstance(creds, list):
-            body = "\n".join(str(x) for x in creds)
-        elif isinstance(creds, dict):
-            body = json.dumps(creds, ensure_ascii=False, indent=2)
-        else:
-            body = str(creds)
+    if not CAMSTORE_API_KEY or not cs_pid:
         _send_telegram_sync(
             user_id,
-            f"🎁 <b>ទំនិញ Digital របស់អ្នក (#{order_id})</b>\n\n"
+            f"✅ <b>ការទិញជោគជ័យ (#{order_id})</b>\n\n"
             f"📦 <b>{html.escape(str(prod['name']))}</b> x{qty}\n"
-            f"<pre>{html.escape(body[:3500])}</pre>",
+            "⏳ Admin នឹងបញ្ជូនជូនអ្នកក្នុងពេលឆាប់ៗនេះ។",
+        )
+        return
+    cs_res = _camstore_buy(cs_pid, qty)
+    logger.info("MiniApp CamStore buy order #%s pid=%s cs_pid=%s -> %s", order_id, prod["id"], cs_pid, cs_res)
+    if cs_res and cs_res.get("ok") and cs_res.get("delivered_data"):
+        _send_telegram_sync(
+            user_id,
+            f"🎁 <b>ទិន្នន័យទំនិញស្វ័យប្រវត្តិ (#{order_id})៖</b>\n\n"
+            f"📦 <b>{html.escape(str(prod['name']))}</b> x{qty}\n"
+            f"<code>{html.escape(str(cs_res['delivered_data'])[:3500])}</code>",
         )
     else:
+        err = (cs_res or {}).get("error") or str(cs_res) or "Unknown error"
+        if "stock" in err.lower() or "out" in err.lower():
+            db.update_product_stock(int(prod["id"]), 0)
+            _CS_STOCK_CACHE["ts"] = 0.0
         refund = round(float(prod["price"]) * qty, 2)
-        db.add_user_credit(user_id, refund)
+        new_bal = db.add_user_credit(user_id, refund)
         db.update_order_status(order_id, "cancelled")
         _send_telegram_sync(
             user_id,
-            f"⚠️ សូមអភ័យទោស! ទំនិញ <b>{html.escape(str(prod['name']))}</b> អស់ស្តុកនៅខាង Supplier។\n"
-            f"💰 ប្រព័ន្ធបានសង <b>{fmt_price(refund)}</b> ចូល Credit របស់អ្នកវិញរួចហើយ!",
+            f"⚠️ <b>សូមអភ័យទោស! ទំនិញ #{order_id} អស់ស្តុកនៅប្រព័ន្ធមេហើយ</b>\n\n"
+            f"💰 ប្រព័ន្ធបានបង្វិលទឹកប្រាក់ <b>{fmt_price(refund)}</b> ចូល Credit របស់អ្នកវិញហើយ!\n"
+            f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>",
         )
 
 
