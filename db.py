@@ -834,6 +834,7 @@ def get_brands(db_path: Path = DB_PATH) -> list[str]:
         for r in cat_rows:
             if r["category"] not in brands:
                 brands.append(r["category"])
+        brands.sort(key=lambda b: (0 if b.strip().lower() == "digital tools" else 1))
         if db_path == DB_PATH:
             _rc_set("brands", list(brands))
         return brands
