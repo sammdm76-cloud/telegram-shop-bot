@@ -588,6 +588,15 @@ async def setbakong_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
     token = context.args[0].strip()
     account = context.args[1].strip()
+    if "@" not in account or " " in account or len(account) < 5:
+        if update.effective_chat:
+            await update.effective_chat.send_message(
+                "⚠️ <b>Account Bakong មិនត្រឹមត្រូវទេ!</b>\n"
+                "ត្រូវមានសញ្ញា <code>@</code> (ឧ. <code>Kimchandara@bkrt</code>)\n"
+                "សូមវាយលើបន្ទាត់តែមួយ៖\n<code>/setbakong TOKEN_របស់អ្នក Kimchandara@bkrt</code>",
+                parse_mode="HTML",
+            )
+        return
     db.set_setting("bakong_token", token)
     db.set_setting("bakong_account", account)
     if update.effective_chat:
@@ -1844,7 +1853,10 @@ def _get_bakong_token() -> str:
 
 
 def _get_bakong_account() -> str:
-    return (db.get_setting("bakong_account", "") or "").strip() or BAKONG_ACCOUNT
+    db_acc = (db.get_setting("bakong_account", "") or "").strip()
+    if "@" in db_acc and " " not in db_acc:
+        return db_acc
+    return BAKONG_ACCOUNT
 
 
 def _create_bakong_qr(amount: float, bill_number: str) -> tuple[bytes, str] | None:
