@@ -6808,12 +6808,34 @@ def start_health_server() -> None:
                 uid = int(tg_user["id"])
                 prods = db.get_all_products(active_only=True)
                 tools = db.get_tool_rentals(active_only=True) if hasattr(db, "get_tool_rentals") else []
-                orders = db.get_user_orders(uid, limit=10)
+                orders = db.get_user_orders(uid, limit=15)
+                rich_orders = []
+                for o in orders:
+                    full_o = db.get_order(o["id"]) if hasattr(db, "get_order") else None
+                    items = (full_o or {}).get("items", [])
+                    rich_orders.append(
+                        {
+                            "id": o["id"],
+                            "total_amount": float(o["total_amount"]),
+                            "status": o["status"],
+                            "payment_method": o.get("payment_method", ""),
+                            "created_at": o["created_at"],
+                            "items": [
+                                {
+                                    "name": it.get("product_name", "Item"),
+                                    "qty": int(it.get("quantity", 1)),
+                                    "price": float(it.get("price", 0)),
+                                }
+                                for it in items
+                            ],
+                        }
+                    )
                 _send_json(
                     self,
                     200,
                     {
                         "ok": True,
+                        "user_id": uid,
                         "shop_name": SHOP_NAME,
                         "currency": CURRENCY,
                         "shop_notice": (db.get_setting("shop_notice", "") or "").strip(),
@@ -6844,15 +6866,7 @@ def start_health_server() -> None:
                             }
                             for t in tools
                         ],
-                        "orders": [
-                            {
-                                "id": o["id"],
-                                "total_amount": float(o["total_amount"]),
-                                "status": o["status"],
-                                "created_at": o["created_at"],
-                            }
-                            for o in orders
-                        ],
+                        "orders": rich_orders,
                     },
                 )
                 return
@@ -6985,6 +6999,61 @@ def start_health_server() -> None:
                             "order_id": order_id,
                             "delivered_data": delivered_info if delivered_ok else "",
                             "error": "" if delivered_ok else delivered_info,
+                            "new_balance": db.get_user_credit(uid),
+                        },
+                    )
+                    return
+
+                if parsed.path == "/webapp/api/rent":
+                    tid = int(data.get("tool_id", 0) or 0)
+                    qty = max(1, int(data.get("qty", 1) or 1))
+                    note = str(data.get("note", "") or "").strip()[:300] or "-"
+                    it = db.get_tool_rental(tid) if hasattr(db, "get_tool_rental") else None
+                    if not it or not it.get("is_active", 1):
+                        _send_json(self, 404, {"ok": False, "error": "រកមិនឃើញ Tool នេះទេ"})
+                        return
+                    stock = int(it.get("stock", 1))
+                    if stock < qty:
+                        _send_json(self, 400, {"ok": False, "error": f"ស្តុកនៅសល់តែ {stock}"})
+                        return
+                    total = round(float(it["price"]) * qty, 2)
+                    if not db.deduct_user_credit(uid, total):
+                        _send_json(self, 402, {"ok": False, "error": "Credit មិនគ្រប់គ្រាន់ទេ សូមដាក់ប្រាក់បន្ថែម!"})
+                        return
+                    if hasattr(db, "deduct_tool_stock") and not db.deduct_tool_stock(tid, qty):
+                        db.add_user_credit(uid, total)
+                        _send_json(self, 400, {"ok": False, "error": "ស្តុកមិនគ្រប់គ្រាន់ទេ"})
+                        return
+                    deal_lbl = DEAL_TYPE_LABELS.get(it.get("deal_type", "rent"), it.get("deal_type", "rent"))
+                    uname = f"@{tg_user.get('username')}" if tg_user.get("username") else f"ID: {uid}"
+                    cname = tg_user.get("first_name") or "Customer"
+                    _send_telegram_sync(
+                        uid,
+                        f"🎉 <b>បានទទួលការទិញ / ជួល Tool៖ {html.escape(str(it['name']))} x{qty}</b>\n\n"
+                        f"📂 ប្រភេទ៖ <b>{html.escape(str(deal_lbl))}</b>\n"
+                        f"💵 សរុប៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួចរាល់)\n"
+                        f"📝 ព័ត៌មាន៖ <code>{html.escape(note)}</code>\n\n"
+                        "⏳ Admin នឹងរៀបចំ Account / ផ្ញើជូនអ្នកក្នុងពេលឆាប់ៗនេះ!",
+                    )
+                    threading.Thread(
+                        target=_notify_admins_sync,
+                        args=(
+                            f"🛠️ <b>Mini App Tool Order!</b>\n\n"
+                            f"📦 ឈ្មោះ៖ <b>{html.escape(str(it['name']))} x{qty}</b> ({html.escape(str(deal_lbl))})\n"
+                            f"💵 សរុប៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួច)\n"
+                            f"👤 ភ្ញៀវ៖ {html.escape(str(cname))} ({html.escape(uname)})\n"
+                            f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(note)}</code>",
+                        ),
+                        daemon=True,
+                    ).start()
+                    _send_json(
+                        self,
+                        200,
+                        {
+                            "ok": True,
+                            "tool_name": it["name"],
+                            "qty": qty,
+                            "total": total,
                             "new_balance": db.get_user_credit(uid),
                         },
                     )
