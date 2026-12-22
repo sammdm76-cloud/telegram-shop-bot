@@ -1832,12 +1832,24 @@ def _create_bakong_qr(amount: float, bill_number: str) -> tuple[bytes, str] | No
             amount=round(amount, 2),
             currency="USD",
             store_label=_ascii(SHOP_NAME, "Shop", 25),
+            phone_number=_ascii(os.getenv("BAKONG_PHONE", "85512345678"), "85512345678", 15),
             bill_number=_ascii(bill_number, "INV", 25),
+            terminal_label="TelegramBot",
+            static=False,
         )
         try:
-            qr_res = khqr.create_qr(account_id=account, **qr_kwargs)
-        except TypeError:
             qr_res = khqr.create_qr(bank_account=account, **qr_kwargs)
+        except TypeError:
+            try:
+                qr_res = khqr.create_qr(account_id=account, **qr_kwargs)
+            except TypeError:
+                qr_kwargs.pop("phone_number", None)
+                qr_kwargs.pop("terminal_label", None)
+                qr_kwargs.pop("static", None)
+                try:
+                    qr_res = khqr.create_qr(bank_account=account, **qr_kwargs)
+                except TypeError:
+                    qr_res = khqr.create_qr(account_id=account, **qr_kwargs)
         if isinstance(qr_res, dict):
             qr_str = qr_res.get("data", {}).get("qr", "")
             md5 = qr_res.get("data", {}).get("md5", "") or khqr.generate_md5(qr_str)

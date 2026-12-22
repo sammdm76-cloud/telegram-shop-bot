@@ -639,7 +639,8 @@ async function createTopup(amt) {
   box.innerHTML = `
     <div style="font-weight:800;margin-bottom:8px;">ស្កេនបង់ប្រាក់ ${fmt(amt)}</div>
     <img src="data:image/png;base64,${res.qr_base64}" alt="KHQR" />
-    <div style="margin-top:12px;">
+    <div style="font-size:12px;color:var(--muted-ink);margin-top:8px;font-weight:600;">⏳ សូមស្កេនបង់ប្រាក់ភ្លាមៗ (កុំប្រើ QR ចាស់ដែលផុតកំណត់)</div>
+    <div style="margin-top:10px;">
       <button class="btn" onclick="checkTopup('${res.md5}')">🔄 ពិនិត្យការទូទាត់ (Check Paid)</button>
     </div>
   `;
