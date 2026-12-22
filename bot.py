@@ -1,8 +1,10 @@
 """Telegram Mini Shop Bot (Khmer UI) with Customer Cart, Checkout, and Admin Panel."""
 
 import asyncio
+import base64
 import hashlib
 import hmac
+import html
 import io
 import json
 import logging
@@ -24,6 +26,7 @@ from telegram import (
     MenuButtonCommands,
     ReplyKeyboardMarkup,
     Update,
+    WebAppInfo,
 )
 from telegram.error import BadRequest, TimedOut
 from telegram.ext import (
@@ -70,6 +73,7 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 # Conversation states for Checkout
@@ -220,7 +224,7 @@ def _is_admin_action(update: Update) -> bool:
     if update.message and update.message.text:
         txt = update.message.text.strip().lower()
         cmd = txt.split()[0].split("@")[0] if txt.startswith("/") else ""
-        if cmd in {"/admin", "/setpin", "/lockadmin", "/autolock", "/broadcast", "/migratelocal", "/backup"}:
+        if cmd in {"/admin", "/setpin", "/lockadmin", "/autolock", "/broadcast", "/migratelocal", "/backup", "/setbakong", "/setmacrosecret"}:
             return True
     return False
 
@@ -569,6 +573,56 @@ async def migratelocal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await status_msg.edit_text(f"❌ ផ្ទេរទិន្នន័យបរាជ័យ៖ <code>{exc}</code>", parse_mode="HTML")
 
 
+async def setbakong_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    await _safe_delete(update.message)
+    if not user or not is_admin(user.id):
+        return
+    if not context.args or len(context.args) < 2:
+        if update.effective_chat:
+            await update.effective_chat.send_message(
+                "⚠️ សូមវាយ៖\n<code>/setbakong TOKEN_របស់អ្នក Kimchandara@bkrt</code>\n\n"
+                "<i>(Bot នឹងលុបសារ Token របស់អ្នកចេញពីឆាតភ្លាមៗដើម្បីសុវត្ថិភាព!)</i>",
+                parse_mode="HTML",
+            )
+        return
+    token = context.args[0].strip()
+    account = context.args[1].strip()
+    db.set_setting("bakong_token", token)
+    db.set_setting("bakong_account", account)
+    if update.effective_chat:
+        await update.effective_chat.send_message(
+            f"✅ <b>បានរក្សាទុក Bakong KHQR រួចរាល់!</b>\n\n"
+            f"🏦 Account: <code>{account}</code>\n"
+            "👉 ឥឡូវសាកចុច <b>💰 Credit (+) → $1</b> មើល!",
+            parse_mode="HTML",
+        )
+
+
+async def setmacrosecret_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    await _safe_delete(update.message)
+    if not user or not is_admin(user.id):
+        return
+    secret = " ".join(context.args).strip() if context.args else ""
+    if len(secret) < 8:
+        if update.effective_chat:
+            await update.effective_chat.send_message(
+                "⚠️ សូមវាយ Secret យ៉ាងតិច ៨ តួអក្សរ!\n"
+                "ឧទាហរណ៍៖ <code>/setmacrosecret MySecretKey2026</code>\n\n"
+                "<i>(Bot នឹងលុបសារ Secret របស់អ្នកចេញពីឆាតភ្លាមៗ!)</i>",
+                parse_mode="HTML",
+            )
+        return
+    db.set_setting("macrodroid_secret", secret)
+    if update.effective_chat:
+        await update.effective_chat.send_message(
+            "🔐 <b>បានរក្សាទុក MacroDroid Secret រួចរាល់!</b>\n"
+            "📱 ប្រើ Endpoint៖ <code>POST /api/macrodroid/notify</code> ជាមួយ Header <code>X-MacroDroid-Secret</code>។",
+            parse_mode="HTML",
+        )
+
+
 async def backup_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     if not user or not is_admin(user.id):
@@ -692,14 +746,30 @@ def start_reply_keyboard() -> ReplyKeyboardMarkup:
     )
 
 
+def _get_webapp_url() -> str:
+    url = os.getenv("WEBAPP_URL", "").strip()
+    if not url:
+        ext = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+        if ext.startswith("https://"):
+            url = f"{ext}/webapp"
+    return url
+
+
 def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
     cart = db.get_cart(user_id)
     cart_count = sum(item["quantity"] for item in cart)
     cart_label = f"🛒 កន្ត្រកទំនិញ ({cart_count})" if cart_count else "🛒 កន្ត្រកទំនិញ"
     credit = db.get_user_credit(user_id) if hasattr(db, "get_user_credit") else 0.0
 
-    rows = [
-        [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
+    rows = []
+    webapp_url = _get_webapp_url()
+    if webapp_url.startswith("https://"):
+        rows.append(
+            [InlineKeyboardButton("🚀 បើកហាង Mini App", web_app=WebAppInfo(url=webapp_url), style="success")]
+        )
+    rows.extend(
+        [
+            [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
         [
             InlineKeyboardButton("🛠️ លក់ / ជួល Tool & Box", callback_data="tools:list", style="primary"),
             InlineKeyboardButton("🔑 Reseller API", callback_data="reseller:menu", style="primary"),
@@ -712,11 +782,12 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(cart_label, callback_data="cart:view", style="primary"),
             InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine", style="primary"),
         ],
-        [
-            InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info", style="primary"),
-            InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL, style="primary"),
-        ],
-    ]
+            [
+                InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info", style="primary"),
+                InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL, style="primary"),
+            ],
+        ]
+    )
     if is_admin(user_id):
         rows.append(
             [InlineKeyboardButton("🔧 គ្រប់គ្រងហាង (Admin)", callback_data="admin:menu", style="danger")]
@@ -769,8 +840,10 @@ async def send_or_edit(
     chat = update.effective_chat
     if query:
         if query.message:
-            await _delete_extra_bot_msgs(
-                update.get_bot(), query.message.chat.id, keep_id=query.message.message_id
+            asyncio.create_task(
+                _delete_extra_bot_msgs(
+                    update.get_bot(), query.message.chat.id, keep_id=query.message.message_id
+                )
             )
         if query.message and (
             query.message.photo
@@ -778,7 +851,7 @@ async def send_or_edit(
             or query.message.animation
             or query.message.document
         ):
-            await _safe_delete(query.message)
+            asyncio.create_task(_safe_delete(query.message))
             sent = await query.message.chat.send_message(
                 text=text, reply_markup=reply_markup, parse_mode=parse_mode
             )
@@ -794,7 +867,7 @@ async def send_or_edit(
                 if "Message is not modified" not in str(exc):
                     raise
     elif chat:
-        await _delete_prev_bot_msg(update.get_bot(), chat.id)
+        asyncio.create_task(_delete_prev_bot_msg(update.get_bot(), chat.id))
         sent = await chat.send_message(
             text=text, reply_markup=reply_markup, parse_mode=parse_mode
         )
@@ -842,9 +915,9 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     if not update.callback_query and update.message:
         chat = update.effective_chat
-        await _safe_delete(update.message)
+        asyncio.create_task(_safe_delete(update.message))
         if chat:
-            await _delete_prev_bot_msg(update.get_bot(), chat.id)
+            asyncio.create_task(_delete_prev_bot_msg(update.get_bot(), chat.id))
             banner_type = db.get_setting("welcome_banner_type", "photo")
             if banner_id:
                 if banner_type == "video":
@@ -944,7 +1017,12 @@ async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 for cat in pair
             ]
         )
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
+    rows.append(
+        [
+            InlineKeyboardButton("🔄 Refresh", callback_data="shop:refresh_cats", style="success"),
+            InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home"),
+        ]
+    )
     await send_or_edit(
         update,
         "📱 <b>សូមជ្រើសរើសម៉ាក / ប្រភេទទំនិញ៖</b>",
@@ -957,8 +1035,7 @@ async def show_products_in_category(
 ) -> None:
     products = db.get_products_by_category(category)
     if products:
-        await _sync_camstore_stock_for_products(products)
-        products = db.get_products_by_category(category)
+        asyncio.create_task(_sync_camstore_stock_for_products(products))
     if not products:
         kb = InlineKeyboardMarkup(
             [[InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")]]
@@ -966,11 +1043,20 @@ async def show_products_in_category(
         await send_or_edit(update, "មិនមានទំនិញក្នុងប្រភេទនេះទេ។", reply_markup=kb)
         return
 
-    labels = [
-        f"{p['name']} • {fmt_price(p['price'])}{'' if p['stock'] > 0 else ' (អស់)'}"
-        for p in products
-    ]
-    per_row = 1 if any(len(lbl) > 18 for lbl in labels) else 2
+    use_two_cols = all(len(str(p["name"]).strip()) <= 12 for p in products)
+    per_row = 2 if use_two_cols else 1
+    max_name = 11 if use_two_cols else 24
+
+    def _btn_label(p: dict) -> str:
+        nm = str(p["name"]).strip()
+        if len(nm) > max_name:
+            nm = nm[: max_name - 1].rstrip() + "…"
+        lbl = f"{nm} • {fmt_price(p['price'])}"
+        if p["stock"] <= 0:
+            lbl += " (អស់)"
+        return lbl
+
+    labels = [_btn_label(p) for p in products]
     rows = []
     for i in range(0, len(products), per_row):
         chunk = products[i : i + per_row]
@@ -985,7 +1071,16 @@ async def show_products_in_category(
                 )
             )
         rows.append(row)
-    rows.append([InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="primary")])
+    brands = db.get_brands()
+    context.user_data["shop_cats"] = brands
+    cat_idx = brands.index(category) if category in brands else -1
+    refresh_cb = f"shop:refresh_cat:{cat_idx}" if cat_idx >= 0 else "shop:refresh_cats"
+    rows.append(
+        [
+            InlineKeyboardButton("🔄 Refresh", callback_data=refresh_cb, style="success"),
+            InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="primary"),
+        ]
+    )
     await send_or_edit(
         update,
         f"📁 ប្រភេទ៖ <b>{category}</b>\nសូមចុចលើទំនិញដើម្បីមើលព័ត៌មានលម្អិត៖",
@@ -1000,8 +1095,15 @@ async def show_product_detail(
     if not p or not p["is_active"]:
         await send_or_edit(update, "រកមិនឃើញទំនិញនេះទេ។")
         return
-    await _sync_camstore_stock_for_products([p])
-    p = db.get_product(product_id) or p
+    asyncio.create_task(_sync_camstore_stock_for_products([p]))
+
+    is_digital = (p.get("category", "").strip().lower() == "digital tools") or bool(
+        db.get_setting(f"camstore_map:{p['id']}")
+    )
+    qty = 1
+    if is_digital and p["stock"] > 0:
+        qty = max(1, min(int(context.user_data.get(f"buy_qty:{p['id']}", 1)), int(p["stock"])))
+        context.user_data[f"buy_qty:{p['id']}"] = qty
 
     text = (
         f"🏷️ <b>{p['name']}</b>\n"
@@ -1014,9 +1116,35 @@ async def show_product_detail(
 
     rows = []
     if p["stock"] > 0:
-        rows.append(
-            [InlineKeyboardButton("➕ ដាក់ចូលកន្ត្រក", callback_data=f"cart:add:{p['id']}", style="success")]
-        )
+        if is_digital:
+            total_p = float(p["price"]) * qty
+            rows.append(
+                [
+                    InlineKeyboardButton("➖", callback_data=f"shop:dq:{p['id']}:dec", style="primary"),
+                    InlineKeyboardButton(f"ចំនួន៖ {qty}", callback_data="noop"),
+                    InlineKeyboardButton("➕", callback_data=f"shop:dq:{p['id']}:inc", style="primary"),
+                ]
+            )
+            presets = [
+                InlineKeyboardButton(str(n), callback_data=f"shop:dq:{p['id']}:{n}", style="primary")
+                for n in (1, 2, 3, 4, 5)
+                if n <= int(p["stock"])
+            ]
+            if presets:
+                rows.append(presets)
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"⚡ ទិញភ្លាមៗ (x{qty} • {fmt_price(total_p)})",
+                        callback_data=f"shop:buy_now:{p['id']}",
+                        style="success",
+                    )
+                ]
+            )
+        else:
+            rows.append(
+                [InlineKeyboardButton("➕ ដាក់ចូលកន្ត្រក", callback_data=f"cart:add:{p['id']}", style="success")]
+            )
     ask_text = quote(f"សួស្តី Admin! ខ្ញុំចង់សួរអំពី {p['name']} ({fmt_price(p['price'])})")
     sep = "&" if "?" in ADMIN_CONTACT_URL else "?"
     ask_url = f"{ADMIN_CONTACT_URL}{sep}text={ask_text}"
@@ -1037,6 +1165,15 @@ async def show_product_detail(
 
     query = update.callback_query
     if p["image_file_id"] and query and query.message:
+        if query.message.photo and (query.data or "").startswith("shop:dq:"):
+            try:
+                await query.edit_message_caption(
+                    caption=text, reply_markup=kb, parse_mode="HTML"
+                )
+                return
+            except BadRequest as exc:
+                if "Message is not modified" in str(exc):
+                    return
         await _safe_delete(query.message)
         sent = await query.message.chat.send_photo(
             photo=p["image_file_id"], caption=text, reply_markup=kb, parse_mode="HTML"
@@ -1044,6 +1181,89 @@ async def show_product_detail(
         _LAST_BOT_MSG[query.message.chat.id] = sent.message_id
     else:
         await send_or_edit(update, text, reply_markup=kb)
+
+
+async def buy_now_digital(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, product_id: int
+) -> None:
+    query = update.callback_query
+    user = update.effective_user
+    user_id = user.id
+    if await _is_frozen_alert(query, user_id):
+        return
+    p = db.get_product(product_id)
+    if not p or not p["is_active"]:
+        await query.answer("❌ រកមិនឃើញទំនិញនេះទេ!", show_alert=True)
+        return
+    await _sync_camstore_stock_for_products([p], force=True)
+    p = db.get_product(product_id) or p
+    qty = max(1, int(context.user_data.pop(f"buy_qty:{product_id}", 1)))
+    if int(p.get("stock", 0)) <= 0 or qty > int(p.get("stock", 0)):
+        await query.answer(get_stock_limit_msg(p), show_alert=True)
+        return
+
+    price = float(p["price"]) * qty
+    if not db.deduct_user_credit(user_id, price):
+        bal = db.get_user_credit(user_id)
+        await query.answer(
+            f"⚠️ Credit មិនគ្រប់គ្រាន់!\n🪙 អ្នកមាន៖ {fmt_price(bal)}\n💵 ត្រូវការ៖ {fmt_price(price)}",
+            show_alert=True,
+        )
+        await send_or_edit(
+            update,
+            f"⚠️ <b>ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!</b>\n\n"
+            f"📦 ទំនិញ៖ <b>{p['name']}</b> x{qty}\n"
+            f"💵 តម្លៃសរុប៖ <b>{fmt_price(price)}</b>\n"
+            f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(bal)}</b>\n\n"
+            "សូមចុចប៊ូតុងខាងក្រោមដើម្បីដាក់ប្រាក់ Credit បន្ថែម៖",
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("💰 ដាក់ប្រាក់ (Buy Credit)", callback_data="credit:topup", style="success")],
+                    [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=f"shop:prod:{product_id}")],
+                ]
+            ),
+        )
+        return
+
+    order_id, total, order_items = db.create_direct_order(
+        user_id=user_id,
+        username=user.username,
+        customer_name=user.first_name or "Customer",
+        product_id=product_id,
+        quantity=qty,
+    )
+    new_bal = db.get_user_credit(user_id)
+    await query.answer("⚡ ទូទាត់ជោគជ័យ! កំពុងបញ្ជូនទំនិញ...")
+    await send_or_edit(
+        update,
+        f"✅ <b>ការទិញជោគជ័យ!</b>\n\n"
+        f"🧾 លេខកូដកម្ម៉ង់៖ <code>#{order_id}</code>\n"
+        f"📦 ទំនិញ៖ <b>{p['name']}</b> x{qty}\n"
+        f"💵 បានកាត់ Credit៖ <b>{fmt_price(total)}</b>\n"
+        f"🪙 Credit នៅសល់៖ <b>{fmt_price(new_bal)}</b>\n\n"
+        "⚡ <i>ប្រព័ន្ធកំពុងបញ្ជូនទិន្នន័យជូនអ្នកភ្លាមៗ...</i>",
+        reply_markup=main_menu_keyboard(user_id),
+    )
+
+    uname = f"@{user.username}" if user.username else f"ID: {user_id}"
+    for admin_id in ADMIN_IDS:
+        try:
+            await context.bot.send_message(
+                chat_id=admin_id,
+                text=(
+                    f"⚡ <b>ការទិញ Digital Direct ថ្មី #{order_id}</b>\n\n"
+                    f"👤 ភ្ញៀវ៖ {user.first_name} ({uname})\n"
+                    f"📦 ទំនិញ៖ {p['name']} x{qty}\n"
+                    f"💰 តម្លៃ៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួចរាល់)"
+                ),
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+
+    await _deliver_camstore_items(
+        context.bot, user_id, order_id, order_items, refund_on_fail=True
+    )
 
 
 async def show_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1275,7 +1495,7 @@ async def _sync_camstore_stock_for_products(products: list[dict], force: bool = 
 
     now = time.time()
     stock_map: dict[str, int] = _CS_STOCK_CACHE.get("map", {})  # type: ignore[assignment]
-    if force or (now - float(_CS_STOCK_CACHE.get("ts", 0.0)) > 20.0):
+    if force or (now - float(_CS_STOCK_CACHE.get("ts", 0.0)) > 60.0):
         res = await asyncio.to_thread(_camstore_get, "/api/v1/products")
         if res and res.get("ok"):
             stock_map = {
@@ -1564,19 +1784,49 @@ async def credit_topup_custom_prompt(update: Update, context: ContextTypes.DEFAU
     return TOPUP_AMOUNT
 
 
+_LAST_BAKONG_ERR = ""
+_BAKONG_CHECK_COOLDOWN: dict[str, float] = {}
+
+
+def _is_bakong_paused_today() -> bool:
+    today = time.strftime("%Y-%m-%d")
+    return (db.get_setting("bakong_paused_date", "") or "").strip() == today
+
+
+def _pause_bakong_today() -> None:
+    db.set_setting("bakong_paused_date", time.strftime("%Y-%m-%d"))
+
+
+def _get_bakong_token() -> str:
+    return (db.get_setting("bakong_token", "") or "").strip() or BAKONG_TOKEN
+
+
+def _get_bakong_account() -> str:
+    return (db.get_setting("bakong_account", "") or "").strip() or BAKONG_ACCOUNT
+
+
 def _create_bakong_qr(amount: float, bill_number: str) -> tuple[bytes, str] | None:
-    if not BAKONG_TOKEN or not BAKONG_ACCOUNT:
+    global _LAST_BAKONG_ERR
+    _LAST_BAKONG_ERR = ""
+    token = _get_bakong_token()
+    account = _get_bakong_account()
+    if not token or not account:
+        _LAST_BAKONG_ERR = f"TOKEN={bool(token)}, ACCOUNT={bool(account)}"
+        logger.warning(
+            "Bakong KHQR skipped: BAKONG_TOKEN=%s BAKONG_ACCOUNT=%s",
+            bool(token),
+            bool(account),
+        )
         return None
     try:
         from bakong_khqr import KHQR
 
         def _ascii(s: str, fallback: str, limit: int) -> str:
-            cleaned = re.sub(r"[^\x20-\x7E]", "", s or "").strip()
+            cleaned = re.sub(r"[^A-Za-z0-9 ._-]", "", s or "").strip()
             return (cleaned or fallback)[:limit]
 
-        khqr = KHQR(BAKONG_TOKEN)
-        qr_res = khqr.create_qr(
-            bank_account=BAKONG_ACCOUNT,
+        khqr = KHQR(token)
+        qr_kwargs = dict(
             merchant_name=_ascii(BAKONG_MERCHANT_NAME, "Shop", 25),
             merchant_city=_ascii(BAKONG_MERCHANT_CITY, "Phnom Penh", 15),
             amount=round(amount, 2),
@@ -1584,6 +1834,10 @@ def _create_bakong_qr(amount: float, bill_number: str) -> tuple[bytes, str] | No
             store_label=_ascii(SHOP_NAME, "Shop", 25),
             bill_number=_ascii(bill_number, "INV", 25),
         )
+        try:
+            qr_res = khqr.create_qr(account_id=account, **qr_kwargs)
+        except TypeError:
+            qr_res = khqr.create_qr(bank_account=account, **qr_kwargs)
         if isinstance(qr_res, dict):
             qr_str = qr_res.get("data", {}).get("qr", "")
             md5 = qr_res.get("data", {}).get("md5", "") or khqr.generate_md5(qr_str)
@@ -1591,11 +1845,19 @@ def _create_bakong_qr(amount: float, bill_number: str) -> tuple[bytes, str] | No
             qr_str = str(qr_res)
             md5 = khqr.generate_md5(qr_str)
         if not qr_str or not md5:
+            _LAST_BAKONG_ERR = f"Empty qr/md5: {qr_res}"
+            logger.warning("Bakong create_qr returned empty qr/md5: %s", qr_res)
             return None
 
         img_out = khqr.qr_image(qr_str, format="bytes") if hasattr(khqr, "qr_image") else None
         if isinstance(img_out, (bytes, bytearray)):
             return bytes(img_out), md5
+        if hasattr(img_out, "getvalue"):
+            return img_out.getvalue(), md5
+        if hasattr(img_out, "save"):
+            buf = io.BytesIO()
+            img_out.save(buf, format="PNG")
+            return buf.getvalue(), md5
         if isinstance(img_out, str) and os.path.exists(img_out):
             with open(img_out, "rb") as f:
                 data = f.read()
@@ -1604,61 +1866,183 @@ def _create_bakong_qr(amount: float, bill_number: str) -> tuple[bytes, str] | No
             except Exception:
                 pass
             return data, md5
+        try:
+            import qrcode
+
+            buf = io.BytesIO()
+            qrcode.make(qr_str).save(buf, format="PNG")
+            return buf.getvalue(), md5
+        except Exception as qexc:
+            _LAST_BAKONG_ERR = f"QR image err: {qexc}"
+            logger.warning("Bakong QR image fallback failed (img_out=%r): %s", type(img_out), qexc)
     except Exception as exc:
+        _LAST_BAKONG_ERR = f"{type(exc).__name__}: {exc}"
         logger.warning("Bakong KHQR generation failed: %s", exc)
     return None
 
 
-def _check_bakong_paid(md5: str) -> bool:
-    if not BAKONG_TOKEN:
-        return False
-    try:
-        from bakong_khqr import KHQR
+def _check_bakong_paid(
+    md5: str,
+    expected_amount: float,
+    expected_currency: str = "USD",
+    expected_account: str = "",
+) -> tuple[bool, str | None, str]:
+    """Verify payment via official Bakong Open API checking MD5, amount, currency, and recipient."""
+    if _is_bakong_paused_today():
+        return False, None, "paused_daily_limit_ec17"
 
-        khqr = KHQR(BAKONG_TOKEN)
-        status = khqr.check_payment(md5)
-        logger.info("Bakong check_payment %s -> %s", md5, status)
-        if isinstance(status, dict):
-            return str(status.get("status", "")).upper() == "PAID" or status.get("responseCode") == 0
-        return str(status).upper() == "PAID"
-    except Exception as exc:
-        logger.warning("Bakong check_payment failed for %s: %s", md5, exc)
-        return False
+    token = _get_bakong_token()
+    if not token or not md5:
+        return False, None, "missing_token_or_md5"
 
-
-async def _finalize_khqr_topup(app: Application, md5: str) -> bool:
-    pending = app.bot_data.get("khqr_pending", {})
-    info = pending.get(md5)
-    if not info or info.get("done"):
-        return False
-    info["done"] = True
-    user_id = int(info["user_id"])
-    amount = float(info["amount"])
-    new_bal = db.add_user_credit(user_id, amount)
-    db.create_topup(
-        user_id=user_id,
-        username=info.get("username"),
-        customer_name=info.get("name", ""),
-        amount=amount,
-        proof_file_id=f"khqr:{md5}",
+    api_url = (
+        os.getenv("BAKONG_API_URL", "https://api-bakong.nbc.gov.kh/v1/check_transaction_by_md5").strip()
+        or "https://api-bakong.nbc.gov.kh/v1/check_transaction_by_md5"
     )
     try:
-        await app.bot.edit_message_caption(
-            chat_id=info["chat_id"],
-            message_id=info["msg_id"],
-            caption=(
-                f"✅ <b>បានទទួលប្រាក់ {fmt_price(amount)} ដោយស្វ័យប្រវត្តិ!</b>\n\n"
-                f"💰 ទឹកប្រាក់ Credit បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(new_bal)}</b>"
-            ),
-            reply_markup=main_menu_keyboard(user_id),
-            parse_mode="HTML",
+        import urllib.error
+        import urllib.request
+
+        payload = json.dumps({"md5": md5}).encode("utf-8")
+        req = urllib.request.Request(
+            api_url,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            method="POST",
         )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            http_status = getattr(resp, "status", 200)
+            raw = resp.read().decode("utf-8", errors="replace")
+        res = json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        body_str = ""
+        try:
+            body_str = exc.read().decode("utf-8", errors="replace")
+            err_json = json.loads(body_str)
+            rc = err_json.get("responseCode")
+            ec = err_json.get("errorCode")
+            rm = str(err_json.get("responseMessage") or "")[:120]
+            reason = f"HTTP {exc.code} (rc={rc}, ec={ec}): {rm}"
+        except Exception:
+            reason = f"HTTP {exc.code}"
+        if exc.code == 429 or "ec=17" in reason or "ec=19" in reason or "daily request limit" in reason.lower():
+            _pause_bakong_today()
+        logger.warning("Bakong API HTTPError for md5=%s -> %s", md5, reason)
+        return False, None, reason
+    except Exception as exc:
+        reason = f"Network/Parse {type(exc).__name__}"
+        logger.warning("Bakong API check error for md5=%s -> %s", md5, reason)
+        return False, None, reason
+
+    if not isinstance(res, dict):
+        return False, None, "invalid_json_response"
+
+    if res.get("responseCode") != 0:
+        ec = res.get("errorCode")
+        rm = str(res.get("responseMessage") or "UNPAID")[:120]
+        reason = f"HTTP {http_status} (rc={res.get('responseCode')}, ec={ec}): {rm}"
+        if str(ec) in ("17", "19") or http_status == 429 or "daily request limit" in rm.lower():
+            _pause_bakong_today()
+            logger.warning("Bakong daily API limit reached (ec=%s) -> pausing auto-verify for today", ec)
+        else:
+            logger.info("Bakong check_payment md5=%s -> %s", md5, reason)
+        return False, None, reason
+
+    data = res.get("data")
+    if not isinstance(data, dict):
+        return False, None, "missing_data"
+
+    # Verify MD5 if echoed by API
+    resp_md5 = str(data.get("md5") or "").strip().lower()
+    if resp_md5 and resp_md5 != md5.strip().lower():
+        logger.warning("Bakong MD5 mismatch: expected=%s got=%s", md5, resp_md5)
+        return False, None, "md5_mismatch"
+
+    # Verify Amount
+    try:
+        paid_amt = float(data.get("amount", 0))
+    except (TypeError, ValueError):
+        return False, None, "invalid_amount"
+    if paid_amt <= 0 or abs(round(paid_amt, 2) - round(float(expected_amount), 2)) > 0.001:
+        logger.warning("Bakong amount mismatch for %s: expected=%s got=%s", md5, expected_amount, paid_amt)
+        return False, None, "amount_mismatch"
+
+    # Verify Currency
+    paid_cur = str(data.get("currency") or "").strip().upper()
+    if paid_cur != expected_currency.strip().upper():
+        logger.warning("Bakong currency mismatch for %s: expected=%s got=%s", md5, expected_currency, paid_cur)
+        return False, None, "currency_mismatch"
+
+    # Verify Recipient Account
+    to_acc = str(data.get("toAccountId") or "").strip().lower()
+    exp_acc = (expected_account or _get_bakong_account()).strip().lower()
+    if exp_acc and to_acc and to_acc != exp_acc:
+        logger.warning("Bakong account mismatch for %s: expected=%s got=%s", md5, exp_acc, to_acc)
+        return False, None, "account_mismatch"
+
+    tx_id = str(
+        data.get("hash") or data.get("transactionId") or data.get("externalRef") or md5
+    ).strip()
+    logger.info("Bakong VERIFIED md5=%s tx_id=%s amt=%s %s", md5, tx_id, paid_amt, paid_cur)
+    return True, tx_id, "ok"
+
+
+async def _finalize_khqr_topup(app: Application, md5: str, tx_id: str | None = None) -> bool:
+    pending = app.bot_data.get("khqr_pending", {})
+    info = pending.get(md5)
+    if not info and hasattr(db, "get_khqr_tx"):
+        row = db.get_khqr_tx(md5)
+        if row:
+            info = {
+                "user_id": row["user_id"],
+                "username": row.get("username"),
+                "name": row.get("customer_name", ""),
+                "amount": row["amount"],
+                "chat_id": row.get("chat_id", 0),
+                "msg_id": row.get("msg_id", 0),
+                "done": str(row.get("status", "")).upper() == "PAID",
+            }
+    if not info or info.get("done"):
+        return False
+
+    user_id = int(info["user_id"])
+    amount = float(info["amount"])
+    ok, new_bal, reason = db.claim_and_credit_khqr(
+        md5=md5,
+        tx_id=tx_id or md5,
+        user_id=user_id,
+        amount=amount,
+        username=info.get("username"),
+        customer_name=info.get("name", ""),
+    )
+    info["done"] = True
+    if not ok:
+        logger.info("Bakong duplicate/already claimed skipped for md5=%s (%s)", md5, reason)
+        return False
+
+    try:
+        if info.get("chat_id") and info.get("msg_id"):
+            await app.bot.edit_message_caption(
+                chat_id=info["chat_id"],
+                message_id=info["msg_id"],
+                caption=(
+                    f"✅ <b>បានទទួលប្រាក់ {fmt_price(amount)} ដោយស្វ័យប្រវត្តិ!</b>\n\n"
+                    f"🧾 Transaction ID: <code>{(tx_id or md5)[:24]}</code>\n"
+                    f"💰 ទឹកប្រាក់ Credit បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(new_bal)}</b>"
+                ),
+                reply_markup=main_menu_keyboard(user_id),
+                parse_mode="HTML",
+            )
     except Exception:
         try:
             await app.bot.send_message(
                 chat_id=user_id,
                 text=(
-                    f"🎉 <b>បានទទួលប្រាក់ {fmt_price(amount)} ដោយស្វ័យប្រត្តិ!</b>\n\n"
+                    f"🎉 <b>បានទទួលប្រាក់ {fmt_price(amount)} ដោយស្វ័យប្រវត្តិ!</b>\n\n"
                     f"💰 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
                 ),
                 reply_markup=main_menu_keyboard(user_id),
@@ -1670,7 +2054,10 @@ async def _finalize_khqr_topup(app: Application, md5: str) -> bool:
         try:
             await app.bot.send_message(
                 chat_id=admin_id,
-                text=f"💰 <b>Auto-KHQR:</b> {info.get('name', user_id)} បានដាក់ប្រាក់ <b>{fmt_price(amount)}</b> (ចូលស្វ័យប្រវត្តិ)",
+                text=(
+                    f"💰 <b>Auto-KHQR:</b> {info.get('name', user_id)} បានដាក់ប្រាក់ <b>{fmt_price(amount)}</b> (ចូលស្វ័យប្រវត្តិ)\n"
+                    f"🧾 TX: <code>{(tx_id or md5)[:24]}</code>"
+                ),
                 parse_mode="HTML",
             )
         except Exception:
@@ -1680,15 +2067,111 @@ async def _finalize_khqr_topup(app: Application, md5: str) -> bool:
 
 async def _poll_bakong_topup(app: Application, md5: str) -> None:
     pending = app.bot_data.get("khqr_pending", {})
-    for _ in range(36):
-        await asyncio.sleep(5)
+    # Conservatively check only 4 times (at 15s, 35s, 65s, 110s) to protect the 100/day Bakong API limit
+    for delay in (15, 20, 30, 45):
+        await asyncio.sleep(delay)
+        if _is_bakong_paused_today():
+            return
         info = pending.get(md5)
         if not info or info.get("done"):
             return
-        paid = await asyncio.to_thread(_check_bakong_paid, md5)
+        if hasattr(db, "get_khqr_tx"):
+            row = db.get_khqr_tx(md5)
+            if row and str(row.get("status", "")).upper() != "PENDING":
+                info["done"] = True
+                return
+        paid, tx_id, reason = await asyncio.to_thread(
+            _check_bakong_paid,
+            md5,
+            float(info["amount"]),
+            str(info.get("currency", "USD")),
+            str(info.get("to_account", "")),
+        )
         if paid:
-            await _finalize_khqr_topup(app, md5)
+            await _finalize_khqr_topup(app, md5, tx_id)
             return
+        if _is_bakong_paused_today() or "ec=17" in reason or "ec=19" in reason:
+            return
+
+
+async def credit_check_khqr_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int | None:
+    query = update.callback_query
+    if not query or not query.data:
+        return None
+    user_id = update.effective_user.id
+    md5 = query.data.split("credit:check_khqr:", 1)[1]
+    info = context.application.bot_data.get("khqr_pending", {}).get(md5)
+    if not info and hasattr(db, "get_khqr_tx"):
+        row = db.get_khqr_tx(md5)
+        if row:
+            info = {
+                "user_id": row["user_id"],
+                "amount": row["amount"],
+                "currency": row.get("currency", "USD"),
+                "to_account": row.get("to_account", ""),
+                "done": str(row.get("status", "")).upper() == "PAID",
+            }
+    if not info:
+        try:
+            await query.answer("⚠️ វិក្កយបត្រ KHQR នេះផុតកំណត់ហើយ។", show_alert=True)
+        except Exception:
+            pass
+        return ConversationHandler.END
+    if info.get("done"):
+        try:
+            await query.answer("✅ បានបញ្ចូល Credit រួចរាល់ហើយ!", show_alert=True)
+        except Exception:
+            pass
+        return ConversationHandler.END
+    if _is_bakong_paused_today():
+        try:
+            await query.answer(
+                "⏳ ស្ថានភាព៖ PENDING\nប្រព័ន្ធពិនិត្យស្វ័យប្រវត្តិដល់កំណត់ប្រចាំថ្ងៃហើយ។ សូមផ្ញើ Screenshot មក Admin ដើម្បីអនុម័ត!",
+                show_alert=True,
+            )
+        except Exception:
+            pass
+        return None
+    now = time.time()
+    if now - _BAKONG_CHECK_COOLDOWN.get(md5, 0.0) < 10.0:
+        try:
+            await query.answer("⏳ សូមរង់ចាំ ១០ វិនាទី មុនពេលចុចពិនិត្យម្តងទៀត!", show_alert=True)
+        except Exception:
+            pass
+        return None
+    _BAKONG_CHECK_COOLDOWN[md5] = now
+    paid, tx_id, reason = await asyncio.to_thread(
+        _check_bakong_paid,
+        md5,
+        float(info["amount"]),
+        str(info.get("currency", "USD")),
+        str(info.get("to_account", "")),
+    )
+    if paid:
+        try:
+            await query.answer("✅ ស្ថានភាព៖ PAID\nបានទទួលប្រាក់! កំពុងបញ្ចូល Credit...", show_alert=True)
+        except Exception:
+            pass
+        await _finalize_khqr_topup(context.application, md5, tx_id)
+        return ConversationHandler.END
+
+    is_api_err = reason.startswith(("HTTP ", "Network/", "missing_", "invalid_"))
+    if is_api_err:
+        msg = "⚠️ ស្ថានភាព៖ PENDING (Bakong API មានបញ្ហា)"
+        if is_admin(user_id):
+            msg += f"\n🔍 {reason[:140]}"
+        else:
+            msg += "\nសូមព្យាយាមម្តងទៀត ឬផ្ញើ Screenshot មក Admin។"
+    else:
+        msg = "⏳ ស្ថានភាព៖ PENDING\nមិនទាន់ឃើញការទូទាត់នៅឡើយទេ។ សូមបង់ប្រាក់រួចចុចពិនិត្យម្តងទៀត (ឬផ្ញើ Screenshot)។"
+        if is_admin(user_id) and reason:
+            msg += f"\n\n🔍 {reason[:120]}"
+    try:
+        await query.answer(msg[:200], show_alert=True)
+    except Exception:
+        if query.message:
+            await query.message.reply_text(msg)
+    return None
 
 
 async def credit_topup_amount(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -1715,35 +2198,62 @@ async def credit_topup_amount(update: Update, context: ContextTypes.DEFAULT_TYPE
         png_bytes, md5 = khqr_res
         if update.callback_query and update.callback_query.message:
             await _safe_delete(update.callback_query.message)
-        kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("🔄 ពិនិត្យការទូទាត់ (Check Paid)", callback_data=f"credit:check_khqr:{md5}", style="success")],
-                [InlineKeyboardButton("❌ បោះបង់", callback_data="menu:home", style="danger")],
-            ]
-        )
+        auto_check = (os.getenv("BAKONG_AUTO_CHECK", "1").strip() != "0") and (not _is_bakong_paused_today())
+        if auto_check:
+            kb = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("🔄 ពិនិត្យការទូទាត់ (Check Paid)", callback_data=f"credit:check_khqr:{md5}", style="success")],
+                    [InlineKeyboardButton("❌ បោះបង់", callback_data="menu:home", style="danger")],
+                ]
+            )
+            cap = (
+                f"💳 <b>ស្កេន Bakong KHQR ដើម្បីដាក់ប្រាក់ {fmt_price(amount)}</b>\n\n"
+                "⏳ បន្ទាប់ពីស្កេនបង់ប្រាក់រួច Credit នឹងចូលគណនីដោយស្វ័យប្រវត្តិក្នុង ~១៥ វិនាទី "
+                "<i>(ឬចុច 🔄 ពិនិត្យការទូទាត់ ខាងក្រោម ឬផ្ញើ Screenshot មកទីនេះ)</i>"
+            )
+        else:
+            kb = InlineKeyboardMarkup(
+                [[InlineKeyboardButton("❌ បោះបង់", callback_data="menu:home", style="danger")]]
+            )
+            cap = (
+                f"💳 <b>ស្កេន Bakong KHQR ដើម្បីដាក់ប្រាក់ {fmt_price(amount)}</b>\n\n"
+                "📸 បន្ទាប់ពីស្កេនបង់ប្រាក់រួច សូមផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ ដើម្បី Admin បញ្ចូល Credit ជូនភ្លាមៗ!"
+            )
         sent = await chat.send_photo(
             photo=io.BytesIO(png_bytes),
-            caption=(
-                f"💳 <b>ស្កេន Bakong KHQR ដើម្បីដាក់ប្រាក់ {fmt_price(amount)}</b>\n\n"
-                "⏳ បន្ទាប់ពីស្កេនបង់ប្រាក់រួច Credit នឹងចូលគណនីដោយស្វ័យប្រវត្តិក្នុង ៥ វិនាទី "
-                "<i>(ឬចុច 🔄 ពិនិត្យការទូទាត់ ឬផ្ញើ Screenshot មកទីនេះ)</i>"
-            ),
+            caption=cap,
             reply_markup=kb,
             parse_mode="HTML",
         )
         _LAST_BOT_MSG[chat.id] = sent.message_id
         context.user_data["topup_amount"] = amount
         context.user_data["topup_khqr_md5"] = md5
+        to_acc = _get_bakong_account()
+        if hasattr(db, "create_khqr_tx"):
+            db.create_khqr_tx(
+                md5=md5,
+                user_id=user.id,
+                username=user.username,
+                customer_name=user.first_name or "",
+                amount=amount,
+                currency="USD",
+                to_account=to_acc,
+                chat_id=chat.id,
+                msg_id=sent.message_id,
+            )
         context.application.bot_data.setdefault("khqr_pending", {})[md5] = {
             "user_id": user.id,
             "username": user.username,
             "name": user.first_name,
             "amount": amount,
+            "currency": "USD",
+            "to_account": to_acc,
             "chat_id": chat.id,
             "msg_id": sent.message_id,
             "done": False,
         }
-        context.application.create_task(_poll_bakong_topup(context.application, md5))
+        if auto_check:
+            context.application.create_task(_poll_bakong_topup(context.application, md5))
         return TOPUP_PROOF
 
     context.user_data["topup_amount"] = amount
@@ -1757,6 +2267,8 @@ async def credit_topup_amount(update: Update, context: ContextTypes.DEFAULT_TYPE
         f"🏦 {pay_info}\n\n"
         "សូមស្កេន QR ឬវេរប្រាក់តាមលេខគណនីខាងលើ រួចផ្ញើ <b>រូបភាពវិក្កយបត្រ (Screenshot)</b> មកទីនេះ៖"
     )
+    if is_admin(user.id) and _LAST_BAKONG_ERR:
+        msg_text += f"\n\n⚠️ <i>Bakong Debug: {_LAST_BAKONG_ERR}</i>"
     if qr_id:
         if update.callback_query and update.callback_query.message:
             await _safe_delete(update.callback_query.message)
@@ -1797,7 +2309,12 @@ async def show_tools_list(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 )
             ]
         )
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
+    rows.append(
+        [
+            InlineKeyboardButton("🔄 Refresh", callback_data="shop:refresh_cats", style="success"),
+            InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home"),
+        ]
+    )
     msg = (
         "🛠️ <b>បន្ទប់លក់ / ជួល Tool, Dongle & Box</b>\n"
         "សូមចុចលើមុខទំនិញណាមួយដើម្បីមើលព័ត៌មានលម្អិត ឬទិញ/ជួល៖"
@@ -2921,6 +3438,8 @@ async def credit_topup_proof(update: Update, context: ContextTypes.DEFAULT_TYPE)
         pending = context.application.bot_data.get("khqr_pending", {})
         if khqr_md5 in pending:
             pending[khqr_md5]["done"] = True
+        if hasattr(db, "mark_khqr_manual"):
+            db.mark_khqr_manual(khqr_md5)
     topup_id = db.create_topup(
         user_id=user.id,
         username=user.username,
@@ -3509,7 +4028,12 @@ async def show_free_resources(update: Update, context: ContextTypes.DEFAULT_TYPE
         ]
         for r in items
     ]
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")])
+    rows.append(
+        [
+            InlineKeyboardButton("🔄 Refresh", callback_data="shop:refresh_cats", style="success"),
+            InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home"),
+        ]
+    )
     msg = (
         "📂 <b>ឯកសារ វីដេអូ និងតំណភ្ជាប់</b>\n"
         "សូមចុចលើមុខងារណាមួយខាងក្រោមដើម្បីមើល ឬទាញយក៖"
@@ -5202,9 +5726,14 @@ async def _answer_cb_bg(query) -> None:
 async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     data = query.data
-    if data.startswith(("menu:", "shop:", "free:", "tools:list", "tools:view:", "orders:", "cart:view")):
+    if data.startswith((
+        "menu:", "shop:", "free:", "tools:list", "tools:view:", "orders:", "cart:view",
+        "admin:menu", "admin:list_", "admin:prod_detail:", "admin:orders", "admin:security",
+        "admin:sec_autolock", "admin:sec_pin_help", "admin:free_menu", "admin:tools_menu",
+        "admin:resellers", "admin:camstore_menu", "admin:ar_menu",
+    )) and not data.startswith("shop:buy_now:"):
         asyncio.create_task(_answer_cb_bg(query))
-    elif not data.startswith(("cart:add:", "cart:inc:")):
+    elif not data.startswith(("cart:add:", "cart:inc:", "shop:buy_now:", "credit:check_khqr:", "admin:khqr_")):
         await query.answer()
     user_id = update.effective_user.id
     _record_user_safe(update.effective_user)
@@ -5213,6 +5742,25 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await start_cmd(update, context)
     elif data == "shop:categories":
         await show_categories(update, context)
+    elif data == "shop:refresh_cats":
+        if hasattr(db, "_READ_CACHE"):
+            db._READ_CACHE.clear()
+        _CS_STOCK_CACHE["ts"] = 0.0
+        await show_categories(update, context)
+    elif data.startswith("shop:refresh_cat:"):
+        idx = int(data.split("shop:refresh_cat:", 1)[1])
+        if hasattr(db, "_READ_CACHE"):
+            db._READ_CACHE.clear()
+        _CS_STOCK_CACHE["ts"] = 0.0
+        cats = db.get_brands()
+        context.user_data["shop_cats"] = cats
+        if 0 <= idx < len(cats):
+            prods = db.get_products_by_category(cats[idx])
+            if prods:
+                await _sync_camstore_stock_for_products(prods, force=True)
+            await show_products_in_category(update, context, cats[idx])
+        else:
+            await show_categories(update, context)
     elif data.startswith("shop:cat_idx:"):
         idx = int(data.split("shop:cat_idx:", 1)[1])
         cats = context.user_data.get("shop_cats") or db.get_brands()
@@ -5223,6 +5771,25 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     elif data.startswith("shop:cat:"):
         cat = data.split("shop:cat:", 1)[1]
         await show_products_in_category(update, context, cat)
+    elif data.startswith("shop:dq:"):
+        parts = data.split(":")
+        product_id = int(parts[2])
+        act = parts[3]
+        p = db.get_product(product_id)
+        if not p or p["stock"] <= 0:
+            return
+        cur_q = max(1, int(context.user_data.get(f"buy_qty:{product_id}", 1)))
+        if act == "inc":
+            new_q = min(int(p["stock"]), cur_q + 1)
+        elif act == "dec":
+            new_q = max(1, cur_q - 1)
+        else:
+            new_q = max(1, min(int(p["stock"]), int(act)))
+        context.user_data[f"buy_qty:{product_id}"] = new_q
+        await show_product_detail(update, context, product_id)
+    elif data.startswith("shop:buy_now:"):
+        product_id = int(data.split("shop:buy_now:", 1)[1])
+        await buy_now_digital(update, context, product_id)
     elif data.startswith("shop:prod:"):
         prod_id = int(data.split("shop:prod:", 1)[1])
         await show_product_detail(update, context, prod_id)
@@ -5310,19 +5877,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="menu:home")]]),
         )
     elif data.startswith("credit:check_khqr:"):
-        md5 = data.split("credit:check_khqr:", 1)[1]
-        info = context.application.bot_data.get("khqr_pending", {}).get(md5)
-        if not info:
-            await query.answer("⚠️ វិក្កយបត្រ KHQR នេះផុតកំណត់ហើយ។", show_alert=True)
-            return
-        if info.get("done"):
-            await query.answer("✅ បានបញ្ចូល Credit រួចរាល់ហើយ!", show_alert=True)
-            return
-        paid = await asyncio.to_thread(_check_bakong_paid, md5)
-        if paid:
-            await _finalize_khqr_topup(context.application, md5)
-        else:
-            await query.answer("⏳ មិនទាន់ឃើញប្រតិបត្តិការទូទាត់នៅឡើយទេ សូមសាកម្តងទៀតបន្ទាប់ពីបង់រួច!", show_alert=True)
+        await credit_check_khqr_cb(update, context)
     elif data.startswith("admin:"):
         if not is_admin(user_id):
             await query.answer("⛔ សម្រាប់តែ Admin ប៉ុណ្ណោះ!", show_alert=True)
@@ -5501,6 +6056,90 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 db.delete_auto_reply(ar_id)
             await query.answer("🗑️ បានលុប Auto-Reply!", show_alert=False)
             await show_admin_ar_menu(update, context)
+        elif data.startswith("admin:khqr_ok:"):
+            md5 = data.split("admin:khqr_ok:", 1)[1]
+            row = db.get_khqr_tx(md5) if hasattr(db, "get_khqr_tx") else None
+            if not row or str(row.get("status", "")).upper() != "PENDING":
+                await query.answer("⚠️ ប្រតិបត្តិការនេះត្រូវបានដោះស្រាយរួចហើយ!", show_alert=True)
+                return
+            uid = int(row["user_id"])
+            amt = float(row["amount"])
+            cname = row.get("customer_name") or str(uid)
+            ok, new_bal, reason = db.claim_and_credit_khqr(
+                md5=md5,
+                tx_id=f"macro_admin:{md5}",
+                user_id=uid,
+                amount=amt,
+                username=row.get("username"),
+                customer_name=cname,
+            )
+            if not ok:
+                await query.answer(f"⚠️ មិនអាចបញ្ចូលស្ទួនបានទេ ({reason})!", show_alert=True)
+                return
+            await query.answer(f"✅ បានអនុម័ត +{fmt_price(amt)} ជូន {cname}!", show_alert=True)
+            try:
+                await query.edit_message_text(
+                    text=(
+                        f"✅ <b>បានអនុម័ត (+{fmt_price(amt)})</b>\n\n"
+                        f"👤 ភ្ញៀវ៖ {html.escape(cname)} (ID: <code>{uid}</code>)\n"
+                        f"💰 Credit ថ្មីរបស់ភ្ញៀវ៖ <b>{fmt_price(new_bal)}</b>"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            cap = (
+                f"✅ <b>ការដាក់ប្រាក់ {fmt_price(amt)} ត្រូវបានអនុម័ត!</b>\n\n"
+                f"💰 ទឹកប្រាក់ Credit បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(new_bal)}</b>"
+            )
+            try:
+                if row.get("chat_id") and row.get("msg_id"):
+                    await context.bot.edit_message_caption(
+                        chat_id=int(row["chat_id"]),
+                        message_id=int(row["msg_id"]),
+                        caption=cap,
+                        reply_markup=main_menu_keyboard(uid),
+                        parse_mode="HTML",
+                    )
+                else:
+                    await context.bot.send_message(
+                        chat_id=uid, text=cap, reply_markup=main_menu_keyboard(uid), parse_mode="HTML"
+                    )
+            except Exception:
+                try:
+                    await context.bot.send_message(
+                        chat_id=uid, text=cap, reply_markup=main_menu_keyboard(uid), parse_mode="HTML"
+                    )
+                except Exception:
+                    pass
+        elif data.startswith("admin:khqr_no:"):
+            md5 = data.split("admin:khqr_no:", 1)[1]
+            row = db.get_khqr_tx(md5) if hasattr(db, "get_khqr_tx") else None
+            if not row or not db.reject_khqr_tx(md5):
+                await query.answer("⚠️ ប្រតិបត្តិការនេះត្រូវបានដោះស្រាយរួចហើយ!", show_alert=True)
+                return
+            uid = int(row["user_id"])
+            amt = float(row["amount"])
+            cname = row.get("customer_name") or str(uid)
+            await query.answer("❌ បានបដិសេធប្រតិបត្តិការ!", show_alert=True)
+            try:
+                await query.edit_message_text(
+                    text=(
+                        f"❌ <b>បានបដិសេធ ({fmt_price(amt)})</b>\n\n"
+                        f"👤 ភ្ញៀវ៖ {html.escape(cname)} (ID: <code>{uid}</code>)"
+                    ),
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            try:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=f"❌ សំណើដាក់ប្រាក់ <b>{fmt_price(amt)}</b> ត្រូវបានបដិសេធ។ សូមទាក់ទង Admin បើមានចម្ងល់។",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
         elif data.startswith("admin:topup_ok:"):
             topup_id = int(data.split("admin:topup_ok:", 1)[1])
             tp = db.get_topup(topup_id)
@@ -5788,9 +6427,281 @@ async function testApi(path) {{
 </html>"""
 
 
+def _get_macrodroid_secret() -> str:
+    return (
+        os.getenv("MACRODROID_SECRET", "").strip()
+        or (db.get_setting("macrodroid_secret", "") or "").strip()
+    )
+
+
+_SENSITIVE_KW_RE = re.compile(
+    r"(otp|verification\s*code|verify\s*code|passcode|pin\b|password|cvv|secret|token|លេខសម្ងាត់|កូដសម្ងាត់)",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_macrodroid_text(raw: str) -> str:
+    """Redact OTPs, PINs, account/card numbers, and sensitive keywords before forwarding."""
+    txt = (raw or "").strip()
+    if not txt:
+        return "-"
+    if _SENSITIVE_KW_RE.search(txt):
+        return "[សារសម្ងាត់/OTP ត្រូវបានលាក់ដើម្បីសុវត្ថិភាព]"
+    txt = re.sub(r"\b[\w.-]+@(?:bkrt|abaa|aba|aclb|wing)\b", "[ACCOUNT]", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\b\d{8,19}\b", "[REDACTED]", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    if len(txt) > 220:
+        txt = txt[:217] + "..."
+    return html.escape(txt)
+
+
+def _send_telegram_sync(chat_id: int, html_text: str, reply_markup: dict | None = None) -> None:
+    if not BOT_TOKEN or not chat_id:
+        return
+    import urllib.request
+
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    try:
+        payload: dict = {
+            "chat_id": int(chat_id),
+            "text": html_text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=8):
+            pass
+    except Exception as exc:
+        logger.warning("Telegram sync send failed for %s: %s", chat_id, type(exc).__name__)
+
+
+def _edit_caption_sync(chat_id: int, msg_id: int, caption: str) -> bool:
+    if not BOT_TOKEN or not chat_id or not msg_id:
+        return False
+    import urllib.request
+
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageCaption"
+    try:
+        body = json.dumps(
+            {
+                "chat_id": int(chat_id),
+                "message_id": int(msg_id),
+                "caption": caption,
+                "parse_mode": "HTML",
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=8):
+            return True
+    except Exception:
+        return False
+
+
+def _notify_admins_sync(html_text: str, reply_markup: dict | None = None) -> None:
+    """Send a Telegram notification to ADMIN_IDS from a worker thread without logging BOT_TOKEN."""
+    for admin_id in ADMIN_IDS:
+        _send_telegram_sync(admin_id, html_text, reply_markup=reply_markup)
+
+
+def _extract_amount_currency(raw_text: str) -> tuple[float | None, str]:
+    """Extract payment amount & currency (USD) from a Bakong notification string."""
+    txt = raw_text or ""
+    m = re.search(r"(?i)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(USD)\b", txt)
+    if not m:
+        m = re.search(r"\$\s*(\d+(?:,\d{3})*(?:\.\d+)?)", txt)
+    if not m:
+        return None, "USD"
+    try:
+        val = float(m.group(1).replace(",", ""))
+        if val <= 0:
+            return None, "USD"
+        return round(val, 2), "USD"
+    except ValueError:
+        return None, "USD"
+
+
+def _verify_pending_khqr_from_macrodroid(raw_msg: str) -> bool:
+    """Use MacroDroid alert as a fast trigger to verify matching PENDING KHQR via Bakong API.
+    Returns True only if Bakong API confirmed PAID and claimed credit atomically.
+    """
+    amt, cur = _extract_amount_currency(raw_msg)
+    if amt is None or not hasattr(db, "get_recent_pending_khqr_by_amount"):
+        return False
+    candidates = db.get_recent_pending_khqr_by_amount(amt, cur, max_age_minutes=30, limit=5)
+    if not candidates:
+        return False
+
+    for row in candidates:
+        md5 = str(row["md5"])
+        paid, tx_id, reason = _check_bakong_paid(
+            md5,
+            float(row["amount"]),
+            str(row.get("currency", "USD")),
+            str(row.get("to_account", "")),
+        )
+        if paid:
+            user_id = int(row["user_id"])
+            amount = float(row["amount"])
+            ok, new_bal, claim_reason = db.claim_and_credit_khqr(
+                md5=md5,
+                tx_id=tx_id or md5,
+                user_id=user_id,
+                amount=amount,
+                username=row.get("username"),
+                customer_name=row.get("customer_name", ""),
+            )
+            if ok:
+                cap = (
+                    f"✅ <b>បានទទួលប្រាក់ {fmt_price(amount)} ដោយស្វ័យប្រវត្តិ!</b>\n\n"
+                    f"🧾 Transaction ID: <code>{(tx_id or md5)[:24]}</code>\n"
+                    f"💰 ទឹកប្រាក់ Credit បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(new_bal)}</b>"
+                )
+                if not _edit_caption_sync(int(row.get("chat_id", 0)), int(row.get("msg_id", 0)), cap):
+                    _send_telegram_sync(user_id, cap)
+                _notify_admins_sync(
+                    f"💰 <b>Auto-KHQR (MacroDroid + Bakong API):</b> "
+                    f"{html.escape(str(row.get('customer_name') or user_id))} បានដាក់ប្រាក់ <b>{fmt_price(amount)}</b>\n"
+                    f"🧾 TX: <code>{(tx_id or md5)[:24]}</code>"
+                )
+                return True
+            else:
+                logger.info("MacroDroid-triggered claim skipped for %s (%s)", md5, claim_reason)
+                return False
+        if _is_bakong_paused_today() or "ec=17" in reason or "ec=19" in reason:
+            return False
+    return False
+
+
+def _process_macrodroid_notification(raw_title: str, raw_body: str, app_name: str, ts: str) -> None:
+    """Verify via Bakong API first; if still PENDING, send Admin alert with Approve/Reject when uniquely matched."""
+    raw_combined = f"{raw_title} {raw_body}"
+    if _verify_pending_khqr_from_macrodroid(raw_combined):
+        return
+
+    title = _sanitize_macrodroid_text(raw_title)
+    body_txt = _sanitize_macrodroid_text(raw_body)
+    amt, cur = _extract_amount_currency(raw_combined)
+    candidates = (
+        db.get_recent_pending_khqr_by_amount(amt, cur, max_age_minutes=30, limit=5)
+        if (amt is not None and hasattr(db, "get_recent_pending_khqr_by_amount"))
+        else []
+    )
+
+    reply_markup = None
+    match_note = "ℹ️ <i>មិនទាន់ផ្គូផ្គងវិក្កយបត្រ PENDING បានទេ — រក្សា PENDING មិនបញ្ចូល Credit។</i>"
+    if len(candidates) == 1:
+        c = candidates[0]
+        md5 = str(c["md5"])
+        cname = html.escape(str(c.get("customer_name") or c["user_id"]))
+        uname = f"@{html.escape(str(c['username']))}" if c.get("username") else f"ID: {c['user_id']}"
+        c_amt = float(c["amount"])
+        match_note = (
+            f"👤 <b>ភ្ញៀវផ្គូផ្គង៖</b> {cname} ({uname})\n"
+            f"💵 <b>ចំនួនទឹកប្រាក់៖</b> <b>{fmt_price(c_amt)}</b>\n"
+            f"⏳ <i>រក្សា PENDING — Admin អាចចុច Approve ឬ Reject ខាងក្រោម៖</i>"
+        )
+        reply_markup = {
+            "inline_keyboard": [
+                [
+                    {
+                        "text": f"✅ Approve (+{fmt_price(c_amt)})",
+                        "callback_data": f"admin:khqr_ok:{md5}",
+                        "style": "success",
+                    },
+                    {
+                        "text": "❌ Reject",
+                        "callback_data": f"admin:khqr_no:{md5}",
+                        "style": "danger",
+                    },
+                ]
+            ]
+        }
+    elif len(candidates) > 1:
+        match_note = (
+            f"⚠️ <i>មានវិក្កយបត្រ PENDING ចំនួន {len(candidates)} ដែលមានទឹកប្រាក់ដូចគ្នា — "
+            "រក្សា PENDING សូម Admin ពិនិត្យដោយដៃ!</i>"
+        )
+
+    alert_msg = (
+        f"📱 <b>ការជូនដំណឹង {app_name} (MacroDroid)</b>\n\n"
+        f"🕒 ពេលវេលា៖ <code>{ts}</code>\n"
+        + (f"📌 ចំណងជើង៖ {title}\n" if title and title != "-" else "")
+        + f"📝 សង្ខេប៖ {body_txt}\n\n"
+        + match_note
+    )
+    _notify_admins_sync(alert_msg, reply_markup=reply_markup)
+
+
+def _verify_tg_webapp_init_data(init_data: str) -> dict | None:
+    """Verify Telegram WebApp initData HMAC-SHA256 signature using BOT_TOKEN."""
+    if not init_data or not BOT_TOKEN:
+        return None
+    try:
+        parsed = parse_qs(init_data, keep_blank_values=True)
+        recv_hash = (parsed.get("hash") or [""])[0]
+        if not recv_hash:
+            return None
+        pairs = []
+        for k in sorted(parsed.keys()):
+            if k == "hash":
+                continue
+            pairs.append(f"{k}={parsed[k][0]}")
+        data_check_string = "\n".join(pairs)
+        secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
+        calc_hash = hmac.new(
+            secret_key, data_check_string.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(calc_hash, recv_hash):
+            return None
+        user_raw = (parsed.get("user") or [""])[0]
+        return json.loads(user_raw) if user_raw else None
+    except Exception:
+        return None
+
+
+def _deliver_camstore_sync(user_id: int, order_id: int, prod: dict, qty: int) -> None:
+    """Deliver CamStore digital item synchronously from Mini App worker thread."""
+    if not CAMSTORE_API_KEY:
+        return
+    cs_pid = db.get_setting(f"camstore_map:{prod['id']}")
+    if not cs_pid:
+        return
+    res = _camstore_post("/api/v1/order", {"product_id": cs_pid, "quantity": qty})
+    if res and res.get("ok"):
+        creds = res.get("credentials") or res.get("data") or res.get("items") or res
+        if isinstance(creds, list):
+            body = "\n".join(str(x) for x in creds)
+        elif isinstance(creds, dict):
+            body = json.dumps(creds, ensure_ascii=False, indent=2)
+        else:
+            body = str(creds)
+        _send_telegram_sync(
+            user_id,
+            f"🎁 <b>ទំនិញ Digital របស់អ្នក (#{order_id})</b>\n\n"
+            f"📦 <b>{html.escape(str(prod['name']))}</b> x{qty}\n"
+            f"<pre>{html.escape(body[:3500])}</pre>",
+        )
+    else:
+        refund = round(float(prod["price"]) * qty, 2)
+        db.add_user_credit(user_id, refund)
+        db.update_order_status(order_id, "cancelled")
+        _send_telegram_sync(
+            user_id,
+            f"⚠️ សូមអភ័យទោស! ទំនិញ <b>{html.escape(str(prod['name']))}</b> អស់ស្តុកនៅខាង Supplier។\n"
+            f"💰 ប្រព័ន្ធបានសង <b>{fmt_price(refund)}</b> ចូល Credit របស់អ្នកវិញរួចហើយ!",
+        )
+
+
 def start_health_server() -> None:
-    """Start HTTP healthcheck + Reseller JSON API server when PORT is set."""
-    port_str = os.getenv("PORT", "").strip()
+    """Start HTTP healthcheck, Reseller JSON API, and MacroDroid notification server when PORT is set."""
+    port_str = os.getenv("PORT", "").strip() or os.getenv("SERVER_PORT", "").strip()
     if not port_str.isdigit():
         return
     port = int(port_str)
@@ -5802,6 +6713,74 @@ def start_health_server() -> None:
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"OK")
+                return
+
+            if parsed.path in ("/webapp", "/webapp/"):
+                wa_path = os.path.join(os.path.dirname(__file__), "webapp.html")
+                if not os.path.exists(wa_path):
+                    _send_json(self, 404, {"ok": False, "error": "webapp.html not found"})
+                    return
+                with open(wa_path, "rb") as f:
+                    content = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+                return
+
+            if parsed.path == "/webapp/api/init":
+                tg_user = _verify_tg_webapp_init_data(self.headers.get("X-Tg-Init-Data", ""))
+                if not tg_user:
+                    _send_json(self, 401, {"ok": False, "error": "Invalid Telegram initData"})
+                    return
+                uid = int(tg_user["id"])
+                prods = db.get_all_products(active_only=True)
+                tools = db.get_tool_rentals(active_only=True) if hasattr(db, "get_tool_rentals") else []
+                orders = db.get_user_orders(uid, limit=10)
+                _send_json(
+                    self,
+                    200,
+                    {
+                        "ok": True,
+                        "shop_name": SHOP_NAME,
+                        "currency": CURRENCY,
+                        "user_name": tg_user.get("first_name") or "Customer",
+                        "credit": db.get_user_credit(uid),
+                        "brands": db.get_brands(),
+                        "products": [
+                            {
+                                "id": p["id"],
+                                "name": p["name"],
+                                "category": p["category"],
+                                "price": float(p["price"]),
+                                "stock": int(p["stock"]),
+                                "description": p.get("description", ""),
+                            }
+                            for p in prods
+                        ],
+                        "tools": [
+                            {
+                                "id": t["id"],
+                                "name": t["name"],
+                                "duration": t.get("duration", ""),
+                                "price": float(t["price"]),
+                                "stock": int(t.get("stock", 1)),
+                                "description": t.get("description", ""),
+                            }
+                            for t in tools
+                        ],
+                        "orders": [
+                            {
+                                "id": o["id"],
+                                "total_amount": float(o["total_amount"]),
+                                "status": o["status"],
+                                "created_at": o["created_at"],
+                            }
+                            for o in orders
+                        ],
+                    },
+                )
                 return
 
             if parsed.path in ("/api/docs", "/api/v1/docs"):
@@ -5876,6 +6855,149 @@ def start_health_server() -> None:
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path.startswith("/webapp/api/"):
+                tg_user = _verify_tg_webapp_init_data(self.headers.get("X-Tg-Init-Data", ""))
+                if not tg_user:
+                    _send_json(self, 401, {"ok": False, "error": "Invalid Telegram initData"})
+                    return
+                uid = int(tg_user["id"])
+                if hasattr(db, "is_user_frozen") and db.is_user_frozen(uid):
+                    _send_json(self, 403, {"ok": False, "error": "គណនីរបស់អ្នកត្រូវបានបង្កក"})
+                    return
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                try:
+                    data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                except Exception:
+                    _send_json(self, 400, {"ok": False, "error": "Invalid JSON"})
+                    return
+
+                if parsed.path == "/webapp/api/buy":
+                    pid = int(data.get("product_id", 0) or 0)
+                    qty = max(1, int(data.get("qty", 1) or 1))
+                    p = db.get_product(pid)
+                    if not p or not p.get("is_active", 1):
+                        _send_json(self, 404, {"ok": False, "error": "រកមិនឃើញទំនិញទេ"})
+                        return
+                    if int(p["stock"]) < qty:
+                        _send_json(self, 400, {"ok": False, "error": f"ស្តុកនៅសល់តែ {p['stock']}"})
+                        return
+                    total = round(float(p["price"]) * qty, 2)
+                    if not db.deduct_user_credit(uid, total):
+                        _send_json(self, 402, {"ok": False, "error": "Credit មិនគ្រប់គ្រាន់ទេ សូមដាក់ប្រាក់បន្ថែម!"})
+                        return
+                    order_id, _, _ = db.create_direct_order(
+                        user_id=uid,
+                        username=tg_user.get("username"),
+                        customer_name=tg_user.get("first_name") or "Customer",
+                        product_id=pid,
+                        quantity=qty,
+                    )
+                    _notify_admins_sync(
+                        f"📱 <b>Mini App Order #{order_id}</b>\n\n"
+                        f"👤 {html.escape(str(tg_user.get('first_name') or uid))}\n"
+                        f"📦 {html.escape(str(p['name']))} x{qty}\n"
+                        f"💰 <b>{fmt_price(total)}</b> (កាត់ Credit រួច)"
+                    )
+                    threading.Thread(
+                        target=_deliver_camstore_sync, args=(uid, order_id, p, qty), daemon=True
+                    ).start()
+                    _send_json(self, 200, {"ok": True, "order_id": order_id, "new_balance": db.get_user_credit(uid)})
+                    return
+
+                if parsed.path == "/webapp/api/topup":
+                    try:
+                        amt = round(float(data.get("amount", 0)), 2)
+                        if amt <= 0:
+                            raise ValueError
+                    except ValueError:
+                        _send_json(self, 400, {"ok": False, "error": "ចំនួនទឹកប្រាក់មិនត្រឹមត្រូវ"})
+                        return
+                    khqr_res = _create_bakong_qr(amt, f"WA{uid}{int(time.time()) % 100000}")
+                    if not khqr_res:
+                        _send_json(self, 503, {"ok": False, "error": "មិនអាចបង្កើត Bakong KHQR បានទេ"})
+                        return
+                    png_bytes, md5 = khqr_res
+                    if hasattr(db, "create_khqr_tx"):
+                        db.create_khqr_tx(
+                            md5=md5,
+                            user_id=uid,
+                            username=tg_user.get("username"),
+                            customer_name=tg_user.get("first_name") or "",
+                            amount=amt,
+                            currency="USD",
+                            to_account=_get_bakong_account(),
+                            chat_id=uid,
+                            msg_id=0,
+                        )
+                    _send_json(
+                        self,
+                        200,
+                        {"ok": True, "md5": md5, "qr_base64": base64.b64encode(png_bytes).decode("ascii")},
+                    )
+                    return
+
+                if parsed.path == "/webapp/api/topup_check":
+                    md5 = str(data.get("md5") or "").strip()
+                    row = db.get_khqr_tx(md5) if hasattr(db, "get_khqr_tx") else None
+                    if not row or int(row["user_id"]) != uid:
+                        _send_json(self, 404, {"ok": False, "paid": False, "message": "រកមិនឃើញវិក្កយបត្រ"})
+                        return
+                    if str(row.get("status", "")).upper() == "PAID":
+                        _send_json(self, 200, {"ok": True, "paid": True, "new_balance": db.get_user_credit(uid)})
+                        return
+                    paid, tx_id, reason = _check_bakong_paid(
+                        md5, float(row["amount"]), str(row.get("currency", "USD")), str(row.get("to_account", ""))
+                    )
+                    if paid:
+                        ok, new_bal, _ = db.claim_and_credit_khqr(
+                            md5=md5,
+                            tx_id=tx_id or md5,
+                            user_id=uid,
+                            amount=float(row["amount"]),
+                            username=row.get("username"),
+                            customer_name=row.get("customer_name", ""),
+                        )
+                        _send_json(self, 200, {"ok": True, "paid": True, "new_balance": new_bal})
+                        return
+                    _send_json(self, 200, {"ok": True, "paid": False, "message": f"នៅ PENDING ({reason[:60]})"})
+                    return
+
+                _send_json(self, 404, {"ok": False, "error": "Not found"})
+                return
+
+            if parsed.path == "/api/macrodroid/notify":
+                expected_secret = _get_macrodroid_secret()
+                if not expected_secret:
+                    _send_json(self, 503, {"ok": False, "error": "MACRODROID_SECRET not configured"})
+                    return
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                if length <= 0 or length > 8192:
+                    _send_json(self, 400, {"ok": False, "error": "Invalid payload size"})
+                    return
+                try:
+                    data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                except Exception:
+                    _send_json(self, 400, {"ok": False, "error": "Invalid JSON"})
+                    return
+                provided = str(
+                    self.headers.get("X-MacroDroid-Secret") or data.get("secret") or ""
+                ).strip()
+                if not provided or not hmac.compare_digest(provided, expected_secret):
+                    _send_json(self, 401, {"ok": False, "error": "Unauthorized"})
+                    return
+
+                raw_title = str(data.get("title") or "")
+                raw_body = str(data.get("message") or data.get("text") or "")
+                app_name = _sanitize_macrodroid_text(str(data.get("app") or "Bakong"))
+                ts = _sanitize_macrodroid_text(str(data.get("time") or time.strftime("%Y-%m-%d %H:%M:%S")))
+                threading.Thread(
+                    target=_process_macrodroid_notification,
+                    args=(raw_title, raw_body, app_name, ts),
+                    daemon=True,
+                ).start()
+                _send_json(self, 200, {"ok": True, "forwarded": True})
+                return
+
             if parsed.path != "/api/order":
                 _send_json(self, 404, {"ok": False, "error": "Not found"})
                 return
@@ -5974,6 +7096,42 @@ def start_health_server() -> None:
     logger.info("Healthcheck & Reseller API HTTP server listening on port %s", port)
 
 
+async def _auto_backup_loop(application: Application) -> None:
+    await asyncio.sleep(60)
+    while True:
+        try:
+            last_ts = int(db.get_setting("last_auto_backup_ts", "0") or "0")
+            now = int(time.time())
+            if db.DB_PATH.exists() and (now - last_ts >= 7 * 86400):
+                targets = set(ADMIN_IDS)
+                if SECURITY_ALERT_CHAT_ID:
+                    try:
+                        targets.add(int(SECURITY_ALERT_CHAT_ID))
+                    except ValueError:
+                        pass
+                fname = f"shop_autobackup_{time.strftime('%Y%m%d')}.db"
+                caption = (
+                    "💾 <b>Auto-Backup ប្រចាំសប្តាហ៍ (shop.db)</b>\n\n"
+                    "⏰ កុំភ្លេចពិនិត្យថ្ងៃផុតកំណត់ Server Anajak Cloud របស់អ្នកផង!"
+                )
+                for cid in targets:
+                    try:
+                        with open(db.DB_PATH, "rb") as f:
+                            await application.bot.send_document(
+                                chat_id=cid,
+                                document=f,
+                                filename=fname,
+                                caption=caption,
+                                parse_mode="HTML",
+                            )
+                    except Exception:
+                        pass
+                db.set_setting("last_auto_backup_ts", str(now))
+        except Exception as exc:
+            logger.warning("Auto-backup loop error: %s", exc)
+        await asyncio.sleep(21600)
+
+
 async def post_init(application: Application) -> None:
     await application.bot.set_my_commands(
         [
@@ -5995,6 +7153,7 @@ async def post_init(application: Application) -> None:
         except Exception:
             pass
     await application.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    asyncio.create_task(_auto_backup_loop(application))
 
 
 def main() -> None:
@@ -6232,6 +7391,7 @@ def main() -> None:
                 MessageHandler(filters.TEXT & ~filters.COMMAND, credit_topup_amount),
             ],
             TOPUP_PROOF: [
+                CallbackQueryHandler(credit_check_khqr_cb, pattern="^credit:check_khqr:"),
                 MessageHandler(filters.PHOTO | filters.Document.IMAGE, credit_topup_proof),
             ],
         },
@@ -6330,6 +7490,8 @@ def main() -> None:
     app.add_handler(CommandHandler("autolock", autolock_cmd))
     app.add_handler(CommandHandler("migratelocal", migratelocal_cmd))
     app.add_handler(CommandHandler("backup", backup_cmd))
+    app.add_handler(CommandHandler("setbakong", setbakong_cmd))
+    app.add_handler(CommandHandler("setmacrosecret", setmacrosecret_cmd))
     app.add_handler(checkout_conv)
     app.add_handler(add_prod_conv)
     app.add_handler(set_qr_conv)
@@ -6346,10 +7508,15 @@ def main() -> None:
     app.add_handler(edit_stock_conv)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
+    app.add_handler(CallbackQueryHandler(credit_check_khqr_cb, pattern="^credit:check_khqr:"))
     app.add_handler(CallbackQueryHandler(callback_router))
     app.add_error_handler(error_handler)
 
     start_health_server()
+    if os.getenv("WEB_ONLY", "").strip() == "1":
+        logger.info("🌐 %s Mini App Web-Only server running...", SHOP_NAME)
+        while True:
+            time.sleep(3600)
     logger.info("🤖 %s bot is running...", SHOP_NAME)
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 

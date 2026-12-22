@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="km">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Mini Shop App</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: var(--tg-theme-bg-color, #0f172a);
+      --card: var(--tg-theme-secondary-bg-color, #1e293b);
+      --text: var(--tg-theme-text-color, #f8fafc);
+      --muted: var(--tg-theme-hint-color, #94a3b8);
+      --accent: var(--tg-theme-button-color, #22c55e);
+      --accent-text: var(--tg-theme-button-text-color, #ffffff);
+      --danger: #ef4444;
+      --border: rgba(148, 163, 184, 0.16);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; padding: 0 0 76px 0;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+    }
+    .header {
+      position: sticky; top: 0; z-index: 20;
+      background: var(--card); border-bottom: 1px solid var(--border);
+      padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .shop-title { font-weight: 700; font-size: 15px; line-height: 1.25; }
+    .user-sub { font-size: 12px; color: var(--muted); }
+    .credit-pill {
+      background: rgba(34, 197, 94, 0.16); color: #4ade80;
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      padding: 6px 10px; border-radius: 999px; font-weight: 700; font-size: 13px;
+      display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;
+    }
+    .search-wrap { padding: 10px 14px 4px; }
+    .search-input {
+      width: 100%; padding: 10px 12px; border-radius: 12px;
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      font-size: 14px; outline: none;
+    }
+    .cats {
+      display: flex; gap: 8px; overflow-x: auto; padding: 8px 14px; scrollbar-width: none;
+    }
+    .cats::-webkit-scrollbar { display: none; }
+    .chip {
+      flex: 0 0 auto; padding: 7px 13px; border-radius: 999px;
+      background: var(--card); color: var(--muted); border: 1px solid var(--border);
+      font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .chip.active { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+    .grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 8px 14px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 11px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+    }
+    .prod-name {
+      font-weight: 600; font-size: 13px; line-height: 1.35;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .prod-cat { font-size: 11px; color: var(--muted); }
+    .prod-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 2px; }
+    .price { font-weight: 800; font-size: 15px; color: #4ade80; }
+    .stock { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: rgba(59,130,246,.16); color: #60a5fa; }
+    .stock.out { background: rgba(239,68,68,.16); color: #f87171; }
+    .btn {
+      width: 100%; padding: 9px 10px; border: 0; border-radius: 10px;
+      background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 13px; cursor: pointer;
+    }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-sec { background: rgba(148,163,184,.18); color: var(--text); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .list { padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .row-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px;
+    }
+    .tabbar {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+      background: var(--card); border-top: 1px solid var(--border);
+      display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 4px;
+    }
+    .tab-btn {
+      background: none; border: 0; color: var(--muted); padding: 6px 2px;
+      font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+    }
+    .tab-btn.active { color: var(--accent); }
+    .tab-icon { font-size: 18px; }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,.65); z-index: 50;
+      display: none; align-items: flex-end; justify-content: center;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 520px; background: var(--bg); border-top-left-radius: 20px; border-top-right-radius: 20px;
+      padding: 16px; border-top: 1px solid var(--border); max-height: 85vh; overflow-y: auto;
+    }
+    .qty-row { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+    .qty-btn {
+      padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-weight: 700; cursor: pointer;
+    }
+    .qty-btn.active { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+    .topup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+    .qr-box { text-align: center; margin-top: 12px; }
+    .qr-box img { max-width: 240px; border-radius: 12px; background: #fff; padding: 6px; }
+    .toast {
+      position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 60;
+      background: #111827; color: #fff; padding: 10px 16px; border-radius: 12px;
+      border: 1px solid var(--border); font-size: 13px; display: none; max-width: 90%; text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="shop-title" id="shopName">🛍️ Mini Shop</div>
+      <div class="user-sub" id="userLabel">កំពុងផ្ទុក...</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button class="chip" onclick="loadData(true)" title="Refresh">🔄</button>
+      <div class="credit-pill" onclick="switchTab('topup')">💰 <span id="creditVal">$0</span></div>
+    </div>
+  </div>
+
+  <div id="view-shop">
+    <div class="search-wrap">
+      <input class="search-input" id="searchBox" placeholder="🔍 ស្វែងរកទំនិញ..." oninput="renderProducts()" />
+    </div>
+    <div class="cats" id="catList"></div>
+    <div class="grid" id="prodGrid"></div>
+  </div>
+
+  <div id="view-tools" style="display:none;">
+    <div class="list" id="toolsList"></div>
+  </div>
+
+  <div id="view-topup" style="display:none;">
+    <div class="list">
+      <div class="row-card">
+        <div style="font-weight:700;font-size:15px;">💰 ដាក់ប្រាក់ចូលគណនី (Bakong KHQR)</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px;">ជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម៖</div>
+        <div class="topup-grid">
+          <button class="qty-btn" onclick="createTopup(1)">$1</button>
+          <button class="qty-btn" onclick="createTopup(2)">$2</button>
+          <button class="qty-btn" onclick="createTopup(5)">$5</button>
+          <button class="qty-btn" onclick="createTopup(10)">$10</button>
+          <button class="qty-btn" onclick="createTopup(20)">$20</button>
+          <button class="qty-btn" onclick="createTopup(50)">$50</button>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px;">
+          <input id="customAmt" type="number" step="0.01" min="0.1" class="search-input" placeholder="ចំនួនផ្សេងទៀត ($)" />
+          <button class="btn" style="width:auto;padding:0 16px;" onclick="createCustomTopup()">បង្កើត QR</button>
+        </div>
+        <div class="qr-box" id="qrResult"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="view-orders" style="display:none;">
+    <div class="list" id="ordersList"></div>
+  </div>
+
+  <div class="tabbar">
+    <button class="tab-btn active" id="tab-shop" onclick="switchTab('shop')"><span class="tab-icon">🛍️</span>ទំនិញ</button>
+    <button class="tab-btn" id="tab-tools" onclick="switchTab('tools')"><span class="tab-icon">🛠️</span>Tool/Box</button>
+    <button class="tab-btn" id="tab-topup" onclick="switchTab('topup')"><span class="tab-icon">💰</span>ដាក់ប្រាក់</button>
+    <button class="tab-btn" id="tab-orders" onclick="switchTab('orders')"><span class="tab-icon">📦</span>ការកម្ម៉ង់</button>
+  </div>
+
+  <div class="modal-bg" id="buyModal" onclick="if(event.target===this)closeModal()">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
+        <div style="font-weight:700;font-size:16px;" id="mTitle"></div>
+        <button class="chip" onclick="closeModal()">✕</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px;" id="mCat"></div>
+      <div style="margin-top:10px;white-space:pre-wrap;font-size:13px;line-height:1.45;" id="mDesc"></div>
+      <div class="qty-row" id="mQtyRow">
+        <button class="qty-btn" onclick="setQty(curQty-1)">➖</button>
+        <span style="font-weight:700;min-width:60px;text-align:center;" id="mQtyVal">x1</span>
+        <button class="qty-btn" onclick="setQty(curQty+1)">➕</button>
+        <button class="qty-btn" onclick="setQty(2)">2</button>
+        <button class="qty-btn" onclick="setQty(3)">3</button>
+        <button class="qty-btn" onclick="setQty(5)">5</button>
+      </div>
+      <button class="btn" id="mBuyBtn" onclick="confirmBuy()">⚡ ទិញភ្លាមៗ</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+if (tg) { tg.ready(); tg.expand(); }
+const initData = tg ? tg.initData : "";
+
+let state = { currency: "$", credit: 0, brands: [], products: [], tools: [], orders: [] };
+let activeCat = "ALL";
+let selectedProd = null;
+let curQty = 1;
+let activeMd5 = null;
+
+function fmt(n) {
+  const num = Number(n || 0);
+  return state.currency + (Number.isInteger(num) ? num : num.toFixed(2).replace(/\.?0+$/, ""));
+}
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg; el.style.display = "block";
+  clearTimeout(window._tTimer);
+  window._tTimer = setTimeout(() => el.style.display = "none", 3200);
+}
+async function api(path, body = null) {
+  const opts = {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", "X-Tg-Init-Data": initData },
+  };
+  if (body) opts.body = JSON.stringify(body);
+  const r = await fetch(path, opts);
+  return await r.json();
+}
+async function loadData(showMsg = false) {
+  try {
+    const res = await api("/webapp/api/init");
+    if (!res.ok) { toast("⚠️ " + (res.error || "Auth failed")); return; }
+    state = res;
+    document.getElementById("shopName").textContent = "🛍️ " + (res.shop_name || "Shop");
+    document.getElementById("userLabel").textContent = res.user_name || "Customer";
+    document.getElementById("creditVal").textContent = fmt(res.credit);
+    renderCats();
+    renderProducts();
+    renderTools();
+    renderOrders();
+    if (showMsg) toast("🔄 បានធ្វើបច្ចុប្បន្នភាព!");
+  } catch (e) {
+    toast("⚠️ មិនអាចតភ្ជាប់ Server បានទេ");
+  }
+}
+function switchTab(name) {
+  ["shop", "tools", "topup", "orders"].forEach(t => {
+    document.getElementById("view-" + t).style.display = t === name ? "block" : "none";
+    document.getElementById("tab-" + t).classList.toggle("active", t === name);
+  });
+}
+function renderCats() {
+  const wrap = document.getElementById("catList");
+  const cats = ["ALL", ...(state.brands || [])];
+  wrap.innerHTML = cats.map(c =>
+    `<button class="chip ${activeCat === c ? "active" : ""}" onclick="activeCat='${c.replace(/'/g,"\\'")}';renderCats();renderProducts();">${c === "ALL" ? "ទាំងអស់" : c}</button>`
+  ).join("");
+}
+function renderProducts() {
+  const q = (document.getElementById("searchBox").value || "").toLowerCase().trim();
+  const list = (state.products || []).filter(p => {
+    if (activeCat !== "ALL" && p.category !== activeCat) return false;
+    if (q && !p.name.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const grid = document.getElementById("prodGrid");
+  if (!list.length) { grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--muted);padding:30px;">មិនមានទំនិញទេ</div>`; return; }
+  grid.innerHTML = list.map(p => `
+    <div class="card">
+      <div>
+        <div class="prod-cat">${p.category}</div>
+        <div class="prod-name">${p.name}</div>
+      </div>
+      <div>
+        <div class="prod-foot">
+          <span class="price">${fmt(p.price)}</span>
+          <span class="stock ${p.stock <= 0 ? "out" : ""}">${p.stock > 0 ? "ស្តុក " + p.stock : "អស់"}</span>
+        </div>
+        <button class="btn" style="margin-top:8px;" ${p.stock <= 0 ? "disabled" : ""} onclick="openBuy(${p.id})">
+          ${p.stock > 0 ? "មើល / ទិញ" : "អស់ស្តុក"}
+        </button>
+      </div>
+    </div>
+  `).join("");
+}
+function renderTools() {
+  const el = document.getElementById("toolsList");
+  if (!(state.tools || []).length) { el.innerHTML = `<div style="text-align:center;color:var(--muted);padding:30px;">មិនទាន់មាន Tool/Box ទេ</div>`; return; }
+  el.innerHTML = state.tools.map(t => `
+    <div class="row-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <b>${t.name}</b>
+        <span class="price">${fmt(t.price)}</span>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin:4px 0;">${t.duration || ""} • ស្តុក៖ ${t.stock}</div>
+      <div style="font-size:12px;">${t.description || ""}</div>
+    </div>
+  `).join("");
+}
+function renderOrders() {
+  const el = document.getElementById("ordersList");
+  if (!(state.orders || []).length) { el.innerHTML = `<div style="text-align:center;color:var(--muted);padding:30px;">មិនទាន់មានការកម្ម៉ង់ទេ</div>`; return; }
+  el.innerHTML = state.orders.map(o => `
+    <div class="row-card">
+      <div style="display:flex;justify-content:space-between;"><b>#${o.id}</b><span class="price">${fmt(o.total_amount)}</span></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px;">ស្ថានភាព៖ ${o.status} • ${o.created_at}</div>
+    </div>
+  `).join("");
+}
+function openBuy(pid) {
+  selectedProd = state.products.find(x => x.id === pid);
+  if (!selectedProd) return;
+  curQty = 1;
+  document.getElementById("mTitle").textContent = selectedProd.name;
+  document.getElementById("mCat").textContent = `${selectedProd.category} • ស្តុក៖ ${selectedProd.stock}`;
+  document.getElementById("mDesc").textContent = selectedProd.description || "";
+  setQty(1);
+  document.getElementById("buyModal").classList.add("open");
+}
+function closeModal() { document.getElementById("buyModal").classList.remove("open"); }
+function setQty(q) {
+  if (!selectedProd) return;
+  curQty = Math.max(1, Math.min(selectedProd.stock, q));
+  document.getElementById("mQtyVal").textContent = "x" + curQty;
+  document.getElementById("mBuyBtn").textContent = `⚡ ទិញភ្លាមៗ (x${curQty} • ${fmt(selectedProd.price * curQty)})`;
+}
+async function confirmBuy() {
+  if (!selectedProd) return;
+  const btn = document.getElementById("mBuyBtn");
+  btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
+  try {
+    const res = await api("/webapp/api/buy", { product_id: selectedProd.id, qty: curQty });
+    if (!res.ok) {
+      toast("⚠️ " + (res.error || "ទិញមិនបាន"));
+    } else {
+      toast(`✅ ទិញជោគជ័យ #${res.order_id}! សូមពិនិត្យឆាត Telegram`);
+      closeModal();
+      await loadData(false);
+    }
+  } finally {
+    btn.disabled = false;
+    setQty(curQty);
+  }
+}
+function createCustomTopup() {
+  const v = parseFloat(document.getElementById("customAmt").value || "0");
+  if (v > 0) createTopup(v);
+}
+async function createTopup(amt) {
+  const box = document.getElementById("qrResult");
+  box.innerHTML = "⏳ កំពុងបង្កើត Bakong KHQR...";
+  const res = await api("/webapp/api/topup", { amount: amt });
+  if (!res.ok) { box.innerHTML = `⚠️ ${res.error || "Failed"}`; return; }
+  activeMd5 = res.md5;
+  box.innerHTML = `
+    <div style="font-weight:700;margin-bottom:8px;">ស្កេនបង់ប្រាក់ ${fmt(amt)}</div>
+    <img src="data:image/png;base64,${res.qr_base64}" alt="KHQR" />
+    <div style="margin-top:10px;display:flex;gap:8px;">
+      <button class="btn" onclick="checkTopup('${res.md5}')">🔄 ពិនិត្យការទូទាត់ (Check Paid)</button>
+    </div>
+  `;
+}
+async function checkTopup(md5) {
+  const res = await api("/webapp/api/topup_check", { md5 });
+  if (res.paid) {
+    toast("✅ ទទួលប្រាក់ជោគជ័យ! Credit ថ្មី៖ " + fmt(res.new_balance));
+    document.getElementById("qrResult").innerHTML = "";
+    await loadData(false);
+  } else {
+    toast("⏳ " + (res.message || "នៅ PENDING នៅឡើយទេ"));
+  }
+}
+loadData(false);
+</script>
+</body>
+</html>

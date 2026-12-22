@@ -6,7 +6,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -129,12 +129,17 @@ def get_conn(db_path: Path = DB_PATH):
             raise
         return
 
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    before_changes = conn.total_changes
     try:
         yield conn
         conn.commit()
+        if db_path == DB_PATH and conn.total_changes != before_changes:
+            _READ_CACHE.clear()
     except Exception:
         conn.rollback()
         raise
@@ -264,6 +269,23 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     created_at TEXT NOT NULL
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS khqr_transactions (
+                    md5 TEXT PRIMARY KEY,
+                    tx_id TEXT UNIQUE,
+                    user_id BIGINT NOT NULL,
+                    username TEXT,
+                    customer_name TEXT NOT NULL DEFAULT '',
+                    amount DOUBLE PRECISION NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    to_account TEXT NOT NULL DEFAULT '',
+                    chat_id BIGINT NOT NULL DEFAULT 0,
+                    msg_id BIGINT NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    created_at TEXT NOT NULL,
+                    paid_at TEXT
+                )
+                """,
             ]
             for stmt in ddl_statements:
                 conn.execute(stmt)
@@ -383,6 +405,22 @@ def init_db(db_path: Path = DB_PATH) -> None:
                     discount_pct REAL NOT NULL DEFAULT 0,
                     is_active INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS khqr_transactions (
+                    md5 TEXT PRIMARY KEY,
+                    tx_id TEXT UNIQUE,
+                    user_id INTEGER NOT NULL,
+                    username TEXT,
+                    customer_name TEXT NOT NULL DEFAULT '',
+                    amount REAL NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    to_account TEXT NOT NULL DEFAULT '',
+                    chat_id INTEGER NOT NULL DEFAULT 0,
+                    msg_id INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    created_at TEXT NOT NULL,
+                    paid_at TEXT
                 );
                 """
             )
@@ -652,6 +690,64 @@ def create_order(
 
         conn.execute("DELETE FROM cart_items WHERE user_id = ?", (user_id,))
         return order_id, total, order_items
+
+
+def create_direct_order(
+    user_id: int,
+    username: str | None,
+    customer_name: str,
+    product_id: int,
+    quantity: int = 1,
+    db_path: Path = DB_PATH,
+) -> tuple[int, float, list[dict[str, Any]]]:
+    """Create a confirmed digital order directly for one product without touching cart_items."""
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT id AS product_id, name, price, stock FROM products WHERE id = ? AND is_active = 1",
+            (product_id,),
+        ).fetchone()
+        if not row:
+            raise ValueError("Product not found")
+        total = float(row["price"]) * quantity
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO orders (
+                    user_id, username, customer_name, phone, address,
+                    total_amount, status, payment_proof_file_id, created_at
+                )
+                VALUES (?, ?, ?, '-', 'Digital Direct Delivery', ?, 'confirmed', NULL, ?)
+                RETURNING id
+                """,
+                (user_id, username, customer_name, total, now),
+            )
+            order_id = cur.fetchone()[0]
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO orders (
+                    user_id, username, customer_name, phone, address,
+                    total_amount, status, payment_proof_file_id, created_at
+                )
+                VALUES (?, ?, ?, '-', 'Digital Direct Delivery', ?, 'confirmed', NULL, ?)
+                """,
+                (user_id, username, customer_name, total, now),
+            )
+            order_id = cur.lastrowid
+
+        conn.execute(
+            """
+            INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (order_id, row["product_id"], row["name"], row["price"], quantity),
+        )
+        new_stock = max(0, int(row["stock"]) - quantity)
+        conn.execute("UPDATE products SET stock = ? WHERE id = ?", (new_stock, row["product_id"]))
+        item = dict(row)
+        item["quantity"] = quantity
+        return order_id, total, [item]
 
 
 def get_user_orders(user_id: int, limit: int = 10, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
@@ -1241,8 +1337,10 @@ def migrate_pg_to_sqlite(db_path: Path = DB_PATH) -> dict[str, int]:
         "topups",
         "tool_rentals",
         "resellers",
+        "khqr_transactions",
     ]
     clear_order = [
+        "khqr_transactions",
         "order_items",
         "orders",
         "cart_items",
@@ -1272,7 +1370,10 @@ def migrate_pg_to_sqlite(db_path: Path = DB_PATH) -> dict[str, int]:
             counts[tbl] = len(rows)
             if not rows:
                 continue
-            cols = list(rows[0].keys())
+            sq_cols = {r[1] for r in sq_conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            cols = [c for c in rows[0].keys() if c in sq_cols]
+            if not cols:
+                continue
             col_list = ", ".join(cols)
             placeholders = ", ".join("?" for _ in cols)
             values = [tuple(r[c] for c in cols) for r in rows]
@@ -1289,3 +1390,175 @@ def migrate_pg_to_sqlite(db_path: Path = DB_PATH) -> dict[str, int]:
         sq_conn.close()
 
     return counts
+
+
+def create_khqr_tx(
+    md5: str,
+    user_id: int,
+    username: str | None,
+    customer_name: str,
+    amount: float,
+    currency: str,
+    to_account: str,
+    chat_id: int,
+    msg_id: int,
+    db_path: Path = DB_PATH,
+) -> None:
+    """Record a pending KHQR payment invoice."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO khqr_transactions (
+                md5, user_id, username, customer_name, amount, currency,
+                to_account, chat_id, msg_id, status, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+            ON CONFLICT(md5) DO NOTHING
+            """,
+            (
+                md5,
+                user_id,
+                username,
+                customer_name or "",
+                float(amount),
+                currency.upper(),
+                to_account,
+                chat_id,
+                msg_id,
+                now,
+            ),
+        )
+
+
+def get_khqr_tx(md5: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Fetch a KHQR transaction record by MD5."""
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM khqr_transactions WHERE md5 = ?", (md5,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_recent_pending_khqr_by_amount(
+    amount: float,
+    currency: str = "USD",
+    max_age_minutes: int = 30,
+    limit: int = 5,
+    db_path: Path = DB_PATH,
+) -> list[dict[str, Any]]:
+    """Fetch recent PENDING KHQR invoices matching exact amount and currency."""
+    cutoff = (datetime.now() - timedelta(minutes=max_age_minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM khqr_transactions
+            WHERE status = 'PENDING'
+              AND UPPER(currency) = ?
+              AND ABS(amount - ?) <= 0.001
+              AND created_at >= ?
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (currency.strip().upper(), float(amount), cutoff, int(limit)),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def mark_khqr_manual(md5: str, db_path: Path = DB_PATH) -> None:
+    """Mark a pending KHQR invoice as handled manually (e.g. screenshot submitted)."""
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "UPDATE khqr_transactions SET status = 'MANUAL' WHERE md5 = ? AND status = 'PENDING'",
+            (md5,),
+        )
+
+
+def reject_khqr_tx(md5: str, db_path: Path = DB_PATH) -> bool:
+    """Reject a PENDING KHQR invoice atomically. Returns True if updated."""
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE khqr_transactions SET status = 'REJECTED' WHERE md5 = ? AND status = 'PENDING'",
+            (md5,),
+        )
+        return getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) > 0
+
+
+def claim_and_credit_khqr(
+    md5: str,
+    tx_id: str,
+    user_id: int,
+    amount: float,
+    username: str | None = None,
+    customer_name: str = "",
+    db_path: Path = DB_PATH,
+) -> tuple[bool, float, str]:
+    """Atomically claim a verified KHQR payment (by md5 & tx_id) and credit the user."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clean_tx_id = (tx_id or md5).strip()
+    with get_conn(db_path) as conn:
+        if not getattr(conn, "is_postgres", False):
+            conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status, user_id, amount FROM khqr_transactions WHERE md5 = ?",
+            (md5,),
+        ).fetchone()
+        if row and str(row["status"]).upper() in ("PAID", "REJECTED"):
+            bal_row = conn.execute(
+                "SELECT credit_balance FROM bot_users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            return False, float(bal_row["credit_balance"]) if bal_row else 0.0, f"already_{str(row['status']).lower()}"
+
+        dup_tx = conn.execute(
+            "SELECT md5 FROM khqr_transactions WHERE tx_id = ? AND status = 'PAID'",
+            (clean_tx_id,),
+        ).fetchone()
+        if dup_tx:
+            bal_row = conn.execute(
+                "SELECT credit_balance FROM bot_users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            return False, float(bal_row["credit_balance"]) if bal_row else 0.0, "duplicate_tx_id"
+
+        if row:
+            cur = conn.execute(
+                """
+                UPDATE khqr_transactions
+                SET status = 'PAID', tx_id = ?, paid_at = ?
+                WHERE md5 = ? AND status != 'PAID'
+                """,
+                (clean_tx_id, now, md5),
+            )
+            if getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) == 0:
+                return False, 0.0, "already_claimed"
+        else:
+            conn.execute(
+                """
+                INSERT INTO khqr_transactions (
+                    md5, tx_id, user_id, username, customer_name, amount,
+                    currency, to_account, status, created_at, paid_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'USD', '', 'PAID', ?, ?)
+                """,
+                (md5, clean_tx_id, user_id, username, customer_name or "", float(amount), now, now),
+            )
+
+        conn.execute(
+            """
+            INSERT INTO bot_users (user_id, first_name, last_seen, credit_balance)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                credit_balance = bot_users.credit_balance + EXCLUDED.credit_balance,
+                last_seen = EXCLUDED.last_seen
+            """,
+            (user_id, customer_name or "Customer", now, float(amount)),
+        )
+        conn.execute(
+            """
+            INSERT INTO topups (user_id, username, customer_name, amount, proof_file_id, status, created_at)
+            VALUES (?, ?, ?, ?, ?, 'approved', ?)
+            """,
+            (user_id, username, customer_name or "Customer", float(amount), f"khqr:{clean_tx_id}", now),
+        )
+        bal_row = conn.execute(
+            "SELECT credit_balance FROM bot_users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        new_bal = float(bal_row["credit_balance"]) if bal_row else float(amount)
+        return True, new_bal, "ok"
