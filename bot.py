@@ -617,12 +617,12 @@ async def testkhqr_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if not res:
         await update.effective_chat.send_message(
             f"❌ <b>KHQR Test Failed</b>\n"
-            f"• Active Account: <code>{html_escape(active_acc or '(empty)')}</code>\n"
-            f"• DB Account: <code>{html_escape(db_acc or '(empty)')}</code>\n"
-            f"• ENV Account: <code>{html_escape(env_acc or '(empty)')}</code>\n"
+            f"• Active Account: <code>{html.escape(active_acc or '(empty)')}</code>\n"
+            f"• DB Account: <code>{html.escape(db_acc or '(empty)')}</code>\n"
+            f"• ENV Account: <code>{html.escape(env_acc or '(empty)')}</code>\n"
             f"• Token set: <b>{has_tok}</b>\n"
-            f"• bakong-khqr: <code>{html_escape(ver)}</code>\n"
-            f"• Error: <code>{html_escape(_LAST_BAKONG_ERR or 'unknown')}</code>",
+            f"• bakong-khqr: <code>{html.escape(ver)}</code>\n"
+            f"• Error: <code>{html.escape(_LAST_BAKONG_ERR or 'unknown')}</code>",
             parse_mode="HTML",
         )
         return
@@ -631,11 +631,11 @@ async def testkhqr_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         photo=io.BytesIO(png_bytes),
         caption=(
             f"🔍 <b>KHQR Diagnostic ($1.00)</b>\n"
-            f"• Active Account: <code>{html_escape(active_acc)}</code>\n"
-            f"• DB Account: <code>{html_escape(db_acc or '(none)')}</code>\n"
-            f"• ENV Account: <code>{html_escape(env_acc or '(none)')}</code>\n"
-            f"• bakong-khqr: <code>{html_escape(ver)}</code>\n"
-            f"• MD5: <code>{html_escape(md5)}</code>"
+            f"• Active Account: <code>{html.escape(active_acc)}</code>\n"
+            f"• DB Account: <code>{html.escape(db_acc or '(none)')}</code>\n"
+            f"• ENV Account: <code>{html.escape(env_acc or '(none)')}</code>\n"
+            f"• bakong-khqr: <code>{html.escape(ver)}</code>\n"
+            f"• MD5: <code>{html.escape(md5)}</code>"
         ),
         parse_mode="HTML",
     )
