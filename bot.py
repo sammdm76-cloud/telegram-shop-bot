@@ -599,6 +599,48 @@ async def setbakong_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
 
 
+async def testkhqr_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if not user or not is_admin(user.id) or not update.effective_chat:
+        return
+    db_acc = (db.get_setting("bakong_account", "") or "").strip()
+    env_acc = BAKONG_ACCOUNT
+    active_acc = _get_bakong_account()
+    has_tok = bool(_get_bakong_token())
+    ver = "unknown"
+    try:
+        import importlib.metadata
+        ver = importlib.metadata.version("bakong-khqr")
+    except Exception:
+        pass
+    res = _create_bakong_qr(1.0, f"TST{int(time.time()) % 100000}")
+    if not res:
+        await update.effective_chat.send_message(
+            f"❌ <b>KHQR Test Failed</b>\n"
+            f"• Active Account: <code>{html_escape(active_acc or '(empty)')}</code>\n"
+            f"• DB Account: <code>{html_escape(db_acc or '(empty)')}</code>\n"
+            f"• ENV Account: <code>{html_escape(env_acc or '(empty)')}</code>\n"
+            f"• Token set: <b>{has_tok}</b>\n"
+            f"• bakong-khqr: <code>{html_escape(ver)}</code>\n"
+            f"• Error: <code>{html_escape(_LAST_BAKONG_ERR or 'unknown')}</code>",
+            parse_mode="HTML",
+        )
+        return
+    png_bytes, md5 = res
+    await update.effective_chat.send_photo(
+        photo=io.BytesIO(png_bytes),
+        caption=(
+            f"🔍 <b>KHQR Diagnostic ($1.00)</b>\n"
+            f"• Active Account: <code>{html_escape(active_acc)}</code>\n"
+            f"• DB Account: <code>{html_escape(db_acc or '(none)')}</code>\n"
+            f"• ENV Account: <code>{html_escape(env_acc or '(none)')}</code>\n"
+            f"• bakong-khqr: <code>{html_escape(ver)}</code>\n"
+            f"• MD5: <code>{html_escape(md5)}</code>"
+        ),
+        parse_mode="HTML",
+    )
+
+
 async def setmacrosecret_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     await _safe_delete(update.message)
@@ -7523,6 +7565,7 @@ def main() -> None:
     app.add_handler(CommandHandler("migratelocal", migratelocal_cmd))
     app.add_handler(CommandHandler("backup", backup_cmd))
     app.add_handler(CommandHandler("setbakong", setbakong_cmd))
+    app.add_handler(CommandHandler("testkhqr", testkhqr_cmd))
     app.add_handler(CommandHandler("setmacrosecret", setmacrosecret_cmd))
     app.add_handler(checkout_conv)
     app.add_handler(add_prod_conv)
