@@ -119,20 +119,21 @@
       display: none;
     }
 
-    /* Quick Action Tiles */
-    .quick-grid {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px;
+    /* Sub-view Back Header */
+    .sub-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 2px;
     }
-    .q-tile {
-      background: var(--glass-strong);
-      border: 1px solid var(--glass-border);
-      border-radius: 14px; padding: 10px 4px; text-align: center; cursor: pointer;
-      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05), inset 0 1px 0 #fff;
-      transition: transform .15s ease, box-shadow .15s ease;
+    .back-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 8px 13px; border-radius: 12px;
+      background: var(--glass-strong); color: var(--text);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      font-size: 13px; font-weight: 700; line-height: 1.4; cursor: pointer;
+      box-shadow: 0 3px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 #fff;
     }
-    .q-tile:active { transform: translateY(1px); }
-    .q-ico { font-size: 20px; display: block; margin-bottom: 3px; }
-    .q-lbl { font-size: 12px; font-weight: 700; color: var(--text); line-height: 1.4; }
+    .back-btn:active { transform: translateY(1px); }
+    .sub-title { font-weight: 800; font-size: 15px; color: var(--text); }
 
     /* Search + Categories */
     .search-wrap { padding: 10px 14px 4px; }
@@ -314,12 +315,6 @@
           <button class="btn btn-gold" style="width:auto;padding:8px 12px;font-size:12px;" onclick="openContact()">💬 Admin</button>
         </div>
         <div class="promo-banner" id="promoBanner"></div>
-        <div class="quick-grid">
-          <div class="q-tile" onclick="selectDigitalTools()"><span class="q-ico">🛒</span><span class="q-lbl">Buy Tool</span></div>
-          <div class="q-tile" onclick="switchTab('tools')"><span class="q-ico">⏳</span><span class="q-lbl">Rent Tool</span></div>
-          <div class="q-tile" onclick="switchTab('topup')"><span class="q-ico">💳</span><span class="q-lbl">Deposit</span></div>
-          <div class="q-tile" onclick="switchTab('orders')"><span class="q-ico">📦</span><span class="q-lbl">Orders</span></div>
-        </div>
       </div>
     </div>
 
@@ -331,11 +326,21 @@
   </div>
 
   <div id="view-tools" style="display:none;">
+    <div class="list" style="padding-bottom:0;">
+      <div class="sub-head">
+        <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
+        <div class="sub-title">🛠️ ជួល / ទិញ Tool</div>
+      </div>
+    </div>
     <div class="list" id="toolsList"></div>
   </div>
 
   <div id="view-topup" style="display:none;">
     <div class="list">
+      <div class="sub-head">
+        <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
+        <div class="sub-title">💰 ដាក់ប្រាក់</div>
+      </div>
       <div class="row-card">
         <div style="font-weight:800;font-size:15px;">💳 ដាក់ប្រាក់ចូលគណនី (Bakong KHQR)</div>
         <div style="font-size:12px;color:var(--subtext);margin-top:4px;">ជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម៖</div>
@@ -357,6 +362,12 @@
   </div>
 
   <div id="view-orders" style="display:none;">
+    <div class="list" style="padding-bottom:0;">
+      <div class="sub-head">
+        <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
+        <div class="sub-title">📦 ប្រវត្តិការកម្ម៉ង់</div>
+      </div>
+    </div>
     <div class="list" id="ordersList"></div>
   </div>
 
@@ -383,7 +394,10 @@
         <button class="qty-btn" onclick="setQty(3)">3</button>
         <button class="qty-btn" onclick="setQty(5)">5</button>
       </div>
-      <button class="btn" id="mBuyBtn" onclick="confirmBuy()">⚡ ទិញភ្លាមៗ</button>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-sec" style="width:auto;padding:10px 16px;" onclick="closeModal()">← ត្រឡប់</button>
+        <button class="btn" id="mBuyBtn" onclick="confirmBuy()">⚡ ទិញភ្លាមៗ</button>
+      </div>
     </div>
   </div>
 
@@ -414,9 +428,25 @@ if (tg) {
 const initData = tg ? tg.initData : "";
 
 let state = { currency: "$", credit: 0, shop_notice: "", contact_url: "", brands: [], products: [], tools: [], orders: [] };
+let activeTab = "shop";
 let activeCat = "ALL";
 let selectedProd = null;
 let curQty = 1;
+
+function syncBackButton() {
+  if (!tg || !tg.BackButton) return;
+  const buyOpen = document.getElementById("buyModal").classList.contains("open");
+  const resOpen = document.getElementById("resultModal").classList.contains("open");
+  if (buyOpen || resOpen || activeTab !== "shop") tg.BackButton.show();
+  else tg.BackButton.hide();
+}
+if (tg && tg.BackButton) {
+  tg.BackButton.onClick(() => {
+    if (document.getElementById("buyModal").classList.contains("open")) closeModal();
+    else if (document.getElementById("resultModal").classList.contains("open")) closeResult();
+    else if (activeTab !== "shop") switchTab("shop");
+  });
+}
 
 function esc(s) {
   return String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
@@ -435,12 +465,6 @@ function openContact() {
   const url = state.contact_url || "https://t.me/";
   if (tg && tg.openTelegramLink && url.startsWith("https://t.me/")) tg.openTelegramLink(url);
   else window.open(url, "_blank");
-}
-function selectDigitalTools() {
-  switchTab("shop");
-  const dt = (state.brands || []).find(b => b.toLowerCase() === "digital tools");
-  activeCat = dt || "ALL";
-  renderCats(); renderProducts();
 }
 async function api(path, body = null) {
   const opts = {
@@ -472,10 +496,13 @@ async function loadData(showMsg = false) {
   }
 }
 function switchTab(name) {
+  activeTab = name;
   ["shop", "tools", "topup", "orders"].forEach(t => {
     document.getElementById("view-" + t).style.display = t === name ? "block" : "none";
     document.getElementById("tab-" + t).classList.toggle("active", t === name);
   });
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  syncBackButton();
 }
 function renderCats() {
   const wrap = document.getElementById("catList");
@@ -559,8 +586,9 @@ function openBuy(pid) {
   document.getElementById("mDesc").textContent = selectedProd.description || "";
   setQty(1);
   document.getElementById("buyModal").classList.add("open");
+  syncBackButton();
 }
-function closeModal() { document.getElementById("buyModal").classList.remove("open"); }
+function closeModal() { document.getElementById("buyModal").classList.remove("open"); syncBackButton(); }
 function setQty(q) {
   if (!selectedProd) return;
   curQty = Math.max(1, Math.min(selectedProd.stock, q));
@@ -583,6 +611,7 @@ async function confirmBuy() {
         document.getElementById("rTitle").textContent = `🎁 ទទួលបានទំនិញ (#${res.order_id})`;
         document.getElementById("rBody").textContent = res.delivered_data;
         document.getElementById("resultModal").classList.add("open");
+        syncBackButton();
       } else {
         toast(`✅ ទិញជោគជ័យ #${res.order_id}! សូមពិនិត្យឆាត Telegram`);
       }
@@ -592,7 +621,7 @@ async function confirmBuy() {
     setQty(curQty);
   }
 }
-function closeResult() { document.getElementById("resultModal").classList.remove("open"); }
+function closeResult() { document.getElementById("resultModal").classList.remove("open"); syncBackButton(); }
 function copyResult() {
   const txt = document.getElementById("rBody").textContent || "";
   if (navigator.clipboard) navigator.clipboard.writeText(txt);
