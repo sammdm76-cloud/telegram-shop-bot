@@ -6338,17 +6338,11 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await query.answer(f"⚠️ មិនអាចបញ្ចូលស្ទួនបានទេ ({reason})!", show_alert=True)
                 return
             await query.answer(f"✅ បានអនុម័ត +{fmt_price(amt)} ជូន {cname}!", show_alert=True)
-            try:
-                await query.edit_message_text(
-                    text=(
-                        f"✅ <b>បានអនុម័ត (+{fmt_price(amt)})</b>\n\n"
-                        f"👤 ភ្ញៀវ៖ {html.escape(cname)} (ID: <code>{uid}</code>)\n"
-                        f"💰 Credit ថ្មីរបស់ភ្ញៀវ៖ <b>{fmt_price(new_bal)}</b>"
-                    ),
-                    parse_mode="HTML",
-                )
-            except Exception:
-                pass
+            await _update_khqr_alert_after_action(
+                query,
+                md5,
+                f"✅ <b>បានអនុម័ត (+{fmt_price(amt)})</b> → {html.escape(cname)} (Credit: <b>{fmt_price(new_bal)}</b>)",
+            )
             cap = (
                 f"✅ <b>ការដាក់ប្រាក់ {fmt_price(amt)} ត្រូវបានអនុម័ត!</b>\n\n"
                 f"💰 ទឹកប្រាក់ Credit បច្ចុប្បន្នរបស់អ្នក៖ <b>{fmt_price(new_bal)}</b>"
@@ -6383,16 +6377,11 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             amt = float(row["amount"])
             cname = row.get("customer_name") or str(uid)
             await query.answer("❌ បានបដិសេធប្រតិបត្តិការ!", show_alert=True)
-            try:
-                await query.edit_message_text(
-                    text=(
-                        f"❌ <b>បានបដិសេធ ({fmt_price(amt)})</b>\n\n"
-                        f"👤 ភ្ញៀវ៖ {html.escape(cname)} (ID: <code>{uid}</code>)"
-                    ),
-                    parse_mode="HTML",
-                )
-            except Exception:
-                pass
+            await _update_khqr_alert_after_action(
+                query,
+                md5,
+                f"❌ <b>បានបដិសេធ ({fmt_price(amt)})</b> → {html.escape(cname)}",
+            )
             try:
                 await context.bot.send_message(
                     chat_id=uid,
@@ -6728,6 +6717,7 @@ def _send_telegram_sync(chat_id: int, html_text: str, reply_markup: dict | None 
             "text": html_text,
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
+            "disable_notification": False,
         }
         if reply_markup:
             payload["reply_markup"] = reply_markup
@@ -6840,6 +6830,35 @@ def _verify_pending_khqr_from_macrodroid(raw_msg: str) -> bool:
     return False
 
 
+async def _update_khqr_alert_after_action(query, md5: str, status_line: str) -> None:
+    """Keep remaining candidate buttons when multiple PENDING KHQR rows exist."""
+    try:
+        old_kb = query.message.reply_markup.inline_keyboard if (query.message and query.message.reply_markup) else ()
+        rem_rows = [
+            list(r)
+            for r in old_kb
+            if not any((getattr(b, "callback_data", "") or "").endswith(f":{md5}") for b in r)
+        ]
+        prev_txt = (
+            query.message.text_html
+            if (query.message and getattr(query.message, "text_html", None))
+            else html.escape((query.message.text if query.message else "") or "")
+        )
+        if rem_rows:
+            await query.edit_message_text(
+                text=f"{prev_txt}\n{status_line}",
+                reply_markup=InlineKeyboardMarkup(rem_rows),
+                parse_mode="HTML",
+            )
+        else:
+            await query.edit_message_text(
+                text=f"{prev_txt}\n{status_line}\n\n✅ <i>បានដោះស្រាយបញ្ជីនេះរួចរាល់!</i>",
+                parse_mode="HTML",
+            )
+    except Exception:
+        pass
+
+
 def _process_macrodroid_notification(raw_title: str, raw_body: str, app_name: str, ts: str) -> None:
     """Verify via Bakong API first; if still PENDING, send Admin alert with Approve/Reject when uniquely matched."""
     raw_combined = f"{raw_title} {raw_body}"
@@ -6919,7 +6938,7 @@ def _process_macrodroid_notification(raw_title: str, raw_body: str, app_name: st
         reply_markup = {"inline_keyboard": kb_rows}
 
     alert_msg = (
-        f"📱 <b>ការជូនដំណឹង {app_name} (MacroDroid)</b>\n\n"
+        f"🚨 <b>មានប្រាក់ចូល {app_name} (MacroDroid)!</b>\n\n"
         f"🕒 ពេលវេលា៖ <code>{ts}</code>\n"
         + (f"📌 ចំណងជើង៖ {title}\n" if title and title != "-" else "")
         + f"📝 សង្ខេប៖ {body_txt}\n\n"
