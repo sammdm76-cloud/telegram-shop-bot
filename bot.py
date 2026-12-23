@@ -838,7 +838,6 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
                 InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info", style="primary"),
                 InlineKeyboardButton("🛟 Customer Support", callback_data="support:menu", style="primary"),
             ],
-            [InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL, style="primary")],
         ]
     )
     if is_admin(user_id):
