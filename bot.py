@@ -3795,8 +3795,6 @@ async def _handle_stock_broadcast_cb(
     per_page = 8
 
     if action in ("menu", "tools"):
-        if update.callback_query:
-            await update.callback_query.answer()
         page = max(0, int(parts[3])) if len(parts) > 3 and parts[3].isdigit() else 0
         is_tools = action == "tools"
         items = (
@@ -3814,12 +3812,12 @@ async def _handle_stock_broadcast_cb(
                 InlineKeyboardButton(
                     ("• " if not is_tools else "") + "📦 ទំនិញហាង (Buy Tool)",
                     callback_data="admin:stock_bc:menu:0",
-                    style="primary" if not is_tools else "secondary",
+                    style="primary" if not is_tools else None,
                 ),
                 InlineKeyboardButton(
                     ("• " if is_tools else "") + "🛠️ Tool & Box (Rent)",
                     callback_data="admin:stock_bc:tools:0",
-                    style="primary" if is_tools else "secondary",
+                    style="primary" if is_tools else None,
                 ),
             ]
         ]
@@ -5994,7 +5992,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         "admin:resellers", "admin:camstore_menu", "admin:ar_menu",
     )) and not data.startswith("shop:buy_now:"):
         asyncio.create_task(_answer_cb_bg(query))
-    elif not data.startswith(("cart:add:", "cart:inc:", "shop:buy_now:", "credit:check_khqr:", "admin:khqr_")):
+    elif not data.startswith(("cart:add:", "cart:inc:", "shop:buy_now:", "credit:check_khqr:", "admin:khqr_", "admin:stock_bc:pick:", "admin:stock_bc:send:")):
         await query.answer()
     user_id = update.effective_user.id
     _record_user_safe(update.effective_user)
@@ -7539,7 +7537,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|admin:menu|admin:list_prod|admin:orders|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|admin:menu|admin:list_prod|admin:orders|admin:stock_bc:|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
         ),
     ]
 
