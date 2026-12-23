@@ -594,6 +594,7 @@ async function loadData(showMsg = false) {
     renderProducts();
     renderTools();
     renderOrders();
+    handleDeepLink();
     if (showMsg) toast("🔄 បានធ្វើបច្ចុប្បន្នភាព!");
   } catch (e) {
     toast("⚠️ មិនអាចតភ្ជាប់ Server បានទេ");
@@ -858,6 +859,31 @@ async function checkTopup(md5) {
   } else {
     toast("⏳ " + (res.message || "នៅ PENDING នៅឡើយទេ"));
   }
+}
+function handleDeepLink() {
+  if (window._deepLinkHandled) return;
+  window._deepLinkHandled = true;
+  try {
+    const params = new URLSearchParams(window.location.search || "");
+    const pid = parseInt(params.get("pid") || "0", 10);
+    const tid = parseInt(params.get("tid") || "0", 10);
+    if (pid > 0) {
+      const p = (state.products || []).find(x => x.id === pid);
+      if (p) {
+        switchTab("shop");
+        activeCat = p.category || "ALL";
+        renderCats();
+        renderProducts();
+        openBuy(pid);
+      }
+    } else if (tid > 0) {
+      const t = (state.tools || []).find(x => x.id === tid);
+      if (t) {
+        switchTab("tools");
+        openToolModal(tid);
+      }
+    }
+  } catch (e) {}
 }
 loadData(false);
 </script>

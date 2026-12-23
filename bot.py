@@ -28,7 +28,7 @@ from telegram import (
     Update,
     WebAppInfo,
 )
-from telegram.error import BadRequest, TimedOut
+from telegram.error import BadRequest, Forbidden, RetryAfter, TimedOut
 from telegram.ext import (
     Application,
     ApplicationHandlerStop,
@@ -3604,6 +3604,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("📌 ដាក់សារលើទំព័រដើម", callback_data="admin:set_notice", style="primary"),
                 InlineKeyboardButton("📢 ផ្ញើដំណឹងទៅភ្ញៀវ", callback_data="admin:broadcast", style="success"),
             ],
+            [InlineKeyboardButton("🔔 ប្រកាសស្តុកថ្មី (Stock Broadcast)", callback_data="admin:stock_bc:menu:0", style="success")],
             [InlineKeyboardButton("📂 គ្រប់គ្រងឯកសារ & Link", callback_data="admin:free_menu", style="success")],
             [
                 InlineKeyboardButton("🛠️ គ្រប់គ្រងលក់ / ជួល Tool & Box", callback_data="admin:tools_menu", style="primary"),
@@ -3743,6 +3744,200 @@ async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYP
         ),
         parse_mode="HTML",
     )
+
+
+def _build_stock_bc_payload(kind: str, item_id: int) -> tuple[str, InlineKeyboardMarkup | None, str | None]:
+    """Build auto-generated restock broadcast message and single Mini App deep-link button."""
+    if kind == "tool":
+        it = db.get_tool_rental(item_id) if hasattr(db, "get_tool_rental") else None
+        if not it:
+            return "", None, "រកមិនឃើញ Tool នេះទេ។"
+        name = str(it["name"])
+        cat = DEAL_TYPE_LABELS.get(it.get("deal_type", "rent"), it.get("deal_type", "rent"))
+        price = float(it["price"])
+        stock = int(it.get("stock", 1))
+        param = f"tid={item_id}"
+    else:
+        p = db.get_product(item_id)
+        if not p:
+            return "", None, "រកមិនឃើញផលិតផលនេះទេ។"
+        name = str(p["name"])
+        cat = str(p.get("category", "Product"))
+        price = float(p["price"])
+        stock = int(p.get("stock", 0))
+        param = f"pid={item_id}"
+
+    webapp_url = _get_webapp_url()
+    if not webapp_url.startswith("https://"):
+        return "", None, "មិនទាន់បានកំណត់ WEBAPP_URL (https://...) ក្នុង Environment ទេ។"
+    sep = "&" if "?" in webapp_url else "?"
+    target_url = f"{webapp_url}{sep}{param}"
+
+    text = (
+        f"🔥 <b>ស្តុកថ្មីទើបចូលហ៊ុយៗ! ({html.escape(SHOP_NAME)})</b>\n\n"
+        f"📦 ផលិតផល៖ <b>{html.escape(name)}</b>\n"
+        f"📂 ប្រភេទ៖ <b>{html.escape(cat)}</b>\n"
+        f"💵 តម្លៃ៖ <b>{fmt_price(price)}</b>\n"
+        f"✅ ស្តុកនៅសល់៖ <b>{stock}</b>\n\n"
+        "⚡ ប្រញាប់ឡើង មកមុនបានមុន! ចុចប៊ូតុងខាងក្រោមដើម្បីមើល ឬទិញភ្លាមៗ៖"
+    )
+    markup = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🛍️ មើល / ទិញក្នុង Mini App", web_app=WebAppInfo(url=target_url), style="success")]]
+    )
+    return text, markup, None
+
+
+async def _handle_stock_broadcast_cb(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, data: str
+) -> None:
+    parts = data.split(":")
+    action = parts[2] if len(parts) > 2 else "menu"
+    per_page = 8
+
+    if action in ("menu", "tools"):
+        if update.callback_query:
+            await update.callback_query.answer()
+        page = max(0, int(parts[3])) if len(parts) > 3 and parts[3].isdigit() else 0
+        is_tools = action == "tools"
+        items = (
+            (db.get_tool_rentals(active_only=True) if hasattr(db, "get_tool_rentals") else [])
+            if is_tools
+            else db.get_all_products(active_only=True)
+        )
+        total = len(items)
+        max_page = max(0, (total - 1) // per_page)
+        page = min(page, max_page)
+        slice_items = items[page * per_page : (page + 1) * per_page]
+
+        rows = [
+            [
+                InlineKeyboardButton(
+                    ("• " if not is_tools else "") + "📦 ទំនិញហាង (Buy Tool)",
+                    callback_data="admin:stock_bc:menu:0",
+                    style="primary" if not is_tools else "secondary",
+                ),
+                InlineKeyboardButton(
+                    ("• " if is_tools else "") + "🛠️ Tool & Box (Rent)",
+                    callback_data="admin:stock_bc:tools:0",
+                    style="primary" if is_tools else "secondary",
+                ),
+            ]
+        ]
+        kind = "tool" if is_tools else "prod"
+        for it in slice_items:
+            st = int(it.get("stock", 0))
+            pr = fmt_price(float(it.get("price", 0)))
+            nm = str(it["name"])[:28]
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"📦 {nm} • {pr} (ស្តុក {st})",
+                        callback_data=f"admin:stock_bc:pick:{kind}:{it['id']}",
+                    )
+                ]
+            )
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"admin:stock_bc:{action}:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"admin:stock_bc:{action}:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="danger")])
+        await send_or_edit(
+            update,
+            f"🔔 <b>ប្រកាសស្តុកថ្មីទៅកាន់ភ្ញៀវទាំងអស់</b>\n"
+            f"ជ្រើសរើសផលិតផលខាងក្រោម (ទំព័រ {page + 1}/{max_page + 1} • សរុប {total})៖",
+            reply_markup=InlineKeyboardMarkup(rows),
+        )
+        return
+
+    if action == "pick" and len(parts) >= 5:
+        kind, item_id = parts[3], int(parts[4])
+        preview_text, _, err = _build_stock_bc_payload(kind, item_id)
+        if err:
+            await update.callback_query.answer("⚠️ " + err, show_alert=True)
+            return
+        await update.callback_query.answer()
+        user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+        confirm_kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton(
+                        f"✅ បញ្ជាក់ផ្ញើ Broadcast ({len(user_ids)} នាក់)",
+                        callback_data=f"admin:stock_bc:send:{kind}:{item_id}",
+                        style="success",
+                    )
+                ],
+                [
+                    InlineKeyboardButton("🔄 រើសផលិតផលផ្សេង", callback_data="admin:stock_bc:menu:0", style="primary"),
+                    InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger"),
+                ],
+            ]
+        )
+        await send_or_edit(
+            update,
+            f"👀 <b>ពិនិត្យសារមុនផ្ញើ Broadcast (Preview)</b>\n"
+            f"👥 អតិថិជនគោលដៅ៖ <b>{len(user_ids)}</b> នាក់\n"
+            f"🔘 ប៊ូតុងភ្ជាប់៖ <b>🛍️ មើល / ទិញក្នុង Mini App</b>\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"{preview_text}",
+            reply_markup=confirm_kb,
+        )
+        return
+
+    if action == "send" and len(parts) >= 5:
+        kind, item_id = parts[3], int(parts[4])
+        msg_text, msg_markup, err = _build_stock_bc_payload(kind, item_id)
+        if err or not msg_markup:
+            await update.callback_query.answer("⚠️ " + (err or "Error"), show_alert=True)
+            return
+        await update.callback_query.answer()
+        user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+        await send_or_edit(
+            update,
+            f"⏳ កំពុងផ្ញើប្រកាសស្តុកថ្មីទៅកាន់ភ្ញៀវ <b>{len(user_ids)}</b> នាក់...",
+        )
+        sent_ok = 0
+        blocked_cnt = 0
+        for uid in user_ids:
+            try:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=msg_text,
+                    reply_markup=msg_markup,
+                    parse_mode="HTML",
+                )
+                sent_ok += 1
+            except RetryAfter as ra:
+                await asyncio.sleep(float(getattr(ra, "retry_after", 2)) + 0.5)
+                try:
+                    await context.bot.send_message(
+                        chat_id=uid,
+                        text=msg_text,
+                        reply_markup=msg_markup,
+                        parse_mode="HTML",
+                    )
+                    sent_ok += 1
+                except Exception:
+                    pass
+            except Forbidden:
+                blocked_cnt += 1
+            except Exception:
+                pass
+            await asyncio.sleep(0.05)
+        await send_or_edit(
+            update,
+            f"✅ <b>បានផ្ញើប្រកាសស្តុកថ្មីរួចរាល់!</b>\n\n"
+            f"📨 ជោគជ័យ៖ <b>{sent_ok}/{len(user_ids)}</b> នាក់"
+            + (f"\n🚫 អ្នកប្លុក Bot (រំលង)៖ <b>{blocked_cnt}</b> នាក់" if blocked_cnt else ""),
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("🔔 ប្រកាសផលិតផលផ្សេងទៀត", callback_data="admin:stock_bc:menu:0", style="success")],
+                    [InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")],
+                ]
+            ),
+        )
     return ConversationHandler.END
 
 async def show_admin_ar_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -6055,6 +6250,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await show_admin_products(update, context)
         elif data == "admin:orders":
             await show_admin_orders(update, context)
+        elif data.startswith("admin:stock_bc:"):
+            await _handle_stock_broadcast_cb(update, context, data)
         elif data == "admin:free_menu":
             await show_admin_free_menu(update, context)
         elif data == "admin:tools_menu":
