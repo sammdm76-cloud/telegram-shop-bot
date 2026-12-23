@@ -6455,6 +6455,35 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         )
     elif data.startswith("credit:check_khqr:"):
         await credit_check_khqr_cb(update, context)
+    elif data == "support:menu":
+        await show_support_menu(update, context)
+    elif data == "support:pay_help":
+        await send_or_edit(
+            update,
+            "💳 <b>ជំនួយបញ្ហាការទូទាត់ (Payment Problem)</b>\n\n"
+            "• បើអ្នកស្កេន Bakong KHQR រួចហើយ Credit មិនទាន់ចូល សូមចុច <b>🔄 ពិនិត្យការទូទាត់ (Check Paid)</b> ឬផ្ញើ Screenshot វិក្កយបត្រមក Admin។\n"
+            "• អ្នកក៏អាចដាក់សំណើ <b>💰 Request Refund</b> បើមានការកាត់ប្រាក់ខុស ឬបញ្ហា Order។",
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("💰 Request Refund", callback_data="support:refund_start", style="primary")],
+                    [InlineKeyboardButton("👨‍💻 Contact Admin", url=ADMIN_CONTACT_URL, style="success")],
+                    [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="support:menu")],
+                ]
+            ),
+        )
+    elif data == "support:tool_help":
+        await send_or_edit(
+            update,
+            "🛠️ <b>ជំនួយបញ្ហា Tool / Account (Tool Problem)</b>\n\n"
+            "• បើ Tool ឬ Account ដែលទិញ/ជួលមានបញ្ហា Login មិនបាន ឬប្រើមិនកើត សូមត្រៀម <b>Order ID</b> និង <b>Screenshot</b> រួចផ្ញើមក Admin ឬដាក់សំណើ Refund។",
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("💰 Request Refund", callback_data="support:refund_start", style="primary")],
+                    [InlineKeyboardButton("👨‍💻 Contact Admin", url=ADMIN_CONTACT_URL, style="success")],
+                    [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="support:menu")],
+                ]
+            ),
+        )
     elif data.startswith("admin:"):
         if not is_admin(user_id):
             await query.answer("⛔ សម្រាប់តែ Admin ប៉ុណ្ណោះ!", show_alert=True)
@@ -6566,35 +6595,6 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await show_admin_products(update, context)
         elif data == "admin:orders":
             await show_admin_orders(update, context)
-        elif data == "support:menu":
-            await show_support_menu(update, context)
-        elif data == "support:pay_help":
-            await send_or_edit(
-                update,
-                "💳 <b>ជំនួយបញ្ហាការទូទាត់ (Payment Problem)</b>\n\n"
-                "• បើអ្នកស្កេន Bakong KHQR រួចហើយ Credit មិនទាន់ចូល សូមចុច <b>🔄 ពិនិត្យការទូទាត់ (Check Paid)</b> ឬផ្ញើ Screenshot វិក្កយបត្រមក Admin។\n"
-                "• អ្នកក៏អាចដាក់សំណើ <b>💰 Request Refund</b> បើមានការកាត់ប្រាក់ខុស ឬបញ្ហា Order។",
-                reply_markup=InlineKeyboardMarkup(
-                    [
-                        [InlineKeyboardButton("💰 Request Refund", callback_data="support:refund_start", style="primary")],
-                        [InlineKeyboardButton("👨‍💻 Contact Admin", url=ADMIN_CONTACT_URL, style="success")],
-                        [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="support:menu")],
-                    ]
-                ),
-            )
-        elif data == "support:tool_help":
-            await send_or_edit(
-                update,
-                "🛠️ <b>ជំនួយបញ្ហា Tool / Account (Tool Problem)</b>\n\n"
-                "• បើ Tool ឬ Account ដែលទិញ/ជួលមានបញ្ហា Login មិនបាន ឬប្រើមិនកើត សូមត្រៀម <b>Order ID</b> និង <b>Screenshot</b> រួចផ្ញើមក Admin ឬដាក់សំណើ Refund។",
-                reply_markup=InlineKeyboardMarkup(
-                    [
-                        [InlineKeyboardButton("💰 Request Refund", callback_data="support:refund_start", style="primary")],
-                        [InlineKeyboardButton("👨‍💻 Contact Admin", url=ADMIN_CONTACT_URL, style="success")],
-                        [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="support:menu")],
-                    ]
-                ),
-            )
         elif data == "admin:refunds":
             await show_admin_refunds(update, context)
         elif data.startswith("admin:rf_view:"):
