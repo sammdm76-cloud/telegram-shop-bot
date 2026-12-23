@@ -824,7 +824,6 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
             [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
         [
             InlineKeyboardButton("🛠️ លក់ / ជួល Tool & Box", callback_data="tools:list", style="primary"),
-            InlineKeyboardButton("🔑 Reseller API", callback_data="reseller:menu", style="primary"),
         ],
         [
             InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free+Paid)", callback_data="free:list", style="primary"),
