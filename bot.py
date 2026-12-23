@@ -6885,10 +6885,38 @@ def _process_macrodroid_notification(raw_title: str, raw_body: str, app_name: st
             ]
         }
     elif len(candidates) > 1:
-        match_note = (
+        lines = [
             f"⚠️ <i>មានវិក្កយបត្រ PENDING ចំនួន {len(candidates)} ដែលមានទឹកប្រាក់ដូចគ្នា — "
-            "រក្សា PENDING សូម Admin ពិនិត្យដោយដៃ!</i>"
-        )
+            "សូមជ្រើសរើស Approve ភ្ញៀវដែលត្រឹមត្រូវ ឬ Reject វិក្កយបត្រចាស់៖</i>"
+        ]
+        kb_rows = []
+        for idx, c in enumerate(candidates, 1):
+            md5 = str(c["md5"])
+            cname = str(c.get("customer_name") or c["user_id"])
+            uname = f"@{html.escape(str(c['username']))}" if c.get("username") else f"ID: {c['user_id']}"
+            c_amt = float(c["amount"])
+            ctime = str(c.get("created_at") or "")[-8:]
+            lines.append(
+                f"{idx}. <b>{html.escape(cname)}</b> ({uname}) • {fmt_price(c_amt)}"
+                + (f" • <code>{html.escape(ctime)}</code>" if ctime else "")
+            )
+            short_nm = cname[:14]
+            kb_rows.append(
+                [
+                    {
+                        "text": f"✅ #{idx} {short_nm} (+{fmt_price(c_amt)})",
+                        "callback_data": f"admin:khqr_ok:{md5}",
+                        "style": "success",
+                    },
+                    {
+                        "text": f"❌ Reject #{idx}",
+                        "callback_data": f"admin:khqr_no:{md5}",
+                        "style": "danger",
+                    },
+                ]
+            )
+        match_note = "\n".join(lines)
+        reply_markup = {"inline_keyboard": kb_rows}
 
     alert_msg = (
         f"📱 <b>ការជូនដំណឹង {app_name} (MacroDroid)</b>\n\n"
