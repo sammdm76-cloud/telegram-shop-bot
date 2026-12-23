@@ -789,6 +789,60 @@ def create_direct_order(
         return order_id, total, [item]
 
 
+def create_tool_order(
+    user_id: int,
+    username: str | None,
+    customer_name: str,
+    tool_id: int,
+    tool_name: str,
+    unit_price: float,
+    quantity: int = 1,
+    note: str = "-",
+    deal_type: str = "rent",
+    duration: str = "",
+    proof_file_id: str | None = None,
+    db_path: Path = DB_PATH,
+) -> int:
+    """Create a PENDING tool rental/purchase order in existing orders/order_items tables."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    total = round(float(unit_price) * int(quantity), 2)
+    addr = f"tool:{tool_id}:{deal_type}:{duration}".strip(":")
+    with get_conn(db_path) as conn:
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO orders (
+                    user_id, username, customer_name, phone, address,
+                    total_amount, status, payment_proof_file_id, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                RETURNING id
+                """,
+                (user_id, username, customer_name, (note or "-")[:200], addr[:200], total, proof_file_id, now),
+            )
+            order_id = cur.fetchone()[0]
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO orders (
+                    user_id, username, customer_name, phone, address,
+                    total_amount, status, payment_proof_file_id, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """,
+                (user_id, username, customer_name, (note or "-")[:200], addr[:200], total, proof_file_id, now),
+            )
+            order_id = cur.lastrowid
+        conn.execute(
+            """
+            INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (order_id, tool_id, tool_name, float(unit_price), int(quantity)),
+        )
+        return int(order_id)
+
+
 def get_user_orders(user_id: int, limit: int = 10, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
     with get_conn(db_path) as conn:
         rows = conn.execute(

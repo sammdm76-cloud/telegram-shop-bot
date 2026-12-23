@@ -116,6 +116,7 @@ RESELLER_SET_DISC = 62
 CAMSTORE_IMPORT_PRICE, CAMSTORE_SEARCH = range(63, 65)
 ADMIN_CREDIT_UID, ADMIN_CREDIT_AMT = range(65, 67)
 REFUND_ORDER_ID, REFUND_REASON, REFUND_PROOF = range(67, 70)
+RENT_DELIVER_INFO, RENT_DELIVER_DATES = range(70, 72)
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -2604,37 +2605,191 @@ async def _finish_tool_order(
         return ConversationHandler.END
 
     total = float(it["price"]) * qty
-    pay_txt = "បង់ដោយ Credit ក្នុង Bot រួចរាល់ 💰✅" if paid_by_credit else "ផ្ញើវិក្កយបត្ររួចរាល់ 📸"
+    order_id = (
+        db.create_tool_order(
+            user_id=user.id,
+            username=user.username,
+            customer_name=user.first_name or "Customer",
+            tool_id=int(item_id),
+            tool_name=str(it["name"]),
+            unit_price=float(it["price"]),
+            quantity=qty,
+            note=note,
+            deal_type=str(it.get("deal_type", "rent")),
+            duration=str(it.get("duration", "")),
+            proof_file_id=proof_id,
+        )
+        if hasattr(db, "create_tool_order")
+        else 0
+    )
+    pay_txt = "បង់ដោយ Credit រួចរាល់ 💰✅" if paid_by_credit else "ផ្ញើវិក្កយបត្ររួចរាល់ 📸"
     await send_or_edit(
         update,
-        f"🎉 <b>បានទទួលការបញ្ជាទិញ/ជួល៖ {it['name']} x{qty}</b>\n\n"
-        f"💵 សរុប៖ <b>{fmt_price(total)}</b>\n"
-        f"📝 ព័ត៌មាន៖ {note}\n"
-        f"💳 ការទូទាត់៖ {pay_txt}\n\n"
-        "Admin នឹងរៀបចំ Account / ផ្ញើជូនអ្នកក្នុងពេលឆាប់ៗនេះ!",
+        f"✅ <b>ការបញ្ជាទិញ/ជួល Tool បានជោគជ័យ!</b>\n\n"
+        f"🆔 Order ID៖ <b>#{order_id}</b>\n"
+        f"🛠️ Tool៖ <b>{html.escape(str(it['name']))} x{qty}</b>\n"
+        f"💵 ទឹកប្រាក់៖ <b>{fmt_price(total)}</b>\n"
+        f"📝 ព័ត៌មាន៖ <code>{html.escape(str(note))}</code>\n"
+        f"💳 ការទូទាត់៖ {pay_txt}\n"
+        f"📌 ស្ថានភាព៖ <b>⏳ PENDING</b>\n\n"
+        "⏳ កំពុងរង់ចាំ Admin រៀបចំ Tool ជូនអ្នក។ <i>(ថ្ងៃជួលនឹងចាប់ផ្តើមរាប់នៅពេល Admin ប្រគល់ Tool ជាក់ស្តែង)</i>",
         reply_markup=main_menu_keyboard(user.id),
     )
 
     uname = f"@{user.username}" if user.username else f"ID: {user.id}"
     admin_msg = (
-        f"🛠️ <b>មានការទិញ / ជួល Tool ថ្មី!</b>\n\n"
-        f"📦 ឈ្មោះ៖ <b>{it['name']} x{qty}</b> ({DEAL_TYPE_LABELS.get(it['deal_type'], it['deal_type'])})\n"
+        f"🛠️ <b>មានការជួល / ទិញ Tool ថ្មី! (Order #{order_id})</b>\n\n"
+        f"📦 ឈ្មោះ៖ <b>{html.escape(str(it['name']))} x{qty}</b> ({DEAL_TYPE_LABELS.get(it['deal_type'], it['deal_type'])})\n"
         f"💵 សរុប៖ <b>{fmt_price(total)}</b>\n"
-        f"👤 ភ្ញៀវ៖ {user.first_name} ({uname})\n"
-        f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{note}</code>\n"
-        f"💳 ការទូទាត់៖ {pay_txt}"
+        f"👤 ភ្ញៀវ៖ {html.escape(str(user.first_name or user.id))} ({html.escape(uname)})\n"
+        f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(str(note))}</code>\n"
+        f"💳 ការទូទាត់៖ {pay_txt}\n"
+        f"📌 ស្ថានភាព៖ <b>PENDING</b>"
+    )
+    admin_kb = InlineKeyboardMarkup(
+        [[InlineKeyboardButton("✅ Complete & Send", callback_data=f"admin:rent_done:{order_id}", style="success")]]
     )
     for admin_id in ADMIN_IDS:
         try:
             if proof_id:
                 await context.bot.send_photo(
-                    chat_id=admin_id, photo=proof_id, caption=admin_msg, parse_mode="HTML"
+                    chat_id=admin_id, photo=proof_id, caption=admin_msg, reply_markup=admin_kb, parse_mode="HTML"
                 )
             else:
-                await context.bot.send_message(chat_id=admin_id, text=admin_msg, parse_mode="HTML")
+                await context.bot.send_message(
+                    chat_id=admin_id, text=admin_msg, reply_markup=admin_kb, parse_mode="HTML"
+                )
         except Exception:
             pass
     return ConversationHandler.END
+
+
+async def admin_rent_complete_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if not is_admin(update.effective_user.id):
+        await query.answer("⛔ មានតែ Admin ប៉ុណ្ណោះ!", show_alert=True)
+        return ConversationHandler.END
+    order_id = int(query.data.split("admin:rent_done:", 1)[1])
+    o = db.get_order(order_id)
+    if not o:
+        await query.answer("⚠️ រកមិនឃើញ Order នេះទេ!", show_alert=True)
+        return ConversationHandler.END
+    if str(o.get("status", "")).lower() == "completed":
+        await query.answer("✅ Order នេះត្រូវបាន Complete រួចហើយ!", show_alert=True)
+        return ConversationHandler.END
+    await query.answer()
+    context.user_data["rent_done_oid"] = order_id
+    items = o.get("items") or []
+    tname = items[0]["product_name"] if items else f"Order #{order_id}"
+    await send_or_edit(
+        update,
+        f"🛠️ <b>រៀបចំប្រគល់ Tool (Order #{order_id})</b>\n"
+        f"📦 Tool៖ <b>{html.escape(str(tname))}</b>\n"
+        f"👤 ភ្ញៀវ៖ {html.escape(str(o.get('customer_name') or o['user_id']))}\n\n"
+        "ជំហាន ១/២៖ សូមផ្ញើ <b>Tool Link និងព័ត៌មានប្រើប្រាស់</b> (Username / Password / ការណែនាំ)៖",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger")]]),
+    )
+    return RENT_DELIVER_INFO
+
+
+async def admin_rent_complete_info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    info_txt = (update.message.text or "").strip()[:1500]
+    if not info_txt:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូល Tool Link និងព័ត៌មានប្រើប្រាស់៖")
+        return RENT_DELIVER_INFO
+    context.user_data["rent_done_info"] = info_txt
+    oid = context.user_data.get("rent_done_oid")
+    await update.message.reply_text(
+        f"📅 <b>ជំហាន ២/២៖ កំណត់ថ្ងៃចាប់ផ្តើម និងថ្ងៃផុតកំណត់ (Order #{oid})</b>\n\n"
+        "• ចុចប៊ូតុងខាងក្រោមដើម្បីចាប់ផ្តើមរាប់ពីពេលនេះ (ស្វ័យប្រវត្តិ) ឬ\n"
+        "• វាយបញ្ចូលដោយដៃ (ឧ. <code>2026-12-23 ដល់ 2026-12-24</code>)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("✅ Confirm Complete (ចាប់ផ្តើមពីពេលនេះ)", callback_data="admin:rent_confirm_now", style="success")],
+                [InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger")],
+            ]
+        ),
+        parse_mode="HTML",
+    )
+    return RENT_DELIVER_DATES
+
+
+async def _finalize_rent_delivery(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, custom_dates: str | None = None
+) -> int:
+    oid = int(context.user_data.pop("rent_done_oid", 0) or 0)
+    info_txt = str(context.user_data.pop("rent_done_info", "") or "")
+    o = db.get_order(oid) if oid else None
+    if not o or str(o.get("status", "")).lower() == "completed":
+        return ConversationHandler.END
+
+    from datetime import datetime, timedelta
+    now_dt = datetime.now()
+    start_str = now_dt.strftime("%Y-%m-%d %H:%M")
+    end_str = ""
+    addr = str(o.get("address", ""))
+    dur_str = addr.split(":", 3)[3] if addr.startswith("tool:") and len(addr.split(":")) >= 4 else ""
+    if custom_dates:
+        start_str = custom_dates
+        end_str = custom_dates
+    else:
+        m_h = re.search(r"(\d+)\s*(?:h|hr|hour|ម៉ោង)", dur_str, re.I)
+        m_d = re.search(r"(\d+)\s*(?:d|day|ថ្ងៃ)", dur_str, re.I)
+        m_m = re.search(r"(\d+)\s*(?:m|mon|month|ខែ)", dur_str, re.I)
+        if m_h:
+            end_str = (now_dt + timedelta(hours=int(m_h.group(1)))).strftime("%Y-%m-%d %H:%M")
+        elif m_d:
+            end_str = (now_dt + timedelta(days=int(m_d.group(1)))).strftime("%Y-%m-%d %H:%M")
+        elif m_m:
+            end_str = (now_dt + timedelta(days=30 * int(m_m.group(1)))).strftime("%Y-%m-%d %H:%M")
+        else:
+            end_str = dur_str or "តាមកំណត់"
+
+    db.update_order_status(oid, "completed")
+    db.set_setting(
+        f"rent_delivery:{oid}",
+        json.dumps({"info": info_txt, "start": start_str, "end": end_str}, ensure_ascii=False),
+    )
+
+    items = o.get("items") or []
+    tname = items[0]["product_name"] if items else f"Order #{oid}"
+    uid = int(o["user_id"])
+    date_block = (
+        f"📅 កាលបរិច្ឆេទ៖ <b>{html.escape(custom_dates)}</b>"
+        if custom_dates
+        else f"📅 ថ្ងៃចាប់ផ្តើម៖ <b>{html.escape(start_str)}</b>\n⏰ ថ្ងៃផុតកំណត់៖ <b>{html.escape(end_str)}</b>"
+    )
+    cust_msg = (
+        f"🎉 <b>Tool របស់អ្នករួចរាល់ហើយ! (Order #{oid} • COMPLETED)</b>\n\n"
+        f"🛠️ Tool៖ <b>{html.escape(str(tname))}</b>\n"
+        f"{date_block}\n\n"
+        f"🔗 <b>Link & ព័ត៌មានប្រើប្រាស់៖</b>\n<code>{html.escape(info_txt)}</code>\n\n"
+        "សូមរីករាយក្នុងការប្រើប្រាស់!"
+    )
+    try:
+        await context.bot.send_message(chat_id=uid, text=cust_msg, parse_mode="HTML")
+    except Exception:
+        pass
+    await send_or_edit(
+        update,
+        f"✅ <b>បានបញ្ចប់ Order #{oid} (COMPLETED) និងផ្ញើជូនភ្ញៀវរួចរាល់!</b>\n\n"
+        f"{date_block}",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="primary")]]),
+    )
+    return ConversationHandler.END
+
+
+async def admin_rent_complete_confirm_now(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    return await _finalize_rent_delivery(update, context, None)
+
+
+async def admin_rent_complete_dates_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    txt = (update.message.text or "").strip()[:120]
+    if not txt:
+        await update.message.reply_text("⚠️ សូមវាយកាលបរិច្ឆេទ ឬចុច Confirm Complete៖")
+        return RENT_DELIVER_DATES
+    return await _finalize_rent_delivery(update, context, txt)
 
 
 async def tool_order_pay_credit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -7362,24 +7517,30 @@ def _verify_tg_webapp_init_data(init_data: str) -> dict | None:
 
 def _deliver_camstore_sync(user_id: int, order_id: int, prod: dict, qty: int) -> tuple[bool, str]:
     """Deliver CamStore digital item synchronously from Mini App worker thread."""
+    total = round(float(prod["price"]) * qty, 2)
     cs_pid = db.get_setting(f"camstore_map:{prod['id']}")
     if not CAMSTORE_API_KEY or not cs_pid:
         _send_telegram_sync(
             user_id,
-            f"✅ <b>ការទិញជោគជ័យ (#{order_id})</b>\n\n"
-            f"📦 <b>{html.escape(str(prod['name']))}</b> x{qty}\n"
-            "⏳ Admin នឹងបញ្ជូនជូនអ្នកក្នុងពេលឆាប់ៗនេះ។",
+            f"✅ <b>ការទិញ Tool បានជោគជ័យ!</b>\n\n"
+            f"🆔 Order ID៖ <b>#{order_id}</b>\n"
+            f"📦 Tool៖ <b>{html.escape(str(prod['name']))}</b> x{qty}\n"
+            f"💵 ចំនួនប្រាក់៖ <b>{fmt_price(total)}</b>\n"
+            f"📌 ស្ថានភាព៖ <b>⏳ PENDING</b> (កំពុងរង់ចាំ Admin រៀបចំការផ្តល់ Tool)",
         )
         return True, ""
     cs_res = _camstore_buy(cs_pid, qty)
     logger.info("MiniApp CamStore buy order #%s pid=%s cs_pid=%s -> %s", order_id, prod["id"], cs_pid, cs_res)
     if cs_res and cs_res.get("ok") and cs_res.get("delivered_data"):
         delivered_txt = str(cs_res["delivered_data"])[:3500]
+        db.update_order_status(order_id, "completed")
         _send_telegram_sync(
             user_id,
-            f"🎁 <b>ទិន្នន័យទំនិញស្វ័យប្រវត្តិ (#{order_id})៖</b>\n\n"
-            f"📦 <b>{html.escape(str(prod['name']))}</b> x{qty}\n"
-            f"<code>{html.escape(delivered_txt)}</code>",
+            f"✅ <b>ការទិញ Tool បានជោគជ័យ! (COMPLETED)</b>\n\n"
+            f"🆔 Order ID៖ <b>#{order_id}</b>\n"
+            f"📦 Tool៖ <b>{html.escape(str(prod['name']))}</b> x{qty}\n"
+            f"💵 ចំនួនប្រាក់៖ <b>{fmt_price(total)}</b>\n\n"
+            f"🔗 <b>Link / ទិន្នន័យ Tool៖</b>\n<code>{html.escape(delivered_txt)}</code>",
         )
         return True, delivered_txt
     err = (cs_res or {}).get("error") or str(cs_res) or "Unknown error"
@@ -7655,22 +7816,52 @@ def start_health_server() -> None:
                     deal_lbl = DEAL_TYPE_LABELS.get(it.get("deal_type", "rent"), it.get("deal_type", "rent"))
                     uname = f"@{tg_user.get('username')}" if tg_user.get("username") else f"ID: {uid}"
                     cname = tg_user.get("first_name") or "Customer"
+                    order_id = (
+                        db.create_tool_order(
+                            user_id=uid,
+                            username=tg_user.get("username"),
+                            customer_name=cname,
+                            tool_id=tid,
+                            tool_name=str(it["name"]),
+                            unit_price=float(it["price"]),
+                            quantity=qty,
+                            note=note,
+                            deal_type=str(it.get("deal_type", "rent")),
+                            duration=str(it.get("duration", "")),
+                        )
+                        if hasattr(db, "create_tool_order")
+                        else 0
+                    )
                     _send_telegram_sync(
                         uid,
-                        f"🎉 <b>បានទទួលការទិញ / ជួល Tool៖ {html.escape(str(it['name']))} x{qty}</b>\n\n"
-                        f"📂 ប្រភេទ៖ <b>{html.escape(str(deal_lbl))}</b>\n"
-                        f"💵 សរុប៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួចរាល់)\n"
-                        f"📝 ព័ត៌មាន៖ <code>{html.escape(note)}</code>\n\n"
-                        "⏳ Admin នឹងរៀបចំ Account / ផ្ញើជូនអ្នកក្នុងពេលឆាប់ៗនេះ!",
+                        f"✅ <b>ការជួល / ទិញ Tool បានជោគជ័យ!</b>\n\n"
+                        f"🆔 Order ID៖ <b>#{order_id}</b>\n"
+                        f"🛠️ Tool៖ <b>{html.escape(str(it['name']))} x{qty}</b> ({html.escape(str(deal_lbl))})\n"
+                        f"💵 ទឹកប្រាក់៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួចរាល់)\n"
+                        f"📝 ព័ត៌មាន៖ <code>{html.escape(note)}</code>\n"
+                        f"📌 ស្ថានភាព៖ <b>⏳ PENDING</b>\n\n"
+                        "⏳ កំពុងរង់ចាំ Admin រៀបចំ Tool ជូនអ្នក។ <i>(ថ្ងៃជួលនឹងចាប់ផ្តើមរាប់នៅពេល Admin ប្រគល់ Tool ជាក់ស្តែង)</i>",
                     )
                     threading.Thread(
                         target=_notify_admins_sync,
                         args=(
-                            f"🛠️ <b>Mini App Tool Order!</b>\n\n"
+                            f"🛠️ <b>Mini App Tool Order #{order_id}!</b>\n\n"
                             f"📦 ឈ្មោះ៖ <b>{html.escape(str(it['name']))} x{qty}</b> ({html.escape(str(deal_lbl))})\n"
                             f"💵 សរុប៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួច)\n"
                             f"👤 ភ្ញៀវ៖ {html.escape(str(cname))} ({html.escape(uname)})\n"
-                            f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(note)}</code>",
+                            f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(note)}</code>\n"
+                            f"📌 ស្ថានភាព៖ <b>PENDING</b>",
+                            {
+                                "inline_keyboard": [
+                                    [
+                                        {
+                                            "text": "✅ Complete & Send",
+                                            "callback_data": f"admin:rent_done:{order_id}",
+                                            "style": "success",
+                                        }
+                                    ]
+                                ]
+                            },
                         ),
                         daemon=True,
                     ).start()
@@ -7679,6 +7870,8 @@ def start_health_server() -> None:
                         200,
                         {
                             "ok": True,
+                            "order_id": order_id,
+                            "status": "PENDING",
                             "tool_name": it["name"],
                             "qty": qty,
                             "total": total,
@@ -8307,6 +8500,19 @@ def main() -> None:
         allow_reentry=True,
     )
     app.add_handler(refund_conv)
+    rent_complete_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_rent_complete_start, pattern="^admin:rent_done:\\d+$")],
+        states={
+            RENT_DELIVER_INFO: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_rent_complete_info)],
+            RENT_DELIVER_DATES: [
+                CallbackQueryHandler(admin_rent_complete_confirm_now, pattern="^admin:rent_confirm_now$"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_rent_complete_dates_text),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+    app.add_handler(rent_complete_conv)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
     app.add_handler(CallbackQueryHandler(credit_check_khqr_cb, pattern="^credit:check_khqr:"))
