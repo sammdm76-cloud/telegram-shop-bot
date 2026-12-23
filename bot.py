@@ -3303,18 +3303,34 @@ async def admin_camstore_import_save(update: Update, context: ContextTypes.DEFAU
         return CAMSTORE_IMPORT_PRICE
 
     db.add_brand("Digital Tools")
-    new_pid = db.add_product(
-        name=str(p["name"]),
-        category="Digital Tools",
-        price=sell_price,
-        description=str(p.get("description") or ""),
-        stock=int(p.get("stock", 10)),
-        image_file_id=None,
-    )
-    db.set_setting(f"camstore_map:{new_pid}", str(p["product_id"]))
+    cs_pid = str(p["product_id"])
+    existing_pid = None
+    for prod in db.get_all_products(active_only=True):
+        if (db.get_setting(f"camstore_map:{prod['id']}") == cs_pid) or (
+            str(prod.get("name", "")).strip().lower() == str(p["name"]).strip().lower()
+            and str(prod.get("category", "")).strip().lower() == "digital tools"
+        ):
+            existing_pid = int(prod["id"])
+            break
+    if existing_pid:
+        db.update_product_field(existing_pid, "price", sell_price)
+        db.update_product_field(existing_pid, "stock", int(p.get("stock", 10)))
+        db.set_setting(f"camstore_map:{existing_pid}", cs_pid)
+        action_lbl = "បានធ្វើបច្ចុប្បន្នភាព"
+    else:
+        new_pid = db.add_product(
+            name=str(p["name"]),
+            category="Digital Tools",
+            price=sell_price,
+            description=str(p.get("description") or ""),
+            stock=int(p.get("stock", 10)),
+            image_file_id=None,
+        )
+        db.set_setting(f"camstore_map:{new_pid}", cs_pid)
+        action_lbl = "បាននាំចូល"
     context.user_data.pop("cs_import_prod", None)
     await update.message.reply_text(
-        f"✅ បាននាំចូល <b>{p['name']}</b> ក្នុងតម្លៃ <b>{fmt_price(sell_price)}</b> រួចរាល់!\n"
+        f"✅ {action_lbl} <b>{html.escape(str(p['name']))}</b> ក្នុងតម្លៃ <b>{fmt_price(sell_price)}</b> រួចរាល់!\n"
         "<i>(ពេលភ្ញៀវទិញដោយ Credit, Bot នឹងបញ្ជាទិញពី CamStore KH ដោយស្វ័យប្រវត្តិ)</i>",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🌐 ត្រឡប់ទៅ CamStore KH", callback_data="admin:camstore_menu", style="success")]]
@@ -5370,7 +5386,10 @@ async def show_admin_products(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
     if categories:
         rows.append(
-            [InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands", style="primary")]
+            [
+                InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands", style="primary"),
+                InlineKeyboardButton("🧹 លុបទំនិញស្ទួន", callback_data="admin:dedup_prods", style="danger"),
+            ]
         )
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     msg = (
@@ -5620,7 +5639,7 @@ async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     for o in orders:
         st = STATUS_LABELS.get(o["status"], o["status"])
         lines.append(
-            f"• <b>#{o['id']}</b> | {o['customer_name']} | {fmt_price(o['total_amount'])} | {st}"
+            f"• <b>#{o['id']}</b> | {html.escape(str(o['customer_name']))} | {fmt_price(o['total_amount'])} | {st}"
         )
         rows.append(
             [
@@ -5637,10 +5656,6 @@ async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         )
     if not orders:
         lines.append("មិនទាន់មានការកម្ម៉ង់នៅឡើយទេ។")
-    if categories:
-        rows.append(
-            [InlineKeyboardButton("✏️ កែ / 🗑️ លុបម៉ាក", callback_data="admin:manage_brands", style="primary")]
-        )
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
     await send_or_edit(update, "\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
 
@@ -6593,6 +6608,18 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await show_admin_products(update, context)
         elif data == "admin:orders":
             await show_admin_orders(update, context)
+        elif data == "admin:dedup_prods":
+            seen = set()
+            removed = 0
+            for prod in db.get_all_products(active_only=True):
+                key = (str(prod.get("category", "")).strip().lower(), str(prod.get("name", "")).strip().lower())
+                if key in seen:
+                    db.delete_product(int(prod["id"]))
+                    removed += 1
+                else:
+                    seen.add(key)
+            await query.answer(f"🧹 បានលុបទំនិញស្ទួនចំនួន {removed} មុខ!", show_alert=True)
+            await show_admin_products(update, context)
         elif data == "admin:refunds":
             await show_admin_refunds(update, context)
         elif data.startswith("admin:rf_view:"):
