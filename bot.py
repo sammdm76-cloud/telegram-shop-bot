@@ -115,6 +115,7 @@ TOPUP_AMOUNT, TOPUP_PROOF = range(47, 49)
 RESELLER_SET_DISC = 62
 CAMSTORE_IMPORT_PRICE, CAMSTORE_SEARCH = range(63, 65)
 ADMIN_CREDIT_UID, ADMIN_CREDIT_AMT = range(65, 67)
+REFUND_ORDER_ID, REFUND_REASON, REFUND_PROOF = range(67, 70)
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -835,8 +836,9 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
         ],
             [
                 InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info", style="primary"),
-                InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL, style="primary"),
+                InlineKeyboardButton("🛟 Customer Support", callback_data="support:menu", style="primary"),
             ],
+            [InlineKeyboardButton("💬 ទាក់ទង Admin", url=ADMIN_CONTACT_URL, style="primary")],
         ]
     )
     if is_admin(user_id):
@@ -3605,6 +3607,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 InlineKeyboardButton("📢 ផ្ញើដំណឹងទៅភ្ញៀវ", callback_data="admin:broadcast", style="success"),
             ],
             [InlineKeyboardButton("🔔 ប្រកាសស្តុកថ្មី (Stock Broadcast)", callback_data="admin:stock_bc:menu:0", style="success")],
+            [InlineKeyboardButton("🛟 គ្រប់គ្រង Refund Requests", callback_data="admin:refunds", style="primary")],
             [InlineKeyboardButton("📂 គ្រប់គ្រងឯកសារ & Link", callback_data="admin:free_menu", style="success")],
             [
                 InlineKeyboardButton("🛠️ គ្រប់គ្រងលក់ / ជួល Tool & Box", callback_data="admin:tools_menu", style="primary"),
@@ -5982,6 +5985,321 @@ async def _answer_cb_bg(query) -> None:
         pass
 
 
+async def show_support_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("💰 Request Refund", callback_data="support:refund_start", style="primary")],
+            [InlineKeyboardButton("💳 Payment Problem", callback_data="support:pay_help", style="primary")],
+            [InlineKeyboardButton("🛠️ Tool Problem", callback_data="support:tool_help", style="primary")],
+            [InlineKeyboardButton("👨‍💻 Contact Admin", url=ADMIN_CONTACT_URL, style="success")],
+            [InlineKeyboardButton("🔙 ម៉ឺនុយដើម", callback_data="menu:home", style="danger")],
+        ]
+    )
+    await send_or_edit(
+        update,
+        "🛟 <b>មជ្ឈមណ្ឌលជំនួយអតិថិជន (Customer Support)</b>\n\n"
+        "សូមជ្រើសរើសប្រធានបទជំនួយខាងក្រោម៖",
+        reply_markup=kb,
+    )
+
+
+async def refund_request_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if await _is_frozen_alert(query, update.effective_user.id):
+        return ConversationHandler.END
+    await query.answer()
+    uid = update.effective_user.id
+    recent = db.get_user_orders(uid, limit=5)
+    rows = [
+        [
+            InlineKeyboardButton(
+                f"📦 #{o['id']} • {fmt_price(float(o['total_amount']))} ({o['status']})",
+                callback_data=f"support:rf_ord:{o['id']}",
+            )
+        ]
+        for o in recent
+    ]
+    rows.append([InlineKeyboardButton("❌ បោះបង់", callback_data="support:menu", style="danger")])
+    await send_or_edit(
+        update,
+        "💰 <b>ស្នើសុំសងប្រាក់វិញ (Request Refund)</b>\n\n"
+        "ជំហាន ១/៣៖ សូមជ្រើសរើស <b>Order ID</b> ខាងក្រោម ឬវាយលេខ Order ID ផ្ញើមក (ឧ. <code>12</code>)៖",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+    return REFUND_ORDER_ID
+
+
+async def _validate_refund_order(uid: int, order_id: int) -> tuple[dict | None, str | None]:
+    o = db.get_order(order_id)
+    if not o or int(o["user_id"]) != int(uid):
+        return None, "⚠️ រកមិនឃើញ Order ID នេះក្នុងគណនីរបស់អ្នកទេ។"
+    st = str(o.get("status", "")).lower()
+    if st in ("cancelled", "refunded"):
+        return None, f"⚠️ Order #{order_id} ស្ថិតក្នុងស្ថានភាព <b>{st}</b> មិនអាចស្នើ Refund បានទេ។"
+    if hasattr(db, "get_active_refund_for_order"):
+        dup = db.get_active_refund_for_order(order_id)
+        if dup:
+            return None, f"⚠️ Order #{order_id} មានសំណើ Refund ({dup['request_code']} • {dup['status']}) រួចហើយ!"
+    return o, None
+
+
+async def refund_order_picked(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    oid = int(query.data.split("support:rf_ord:", 1)[1])
+    o, err = await _validate_refund_order(update.effective_user.id, oid)
+    if err or not o:
+        await query.answer(err.replace("<b>", "").replace("</b>", "") if err else "Error", show_alert=True)
+        return REFUND_ORDER_ID
+    await query.answer()
+    context.user_data["rf_order_id"] = oid
+    context.user_data["rf_amount"] = float(o["total_amount"])
+    await send_or_edit(
+        update,
+        f"💰 <b>Order #{oid}</b> • ទឹកប្រាក់៖ <b>{fmt_price(float(o['total_amount']))}</b>\n\n"
+        "ជំហាន ២/៣៖ សូមវាយបញ្ចូល <b>មូលហេតុ Refund</b> ឱ្យបានច្បាស់លាស់៖",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ បោះបង់", callback_data="support:menu", style="danger")]]),
+    )
+    return REFUND_REASON
+
+
+async def refund_order_typed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    raw = (update.message.text or "").strip().lstrip("#")
+    if not raw.isdigit():
+        await update.message.reply_text("⚠️ សូមវាយលេខ Order ID ជាលេខ (ឧ. <code>12</code>)៖", parse_mode="HTML")
+        return REFUND_ORDER_ID
+    oid = int(raw)
+    o, err = await _validate_refund_order(update.effective_user.id, oid)
+    if err or not o:
+        await update.message.reply_text(err or "Error", parse_mode="HTML")
+        return REFUND_ORDER_ID
+    context.user_data["rf_order_id"] = oid
+    context.user_data["rf_amount"] = float(o["total_amount"])
+    await update.message.reply_text(
+        f"💰 <b>Order #{oid}</b> • ទឹកប្រាក់៖ <b>{fmt_price(float(o['total_amount']))}</b>\n\n"
+        "ជំហាន ២/៣៖ សូមវាយបញ្ចូល <b>មូលហេតុ Refund</b> ឱ្យបានច្បាស់លាស់៖",
+        parse_mode="HTML",
+    )
+    return REFUND_REASON
+
+
+async def refund_reason_entered(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    reason = (update.message.text or "").strip()[:400]
+    if len(reason) < 3:
+        await update.message.reply_text("⚠️ សូមវាយមូលហេតុឱ្យបានច្បាស់លាស់បន្តិច៖")
+        return REFUND_REASON
+    context.user_data["rf_reason"] = reason
+    await update.message.reply_text(
+        "ជំហាន ៣/៣៖ សូមផ្ញើ <b>រូបភាព ឬ Screenshot</b> ជាភស្តុតាង (ឬចុចរំលងខាងក្រោម)៖",
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("⏭️ រំលង (គ្មានរូបភាព)", callback_data="support:rf_skip_proof", style="primary")],
+                [InlineKeyboardButton("❌ បោះបង់", callback_data="support:menu", style="danger")],
+            ]
+        ),
+        parse_mode="HTML",
+    )
+    return REFUND_PROOF
+
+
+async def _finalize_refund_submission(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, proof_file_id: str | None
+) -> int:
+    user = update.effective_user
+    oid = int(context.user_data.pop("rf_order_id", 0) or 0)
+    amt = float(context.user_data.pop("rf_amount", 0) or 0)
+    reason = str(context.user_data.pop("rf_reason", "-") or "-")
+    if not oid:
+        return ConversationHandler.END
+
+    ok, rf, err = db.create_refund_request(
+        order_id=oid,
+        user_id=user.id,
+        username=user.username,
+        customer_name=user.first_name or "Customer",
+        amount=amt,
+        reason=reason,
+        proof_file_id=proof_file_id,
+    )
+    if not ok or not rf:
+        await send_or_edit(
+            update,
+            f"⚠️ មិនអាចបង្កើតសំណើ Refund បានទេ ({err})។",
+            reply_markup=main_menu_keyboard(user.id),
+        )
+        return ConversationHandler.END
+
+    rid = int(rf["id"])
+    req_code = str(rf["request_code"])
+    await send_or_edit(
+        update,
+        f"✅ <b>បានទទួលសំណើ Refund រួចរាល់!</b>\n\n"
+        f"🆔 Request ID៖ <code>{html.escape(req_code)}</code>\n"
+        f"📦 Order ID៖ <b>#{oid}</b>\n"
+        f"💵 ទឹកប្រាក់៖ <b>{fmt_price(amt)}</b>\n"
+        f"📝 មូលហេតុ៖ {html.escape(reason)}\n\n"
+        "⏳ សូមរង់ចាំ Admin ពិនិត្យ និងអនុម័តជូនអ្នក។",
+        reply_markup=main_menu_keyboard(user.id),
+    )
+
+    uname = f"@{user.username}" if user.username else f"ID: {user.id}"
+    admin_txt = (
+        f"🛟 <b>មានសំណើ Refund ថ្មី! ({html.escape(req_code)})</b>\n\n"
+        f"👤 ភ្ញៀវ៖ {html.escape(user.first_name or 'Customer')} ({html.escape(uname)})\n"
+        f"🆔 User ID៖ <code>{user.id}</code>\n"
+        f"📦 Order ID៖ <b>#{oid}</b>\n"
+        f"💵 ទឹកប្រាក់៖ <b>{fmt_price(amt)}</b>\n"
+        f"📝 មូលហេតុ៖ {html.escape(reason)}"
+    )
+    admin_kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ Approve (Credit)", callback_data=f"admin:rf_ok_credit:{rid}", style="success"),
+                InlineKeyboardButton("🏦 Approve (ABA/Bakong)", callback_data=f"admin:rf_ok_bank:{rid}", style="primary"),
+            ],
+            [InlineKeyboardButton("❌ Reject Refund", callback_data=f"admin:rf_no:{rid}", style="danger")],
+        ]
+    )
+    for aid in ADMIN_IDS:
+        try:
+            if proof_file_id:
+                await context.bot.send_photo(chat_id=aid, photo=proof_file_id, caption=admin_txt, reply_markup=admin_kb, parse_mode="HTML")
+            else:
+                await context.bot.send_message(chat_id=aid, text=admin_txt, reply_markup=admin_kb, parse_mode="HTML")
+        except Exception:
+            pass
+    return ConversationHandler.END
+
+
+async def refund_skip_proof(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.callback_query.answer()
+    return await _finalize_refund_submission(update, context, None)
+
+
+async def refund_proof_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    fid = update.message.photo[-1].file_id if update.message and update.message.photo else None
+    return await _finalize_refund_submission(update, context, fid)
+
+
+async def show_admin_refunds(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update.effective_user.id):
+        return
+    rows_db = db.get_refund_requests(limit=15) if hasattr(db, "get_refund_requests") else []
+    kb_rows = []
+    for r in rows_db:
+        st_ico = {"PENDING": "⏳", "APPROVED": "✅", "REJECTED": "❌"}.get(r["status"], "•")
+        kb_rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{st_ico} {r['request_code']} • #{r['order_id']} • {fmt_price(float(r['amount']))}",
+                    callback_data=f"admin:rf_view:{r['id']}",
+                )
+            ]
+        )
+    kb_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu", style="danger")])
+    await send_or_edit(
+        update,
+        f"🛟 <b>បញ្ជីសំណើ Refund ({len(rows_db)})</b>\n"
+        "ចុចលើសំណើខាងក្រោមដើម្បីមើលព័ត៌មានលម្អិត ឬ Approve / Reject៖",
+        reply_markup=InlineKeyboardMarkup(kb_rows),
+    )
+
+
+async def show_admin_refund_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, rid: int) -> None:
+    if not is_admin(update.effective_user.id):
+        return
+    r = db.get_refund_request(rid) if hasattr(db, "get_refund_request") else None
+    if not r:
+        await send_or_edit(update, "⚠️ រកមិនឃើញសំណើ Refund នេះទេ។", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="admin:refunds")]]))
+        return
+    uname = f"@{r['username']}" if r.get("username") else f"ID: {r['user_id']}"
+    txt = (
+        f"🛟 <b>ព័ត៌មាន Refund ({html.escape(r['request_code'])})</b>\n\n"
+        f"📌 ស្ថានភាព៖ <b>{html.escape(r['status'])}</b>\n"
+        f"📦 Order ID៖ <b>#{r['order_id']}</b>\n"
+        f"👤 ភ្ញៀវ៖ {html.escape(str(r.get('customer_name') or r['user_id']))} ({html.escape(uname)})\n"
+        f"🆔 User ID៖ <code>{r['user_id']}</code>\n"
+        f"💵 ទឹកប្រាក់៖ <b>{fmt_price(float(r['amount']))}</b>\n"
+        f"📝 មូលហេតុ៖ {html.escape(r['reason'])}\n"
+        f"🕒 ថ្ងៃស្នើ៖ {html.escape(r['created_at'])}"
+    )
+    if r.get("tx_id"):
+        txt += f"\n🧾 TX: <code>{html.escape(r['tx_id'])}</code>"
+    kb_rows = []
+    if r["status"] == "PENDING":
+        kb_rows.append(
+            [
+                InlineKeyboardButton("✅ Approve (Credit)", callback_data=f"admin:rf_ok_credit:{rid}", style="success"),
+                InlineKeyboardButton("🏦 Approve (ABA/Bakong)", callback_data=f"admin:rf_ok_bank:{rid}", style="primary"),
+            ]
+        )
+        kb_rows.append([InlineKeyboardButton("❌ Reject Refund", callback_data=f"admin:rf_no:{rid}", style="danger")])
+    kb_rows.append([InlineKeyboardButton("🔙 ត្រឡប់បញ្ជី Refund", callback_data="admin:refunds")])
+    await send_or_edit(update, txt, reply_markup=InlineKeyboardMarkup(kb_rows))
+
+
+async def _admin_resolve_refund(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, rid: int, mode: str
+) -> None:
+    query = update.callback_query
+    user = update.effective_user
+    if not user or not is_admin(user.id):
+        await query.answer("⛔ មានតែ Admin ប៉ុណ្ណោះដែលអាចអនុម័តបាន!", show_alert=True)
+        return
+    r = db.get_refund_request(rid)
+    if not r or r["status"] != "PENDING":
+        await query.answer("⚠️ សំណើ Refund នេះត្រូវបានដោះស្រាយរួចហើយ!", show_alert=True)
+        return
+    uid = int(r["user_id"])
+    amt = float(r["amount"])
+    oid = int(r["order_id"])
+    req_code = str(r["request_code"])
+
+    if mode == "credit":
+        ok, new_bal, tx_id, reason = db.approve_refund_credit(rid, user.id)
+        if not ok:
+            await query.answer(f"⚠️ មិនអាចសងប្រាក់បានទេ ({reason})", show_alert=True)
+            return
+        await query.answer(f"✅ បានសង {fmt_price(amt)} ចូល Credit!", show_alert=True)
+        admin_res = f"✅ <b>Approved (Credit)</b> • {html.escape(req_code)} • +{fmt_price(amt)}\n🧾 TX: <code>{html.escape(tx_id)}</code>"
+        user_msg = (
+            f"✅ <b>សំណើ Refund ({html.escape(req_code)}) ត្រូវបានអនុម័ត!</b>\n\n"
+            f"📦 Order #{oid}\n"
+            f"💰 បានបញ្ចូល <b>{fmt_price(amt)}</b> ចូល Credit របស់អ្នករួចរាល់!\n"
+            f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+        )
+    elif mode == "bank":
+        ok, tx_id, reason = db.approve_refund_manual(rid, user.id)
+        if not ok:
+            await query.answer(f"⚠️ មិនអាចកត់ត្រាបានទេ ({reason})", show_alert=True)
+            return
+        await query.answer("✅ បានកត់ត្រា Refund តាម ABA/Bakong រួចរាល់!", show_alert=True)
+        admin_res = f"🏦 <b>Approved (ABA/Bakong Manual)</b> • {html.escape(req_code)} • {fmt_price(amt)}\n🧾 TX: <code>{html.escape(tx_id)}</code>"
+        user_msg = (
+            f"✅ <b>សំណើ Refund ({html.escape(req_code)}) ត្រូវបានអនុម័ត!</b>\n\n"
+            f"📦 Order #{oid}\n"
+            f"🏦 Admin បានដំណើរការផ្ទេរប្រាក់ <b>{fmt_price(amt)}</b> តាម ABA/Bakong ជូនអ្នករួចរាល់។"
+        )
+    else:
+        if not db.reject_refund_request(rid, user.id):
+            await query.answer("⚠️ សំណើ Refund នេះត្រូវបានដោះស្រាយរួចហើយ!", show_alert=True)
+            return
+        await query.answer("❌ បានបដិសេធសំណើ Refund!", show_alert=True)
+        admin_res = f"❌ <b>Rejected</b> • {html.escape(req_code)} • Order #{oid}"
+        user_msg = f"❌ <b>សំណើ Refund ({html.escape(req_code)}) សម្រាប់ Order #{oid} ត្រូវបានបដិសេធ។</b>"
+
+    try:
+        if query.message and getattr(query.message, "photo", None):
+            await query.edit_message_caption(caption=admin_res, parse_mode="HTML")
+        else:
+            await query.edit_message_text(text=admin_res, parse_mode="HTML")
+    except Exception:
+        pass
+    try:
+        await context.bot.send_message(chat_id=uid, text=user_msg, parse_mode="HTML")
+    except Exception:
+        pass
+
+
 async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     data = query.data
@@ -5992,7 +6310,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         "admin:resellers", "admin:camstore_menu", "admin:ar_menu",
     )) and not data.startswith("shop:buy_now:"):
         asyncio.create_task(_answer_cb_bg(query))
-    elif not data.startswith(("cart:add:", "cart:inc:", "shop:buy_now:", "credit:check_khqr:", "admin:khqr_", "admin:stock_bc:pick:", "admin:stock_bc:send:")):
+    elif not data.startswith(("cart:add:", "cart:inc:", "shop:buy_now:", "credit:check_khqr:", "admin:khqr_", "admin:stock_bc:pick:", "admin:stock_bc:send:", "admin:rf_ok_", "admin:rf_no:")):
         await query.answer()
     user_id = update.effective_user.id
     _record_user_safe(update.effective_user)
@@ -6248,6 +6566,49 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await show_admin_products(update, context)
         elif data == "admin:orders":
             await show_admin_orders(update, context)
+        elif data == "support:menu":
+            await show_support_menu(update, context)
+        elif data == "support:pay_help":
+            await send_or_edit(
+                update,
+                "💳 <b>ជំនួយបញ្ហាការទូទាត់ (Payment Problem)</b>\n\n"
+                "• បើអ្នកស្កេន Bakong KHQR រួចហើយ Credit មិនទាន់ចូល សូមចុច <b>🔄 ពិនិត្យការទូទាត់ (Check Paid)</b> ឬផ្ញើ Screenshot វិក្កយបត្រមក Admin។\n"
+                "• អ្នកក៏អាចដាក់សំណើ <b>💰 Request Refund</b> បើមានការកាត់ប្រាក់ខុស ឬបញ្ហា Order។",
+                reply_markup=InlineKeyboardMarkup(
+                    [
+                        [InlineKeyboardButton("💰 Request Refund", callback_data="support:refund_start", style="primary")],
+                        [InlineKeyboardButton("👨‍💻 Contact Admin", url=ADMIN_CONTACT_URL, style="success")],
+                        [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="support:menu")],
+                    ]
+                ),
+            )
+        elif data == "support:tool_help":
+            await send_or_edit(
+                update,
+                "🛠️ <b>ជំនួយបញ្ហា Tool / Account (Tool Problem)</b>\n\n"
+                "• បើ Tool ឬ Account ដែលទិញ/ជួលមានបញ្ហា Login មិនបាន ឬប្រើមិនកើត សូមត្រៀម <b>Order ID</b> និង <b>Screenshot</b> រួចផ្ញើមក Admin ឬដាក់សំណើ Refund។",
+                reply_markup=InlineKeyboardMarkup(
+                    [
+                        [InlineKeyboardButton("💰 Request Refund", callback_data="support:refund_start", style="primary")],
+                        [InlineKeyboardButton("👨‍💻 Contact Admin", url=ADMIN_CONTACT_URL, style="success")],
+                        [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="support:menu")],
+                    ]
+                ),
+            )
+        elif data == "admin:refunds":
+            await show_admin_refunds(update, context)
+        elif data.startswith("admin:rf_view:"):
+            rid = int(data.split("admin:rf_view:", 1)[1])
+            await show_admin_refund_detail(update, context, rid)
+        elif data.startswith("admin:rf_ok_credit:"):
+            rid = int(data.split("admin:rf_ok_credit:", 1)[1])
+            await _admin_resolve_refund(update, context, rid, "credit")
+        elif data.startswith("admin:rf_ok_bank:"):
+            rid = int(data.split("admin:rf_ok_bank:", 1)[1])
+            await _admin_resolve_refund(update, context, rid, "bank")
+        elif data.startswith("admin:rf_no:"):
+            rid = int(data.split("admin:rf_no:", 1)[1])
+            await _admin_resolve_refund(update, context, rid, "reject")
         elif data.startswith("admin:stock_bc:"):
             await _handle_stock_broadcast_cb(update, context, data)
         elif data == "admin:free_menu":
@@ -7584,7 +7945,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|admin:menu|admin:list_prod|admin:orders|admin:stock_bc:|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|support:|admin:menu|admin:list_prod|admin:orders|admin:stock_bc:|admin:refunds|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
         ),
     ]
 
@@ -7904,6 +8265,23 @@ def main() -> None:
     app.add_handler(tools_conv)
     app.add_handler(reseller_conv)
     app.add_handler(edit_stock_conv)
+    refund_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(refund_request_start, pattern="^support:refund_start$")],
+        states={
+            REFUND_ORDER_ID: [
+                CallbackQueryHandler(refund_order_picked, pattern="^support:rf_ord:\\d+$"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, refund_order_typed),
+            ],
+            REFUND_REASON: [MessageHandler(filters.TEXT & ~filters.COMMAND, refund_reason_entered)],
+            REFUND_PROOF: [
+                CallbackQueryHandler(refund_skip_proof, pattern="^support:rf_skip_proof$"),
+                MessageHandler(filters.PHOTO, refund_proof_photo),
+            ],
+        },
+        fallbacks=common_fallbacks,
+        allow_reentry=True,
+    )
+    app.add_handler(refund_conv)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
     app.add_handler(CallbackQueryHandler(credit_check_khqr_cb, pattern="^credit:check_khqr:"))

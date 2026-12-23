@@ -203,6 +203,26 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 )
                 """,
                 """
+                CREATE TABLE IF NOT EXISTS refund_requests (
+                    id SERIAL PRIMARY KEY,
+                    request_code TEXT NOT NULL UNIQUE,
+                    order_id INTEGER NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    username TEXT,
+                    customer_name TEXT,
+                    amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    reason TEXT NOT NULL,
+                    proof_file_id TEXT,
+                    refund_method TEXT NOT NULL DEFAULT 'credit',
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    tx_id TEXT UNIQUE,
+                    admin_id BIGINT,
+                    admin_note TEXT,
+                    created_at TEXT NOT NULL,
+                    resolved_at TEXT
+                )
+                """,
+                """
                 CREATE TABLE IF NOT EXISTS brands (
                     id SERIAL PRIMARY KEY,
                     name TEXT UNIQUE NOT NULL
@@ -346,6 +366,25 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 CREATE TABLE IF NOT EXISTS settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS refund_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    request_code TEXT NOT NULL UNIQUE,
+                    order_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    username TEXT,
+                    customer_name TEXT,
+                    amount REAL NOT NULL DEFAULT 0,
+                    reason TEXT NOT NULL,
+                    proof_file_id TEXT,
+                    refund_method TEXT NOT NULL DEFAULT 'credit',
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    tx_id TEXT UNIQUE,
+                    admin_id INTEGER,
+                    admin_note TEXT,
+                    created_at TEXT NOT NULL,
+                    resolved_at TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS brands (
@@ -1563,3 +1602,177 @@ def claim_and_credit_khqr(
         ).fetchone()
         new_bal = float(bal_row["credit_balance"]) if bal_row else float(amount)
         return True, new_bal, "ok"
+
+
+def get_active_refund_for_order(order_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM refund_requests WHERE order_id = ? AND status IN ('PENDING', 'APPROVED') ORDER BY id DESC LIMIT 1",
+            (order_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def create_refund_request(
+    order_id: int,
+    user_id: int,
+    username: str | None,
+    customer_name: str,
+    amount: float,
+    reason: str,
+    proof_file_id: str | None = None,
+    db_path: Path = DB_PATH,
+) -> tuple[bool, dict[str, Any] | None, str]:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    req_code = f"RF{order_id}{int(datetime.now().timestamp()) % 10000}"
+    with get_conn(db_path) as conn:
+        dup = conn.execute(
+            "SELECT id, status FROM refund_requests WHERE order_id = ? AND status IN ('PENDING', 'APPROVED') LIMIT 1",
+            (order_id,),
+        ).fetchone()
+        if dup:
+            return False, None, f"already_{str(dup['status']).lower()}"
+        if getattr(conn, "is_postgres", False):
+            row = conn.execute(
+                """
+                INSERT INTO refund_requests (
+                    request_code, order_id, user_id, username, customer_name,
+                    amount, reason, proof_file_id, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+                RETURNING *
+                """,
+                (req_code, order_id, user_id, username, customer_name, float(amount), reason, proof_file_id, now),
+            ).fetchone()
+            return True, dict(row), "ok"
+        cur = conn.execute(
+            """
+            INSERT INTO refund_requests (
+                request_code, order_id, user_id, username, customer_name,
+                amount, reason, proof_file_id, status, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+            """,
+            (req_code, order_id, user_id, username, customer_name, float(amount), reason, proof_file_id, now),
+        )
+        row = conn.execute("SELECT * FROM refund_requests WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return True, (dict(row) if row else None), "ok"
+
+
+def get_refund_request(refund_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM refund_requests WHERE id = ?", (refund_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_refund_requests(status: str | None = None, limit: int = 20, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        if status:
+            rows = conn.execute(
+                "SELECT * FROM refund_requests WHERE status = ? ORDER BY id DESC LIMIT ?",
+                (status, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM refund_requests ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def approve_refund_credit(
+    refund_id: int,
+    admin_id: int,
+    db_path: Path = DB_PATH,
+) -> tuple[bool, float, str, str]:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM refund_requests WHERE id = ?", (refund_id,)).fetchone()
+        if not row or row["status"] != "PENDING":
+            return False, 0.0, "", "already_resolved"
+        order_id = int(row["order_id"])
+        user_id = int(row["user_id"])
+        amount = round(float(row["amount"]), 2)
+        dup = conn.execute(
+            "SELECT id FROM refund_requests WHERE order_id = ? AND status = 'APPROVED' LIMIT 1",
+            (order_id,),
+        ).fetchone()
+        if dup:
+            return False, 0.0, "", "order_already_refunded"
+        tx_id = f"refund_credit:{refund_id}:{order_id}"
+        cur = conn.execute(
+            """
+            UPDATE refund_requests
+            SET status = 'APPROVED', refund_method = 'credit', tx_id = ?, admin_id = ?, resolved_at = ?
+            WHERE id = ? AND status = 'PENDING'
+            """,
+            (tx_id, admin_id, now, refund_id),
+        )
+        if getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) == 0:
+            return False, 0.0, "", "already_resolved"
+        conn.execute(
+            """
+            INSERT INTO bot_users (user_id, first_name, last_seen, credit_balance)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                credit_balance = bot_users.credit_balance + EXCLUDED.credit_balance,
+                last_seen = EXCLUDED.last_seen
+            """,
+            (user_id, row["customer_name"] or "Customer", now, amount),
+        )
+        conn.execute("UPDATE orders SET status = 'refunded' WHERE id = ?", (order_id,))
+        bal_row = conn.execute("SELECT credit_balance FROM bot_users WHERE user_id = ?", (user_id,)).fetchone()
+        new_bal = float(bal_row["credit_balance"]) if bal_row else amount
+        return True, new_bal, tx_id, "ok"
+
+
+def approve_refund_manual(
+    refund_id: int,
+    admin_id: int,
+    note: str = "ABA/Bakong Manual Refund",
+    db_path: Path = DB_PATH,
+) -> tuple[bool, str, str]:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM refund_requests WHERE id = ?", (refund_id,)).fetchone()
+        if not row or row["status"] != "PENDING":
+            return False, "", "already_resolved"
+        order_id = int(row["order_id"])
+        dup = conn.execute(
+            "SELECT id FROM refund_requests WHERE order_id = ? AND status = 'APPROVED' LIMIT 1",
+            (order_id,),
+        ).fetchone()
+        if dup:
+            return False, "", "order_already_refunded"
+        tx_id = f"refund_bank:{refund_id}:{order_id}"
+        cur = conn.execute(
+            """
+            UPDATE refund_requests
+            SET status = 'APPROVED', refund_method = 'bank', tx_id = ?, admin_id = ?, admin_note = ?, resolved_at = ?
+            WHERE id = ? AND status = 'PENDING'
+            """,
+            (tx_id, admin_id, note, now, refund_id),
+        )
+        if getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) == 0:
+            return False, "", "already_resolved"
+        conn.execute("UPDATE orders SET status = 'refunded' WHERE id = ?", (order_id,))
+        return True, tx_id, "ok"
+
+
+def reject_refund_request(
+    refund_id: int,
+    admin_id: int,
+    note: str = "",
+    db_path: Path = DB_PATH,
+) -> bool:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            """
+            UPDATE refund_requests
+            SET status = 'REJECTED', admin_id = ?, admin_note = ?, resolved_at = ?
+            WHERE id = ? AND status = 'PENDING'
+            """,
+            (admin_id, note, now, refund_id),
+        )
+        return getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) > 0
