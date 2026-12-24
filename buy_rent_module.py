@@ -1,0 +1,1306 @@
+"""Modular Customer & Admin Buy/Rent Tool System for HomeUnlock Store.
+
+Connects to existing Credit Wallet (db.get_user_credit / db.deduct_user_credit),
+Admin auth (is_admin), and Customer Support/Refund system without modifying them.
+"""
+from __future__ import annotations
+
+import html
+import logging
+from typing import Callable
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    ContextTypes,
+    ConversationHandler,
+    MessageHandler,
+    filters,
+)
+
+import buy_rent_db as brdb
+import db
+
+logger = logging.getLogger(__name__)
+
+# In-flight duplicate-click protection per (user_id, action_key)
+_IN_FLIGHT: set[tuple[int, str]] = set()
+
+DUR_LABELS = {
+    "HOURLY": "⏱️ Hourly (ម៉ោង)",
+    "DAILY": "📅 Daily (ថ្ងៃ)",
+    "MONTHLY": "🗓️ Monthly (ខែ)",
+    "YEARLY": "📆 Yearly (ឆ្នាំ)",
+}
+
+STATUS_BADGES = {
+    "PENDING": "⏳ PENDING",
+    "PROCESSING": "⚙️ PROCESSING",
+    "COMPLETED": "✅ COMPLETED",
+    "CANCELLED": "❌ CANCELLED",
+    "DELIVERY_FAILED": "⚠️ DELIVERY_FAILED",
+}
+
+# Conversation states (isolated 200-240 range so zero collision with bot.py)
+(
+    AT_NAME,
+    AT_CAT,
+    AT_DESC,
+    AT_IMG,
+    AT_BUY_EN,
+    AT_BUY_PRICE,
+    AT_BUY_MODE,
+    AT_RENT_EN,
+    AT_RENT_H,
+    AT_RENT_D,
+    AT_RENT_M,
+    AT_RENT_Y,
+    AT_RENT_MODE,
+    AT_LINK,
+    AT_FILE,
+    AT_INSTR,
+    AT_AVAIL,
+) = range(200, 217)
+
+ET_VAL = 220
+MD_LINK, MD_FILE, MD_INSTR, MD_ACT = range(221, 225)
+SO_QUERY = 225
+ST_QUERY = 226
+
+
+def _fmt(amount: float, currency: str = "$") -> str:
+    val = round(float(amount or 0), 2)
+    return f"{currency}{int(val) if val.is_integer() else f'{val:.2f}'.rstrip('0').rstrip('.')}"
+
+
+async def _edit_or_send(update: Update, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
+    q = update.callback_query
+    if q and q.message:
+        try:
+            if getattr(q.message, "photo", None) or getattr(q.message, "document", None):
+                try:
+                    await q.message.delete()
+                except Exception:
+                    pass
+                await q.message.chat.send_message(text=text, reply_markup=reply_markup, parse_mode="HTML", disable_web_page_preview=True)
+                return
+            await q.edit_message_text(text=text, reply_markup=reply_markup, parse_mode="HTML", disable_web_page_preview=True)
+            return
+        except Exception:
+            try:
+                await q.message.chat.send_message(text=text, reply_markup=reply_markup, parse_mode="HTML", disable_web_page_preview=True)
+                return
+            except Exception:
+                pass
+    if update.effective_chat:
+        await update.effective_chat.send_message(text=text, reply_markup=reply_markup, parse_mode="HTML", disable_web_page_preview=True)
+
+
+async def _deliver_order_to_customer(
+    bot,
+    order: dict,
+    access_link: str,
+    file_id: str | None,
+    login_instructions: str,
+    rental_activation_info: str = "",
+    delivered_by: int | None = None,
+) -> tuple[bool, str]:
+    """Send tool link/file/instructions to customer. Marks COMPLETED or DELIVERY_FAILED without re-charging."""
+    oid = int(order["id"])
+    uid = int(order["user_id"])
+    lines = [
+        f"🎉 <b>Order #{html.escape(order['order_code'])} — COMPLETED</b>\n",
+        f"🛠️ Tool: <b>{html.escape(order['tool_name'])}</b> ({order['order_type']})",
+    ]
+    if order.get("rental_duration"):
+        lines.append(f"⏱️ Duration: <b>{html.escape(DUR_LABELS.get(order['rental_duration'], order['rental_duration']))}</b>")
+    if rental_activation_info:
+        lines.append(f"📅 Activation Info:\n<code>{html.escape(rental_activation_info)}</code>")
+    if access_link:
+        lines.append(f"🔗 Access / Download Link:\n{html.escape(access_link)}")
+    if login_instructions:
+        lines.append(f"📋 Login Instructions:\n<code>{html.escape(login_instructions)}</code>")
+    msg_txt = "\n\n".join(lines)
+
+    try:
+        if file_id:
+            await bot.send_document(chat_id=uid, document=file_id, caption=msg_txt[:1000], parse_mode="HTML")
+            if len(msg_txt) > 1000:
+                await bot.send_message(chat_id=uid, text=msg_txt, parse_mode="HTML", disable_web_page_preview=True)
+        else:
+            await bot.send_message(chat_id=uid, text=msg_txt, parse_mode="HTML", disable_web_page_preview=True)
+        brdb.save_order_delivery(
+            oid,
+            access_link=access_link,
+            file_id=file_id,
+            login_instructions=login_instructions,
+            rental_activation_info=rental_activation_info,
+            delivered_by=delivered_by,
+            error_message=None,
+        )
+        brdb.update_br_order_status(oid, "COMPLETED", changed_by=delivered_by, note="Delivered to customer")
+        return True, "ok"
+    except Exception as exc:
+        err = f"{type(exc).__name__}: {exc}"[:300]
+        logger.warning("Order %s delivery failed: %s", oid, err)
+        brdb.save_order_delivery(
+            oid,
+            access_link=access_link,
+            file_id=file_id,
+            login_instructions=login_instructions,
+            rental_activation_info=rental_activation_info,
+            delivered_by=delivered_by,
+            error_message=err,
+        )
+        brdb.update_br_order_status(oid, "DELIVERY_FAILED", changed_by=delivered_by, note=err)
+        return False, err
+
+
+def register_buy_rent_handlers(
+    app: Application,
+    is_admin_fn: Callable[[int], bool],
+    admin_ids: list[int],
+    currency: str = "$",
+) -> None:
+    """Register all Customer & Admin Buy/Rent handlers cleanly onto the Telegram Application."""
+    brdb.init_br_db()
+
+    async def _notify_admins(bot, text: str, kb: InlineKeyboardMarkup | None = None) -> None:
+        for aid in admin_ids:
+            try:
+                await bot.send_message(chat_id=aid, text=text, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
+            except Exception:
+                pass
+
+    # ---------------- CUSTOMER MENU ----------------
+    async def show_customer_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        uid = update.effective_user.id
+        bal = db.get_user_credit(uid)
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("🛒 Buy Tool", callback_data="br:buy_list:0", style="success"),
+                    InlineKeyboardButton("⏳ Rent Tool", callback_data="br:rent_list:0", style="primary"),
+                ],
+                [
+                    InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary"),
+                    InlineKeyboardButton("🆘 Contact Support", callback_data="support:menu", style="primary"),
+                ],
+                [InlineKeyboardButton("🔙 Back to Main Menu", callback_data="menu:home", style="danger")],
+            ]
+        )
+        await _edit_or_send(
+            update,
+            f"🏪 <b>HomeUnlock Store — Buy & Rent Room</b>\n\n"
+            f"💰 Credit Wallet: <b>{_fmt(bal, currency)}</b>\n"
+            "សូមជ្រើសរើសសេវាកម្មខាងក្រោម៖",
+            kb,
+        )
+
+    async def show_tool_list(update: Update, context: ContextTypes.DEFAULT_TYPE, mode: str, page: int = 0) -> None:
+        is_buy = mode == "BUY"
+        tools = brdb.list_tools(buy_only=is_buy, rent_only=not is_buy, available_only=True)
+        per_page = 8
+        max_page = max(0, (len(tools) - 1) // per_page)
+        page = max(0, min(page, max_page))
+        chunk = tools[page * per_page : (page + 1) * per_page]
+
+        rows = []
+        for t in chunk:
+            if is_buy:
+                price_txt = _fmt(t["buy_price"], currency)
+                cb = f"br:buy_view:{t['id']}"
+            else:
+                prices = [p for p in (t["rent_hourly_price"], t["rent_daily_price"], t["rent_monthly_price"], t["rent_yearly_price"]) if float(p) > 0]
+                price_txt = f"ពី {_fmt(min(prices), currency)}" if prices else "N/A"
+                cb = f"br:rent_view:{t['id']}"
+            rows.append([InlineKeyboardButton(f"🛠️ {t['name']} • {price_txt}", callback_data=cb)])
+
+        nav = []
+        prefix = "br:buy_list" if is_buy else "br:rent_list"
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"{prefix}:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"{prefix}:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:menu", style="danger")])
+
+        title = "🛒 <b>Buy Tool — ជ្រើសរើស Tool</b>" if is_buy else "⏳ <b>Rent Tool — ជ្រើសរើស Tool</b>"
+        body = f"{title}\n\n" + ("សូមចុចលើ Tool ខាងក្រោមដើម្បីមើលព័ត៌មាន៖" if chunk else "😔 មិនទាន់មាន Tool នៅក្នុងផ្នែកនេះទេ។")
+        await _edit_or_send(update, body, InlineKeyboardMarkup(rows))
+
+    async def show_buy_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
+        t = brdb.get_tool(tid)
+        if not t or not t["buy_enabled"] or not t["is_available"]:
+            await _edit_or_send(update, "⚠️ Tool នេះមិនអាចទិញបានទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_list:0")]]))
+            return
+        bal = db.get_user_credit(update.effective_user.id)
+        mode_lbl = "⚡ Instant Delivery (ទទួលភ្លាមៗ)" if t["buy_delivery_mode"] == "INSTANT" else "👨‍💻 Manual Delivery (Admin រៀបចំ)"
+        txt = (
+            f"🛒 <b>{html.escape(t['name'])}</b>\n"
+            f"📂 Category: <b>{html.escape(t['category'])}</b>\n"
+            f"💵 Buy Price: <b>{_fmt(t['buy_price'], currency)}</b>\n"
+            f"🚚 Delivery: <b>{mode_lbl}</b>\n"
+            f"💰 Credit របស់អ្នក: <b>{_fmt(bal, currency)}</b>\n\n"
+            + (f"📝 {html.escape(t['description'])}" if t.get("description") else "")
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton(f"✅ Confirm Purchase ({_fmt(t['buy_price'], currency)})", callback_data=f"br:buy_confirm:{tid}", style="success")],
+                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_list:0", style="danger")],
+            ]
+        )
+        q = update.callback_query
+        if t.get("image_file_id") and q and q.message:
+            try:
+                await q.message.delete()
+            except Exception:
+                pass
+            await q.message.chat.send_photo(photo=t["image_file_id"], caption=txt[:1024], reply_markup=kb, parse_mode="HTML")
+        else:
+            await _edit_or_send(update, txt, kb)
+
+    async def execute_buy(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
+        q = update.callback_query
+        user = update.effective_user
+        lock_key = (user.id, f"buy:{tid}")
+        if lock_key in _IN_FLIGHT:
+            await q.answer("⏳ កំពុងដំណើរការ សូមរង់ចាំបន្តិច!", show_alert=True)
+            return
+        _IN_FLIGHT.add(lock_key)
+        try:
+            t = brdb.get_tool(tid)
+            if not t or not t["buy_enabled"] or not t["is_available"]:
+                await q.answer("⚠️ Tool នេះមិនអាចទិញបានទេ!", show_alert=True)
+                return
+            price = round(float(t["buy_price"]), 2)
+            if price <= 0:
+                await q.answer("⚠️ តម្លៃមិនត្រឹមត្រូវ!", show_alert=True)
+                return
+            if not db.deduct_user_credit(user.id, price):
+                bal = db.get_user_credit(user.id)
+                await q.answer(f"⚠️ Credit មិនគ្រប់គ្រាន់! (មាន {_fmt(bal, currency)} / ត្រូវការ {_fmt(price, currency)})", show_alert=True)
+                return
+
+            mode = str(t["buy_delivery_mode"]).upper()
+            tx_ref = f"br_buy:{user.id}:{tid}:{int(q.message.message_id) if q.message else 0}:{q.id}"
+            order = brdb.create_br_order(
+                user_id=user.id,
+                username=user.username,
+                customer_name=user.first_name or "Customer",
+                tool_id=tid,
+                tool_name=t["name"],
+                order_type="BUY",
+                rental_duration="",
+                amount_paid=price,
+                delivery_mode=mode,
+                payment_tx_ref=tx_ref,
+                initial_status="PENDING",
+            )
+            await q.answer("✅ បង់ប្រាក់ជោគជ័យ!", show_alert=False)
+
+            if mode == "INSTANT":
+                ok, err = await _deliver_order_to_customer(
+                    context.bot,
+                    order,
+                    access_link=t.get("access_link", ""),
+                    file_id=t.get("file_id"),
+                    login_instructions=t.get("login_instructions", ""),
+                    delivered_by=0,
+                )
+                if ok:
+                    await _edit_or_send(
+                        update,
+                        f"✅ <b>ទិញជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                        f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
+                        f"💵 ចំនួនប្រាក់: <b>{_fmt(price, currency)}</b>\n"
+                        f"📌 ស្ថានភាព: <b>✅ COMPLETED</b>\n\n"
+                        "🎁 Link/File ត្រូវបានផ្ញើជូនអ្នករួចរាល់!",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
+                    await _notify_admins(
+                        context.bot,
+                        f"🛒 <b>New Instant Buy #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n🛠️ {html.escape(t['name'])}\n💵 {_fmt(price, currency)} • ✅ COMPLETED",
+                    )
+                else:
+                    await _edit_or_send(
+                        update,
+                        f"⚠️ <b>Order #{order['order_code']} បង់ប្រាក់ជោគជ័យ ប៉ុន្តែផ្ញើ File មិនបាន!</b>\nAdmin នឹងផ្ញើជូនអ្នកម្តងទៀតភ្លាមៗ (មិនកាត់ Credit ស្ទួនទេ)។",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
+                    await _notify_admins(
+                        context.bot,
+                        f"⚠️ <b>DELIVERY_FAILED #{order['order_code']}</b>\n🛠️ {html.escape(t['name'])}\nError: <code>{html.escape(err)}</code>",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("🔁 Retry Delivery", callback_data=f"br_adm:retry:{order['id']}", style="success")]]),
+                    )
+            else:
+                await _edit_or_send(
+                    update,
+                    f"✅ <b>ទិញជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                    f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
+                    f"💵 ចំនួនប្រាក់: <b>{_fmt(price, currency)}</b>\n"
+                    f"📌 ស្ថានភាព: <b>⏳ PENDING</b>\n\n"
+                    "⏳ កំពុងរង់ចាំ Admin រៀបចំប្រគល់ Tool ជូនអ្នក។",
+                    InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                )
+                await _notify_admins(
+                    context.bot,
+                    f"🛒 <b>New Manual Buy Order #{order['order_code']}</b>\n"
+                    f"👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n"
+                    f"🛠️ {html.escape(t['name'])}\n💵 {_fmt(price, currency)} • ⏳ PENDING",
+                    InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{order['id']}", style="primary")]]),
+                )
+        finally:
+            _IN_FLIGHT.discard(lock_key)
+
+    async def show_rent_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
+        t = brdb.get_tool(tid)
+        if not t or not t["rent_enabled"] or not t["is_available"]:
+            await _edit_or_send(update, "⚠️ Tool នេះមិនអាចជួលបានទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:rent_list:0")]]))
+            return
+        durs = [
+            ("HOURLY", t["rent_hourly_price"]),
+            ("DAILY", t["rent_daily_price"]),
+            ("MONTHLY", t["rent_monthly_price"]),
+            ("YEARLY", t["rent_yearly_price"]),
+        ]
+        rows = [
+            [InlineKeyboardButton(f"{DUR_LABELS[d]} • {_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")]
+            for d, p in durs
+            if float(p or 0) > 0
+        ]
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:rent_list:0", style="danger")])
+        mode_lbl = "⚡ Instant Delivery" if t["rent_delivery_mode"] == "INSTANT" else "👨‍💻 Manual Delivery"
+        txt = (
+            f"⏳ <b>{html.escape(t['name'])}</b>\n"
+            f"📂 Category: <b>{html.escape(t['category'])}</b>\n"
+            f"🚚 Delivery: <b>{mode_lbl}</b>\n\n"
+            + (f"📝 {html.escape(t['description'])}\n\n" if t.get("description") else "")
+            + "👇 សូមជ្រើសរើសរយៈពេលជួល៖"
+        )
+        q = update.callback_query
+        if t.get("image_file_id") and q and q.message:
+            try:
+                await q.message.delete()
+            except Exception:
+                pass
+            await q.message.chat.send_photo(photo=t["image_file_id"], caption=txt[:1024], reply_markup=InlineKeyboardMarkup(rows), parse_mode="HTML")
+        else:
+            await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
+
+    async def show_rent_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int, dur: str) -> None:
+        t = brdb.get_tool(tid)
+        price_map = {
+            "HOURLY": t["rent_hourly_price"] if t else 0,
+            "DAILY": t["rent_daily_price"] if t else 0,
+            "MONTHLY": t["rent_monthly_price"] if t else 0,
+            "YEARLY": t["rent_yearly_price"] if t else 0,
+        }
+        price = float(price_map.get(dur, 0) or 0)
+        if not t or price <= 0:
+            await _edit_or_send(update, "⚠️ ជម្រើសជួលមិនត្រឹមត្រូវ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:rent_list:0")]]))
+            return
+        bal = db.get_user_credit(update.effective_user.id)
+        txt = (
+            f"⏳ <b>បញ្ជាក់ការជួល Tool</b>\n\n"
+            f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
+            f"⏱️ រយៈពេល: <b>{DUR_LABELS.get(dur, dur)}</b>\n"
+            f"💵 តម្លៃសរុប: <b>{_fmt(price, currency)}</b>\n"
+            f"💰 Credit របស់អ្នក: <b>{_fmt(bal, currency)}</b>"
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton(f"✅ Confirm Rental ({_fmt(price, currency)})", callback_data=f"br:rent_confirm:{tid}:{dur}", style="success")],
+                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data=f"br:rent_view:{tid}", style="danger")],
+            ]
+        )
+        await _edit_or_send(update, txt, kb)
+
+    async def execute_rent(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int, dur: str) -> None:
+        q = update.callback_query
+        user = update.effective_user
+        lock_key = (user.id, f"rent:{tid}:{dur}")
+        if lock_key in _IN_FLIGHT:
+            await q.answer("⏳ កំពុងដំណើរការ សូមរង់ចាំបន្តិច!", show_alert=True)
+            return
+        _IN_FLIGHT.add(lock_key)
+        try:
+            t = brdb.get_tool(tid)
+            price_map = {
+                "HOURLY": t["rent_hourly_price"] if t else 0,
+                "DAILY": t["rent_daily_price"] if t else 0,
+                "MONTHLY": t["rent_monthly_price"] if t else 0,
+                "YEARLY": t["rent_yearly_price"] if t else 0,
+            }
+            price = round(float(price_map.get(dur, 0) or 0), 2)
+            if not t or not t["rent_enabled"] or not t["is_available"] or price <= 0:
+                await q.answer("⚠️ Tool នេះមិនអាចជួលបានទេ!", show_alert=True)
+                return
+            if not db.deduct_user_credit(user.id, price):
+                bal = db.get_user_credit(user.id)
+                await q.answer(f"⚠️ Credit មិនគ្រប់គ្រាន់! (មាន {_fmt(bal, currency)} / ត្រូវការ {_fmt(price, currency)})", show_alert=True)
+                return
+
+            mode = str(t["rent_delivery_mode"]).upper()
+            tx_ref = f"br_rent:{user.id}:{tid}:{dur}:{int(q.message.message_id) if q.message else 0}:{q.id}"
+            order = brdb.create_br_order(
+                user_id=user.id,
+                username=user.username,
+                customer_name=user.first_name or "Customer",
+                tool_id=tid,
+                tool_name=t["name"],
+                order_type="RENT",
+                rental_duration=dur,
+                amount_paid=price,
+                delivery_mode=mode,
+                payment_tx_ref=tx_ref,
+                initial_status="PENDING",
+            )
+            await q.answer("✅ បង់ប្រាក់ជោគជ័យ!", show_alert=False)
+
+            if mode == "INSTANT":
+                # IMPORTANT TIMER RULE: No parallel timer; source tool starts its own timer on login.
+                ok, err = await _deliver_order_to_customer(
+                    context.bot,
+                    order,
+                    access_link=t.get("access_link", ""),
+                    file_id=t.get("file_id"),
+                    login_instructions=t.get("login_instructions", ""),
+                    rental_activation_info="",
+                    delivered_by=0,
+                )
+                if ok:
+                    await _edit_or_send(
+                        update,
+                        f"✅ <b>ជួល Tool ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                        f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
+                        f"⏱️ រយៈពេល: <b>{DUR_LABELS.get(dur, dur)}</b>\n"
+                        f"💵 ចំនួនប្រាក់: <b>{_fmt(price, currency)}</b>\n"
+                        f"📌 ស្ថានភាព: <b>✅ COMPLETED</b>\n\n"
+                        "🎁 Link/ព័ត៌មាន Login ត្រូវបានផ្ញើជូនអ្នករួចរាល់! (ម៉ោងជួលនឹងរាប់ដោយស្វ័យប្រវត្តិនៅក្នុង Tool ផ្ទាល់ពេលអ្នក Login)",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
+                    await _notify_admins(
+                        context.bot,
+                        f"⏳ <b>New Instant Rent #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))}\n🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • ✅ COMPLETED",
+                    )
+                else:
+                    await _edit_or_send(
+                        update,
+                        f"⚠️ <b>Order #{order['order_code']} បង់ប្រាក់ជោគជ័យ ប៉ុន្តែផ្ញើមិនបាន!</b> Admin នឹងផ្ញើជូនអ្នកម្តងទៀតភ្លាមៗ។",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
+                    await _notify_admins(
+                        context.bot,
+                        f"⚠️ <b>DELIVERY_FAILED #{order['order_code']}</b>\n🛠️ {html.escape(t['name'])}\nError: <code>{html.escape(err)}</code>",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("🔁 Retry Delivery", callback_data=f"br_adm:retry:{order['id']}", style="success")]]),
+                    )
+            else:
+                await _edit_or_send(
+                    update,
+                    f"✅ <b>ការជួល Tool បានជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                    f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
+                    f"⏱️ រយៈពេល: <b>{DUR_LABELS.get(dur, dur)}</b>\n"
+                    f"💵 ចំនួនប្រាក់: <b>{_fmt(price, currency)}</b>\n"
+                    f"📌 ស្ថានភាព: <b>⏳ PENDING</b>\n\n"
+                    "⏳ កំពុងរង់ចាំ Admin រៀបចំ និងប្រគល់ Tool ជូនអ្នក។",
+                    InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                )
+                await _notify_admins(
+                    context.bot,
+                    f"⏳ <b>New Manual Rent Order #{order['order_code']}</b>\n"
+                    f"👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n"
+                    f"🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • ⏳ PENDING",
+                    InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{order['id']}", style="primary")]]),
+                )
+        finally:
+            _IN_FLIGHT.discard(lock_key)
+
+    async def show_my_orders(update: Update, context: ContextTypes.DEFAULT_TYPE, page: int = 0) -> None:
+        uid = update.effective_user.id
+        orders = brdb.get_user_br_orders(uid, limit=30)
+        per_page = 6
+        max_page = max(0, (len(orders) - 1) // per_page)
+        page = max(0, min(page, max_page))
+        chunk = orders[page * per_page : (page + 1) * per_page]
+        rows = [
+            [InlineKeyboardButton(f"{STATUS_BADGES.get(o['status'], o['status'])} • #{o['order_code']} • {o['tool_name'][:18]}", callback_data=f"br:ord_view:{o['id']}")]
+            for o in chunk
+        ]
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"br:my_orders:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"br:my_orders:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:menu", style="danger")])
+        await _edit_or_send(
+            update,
+            f"📦 <b>My Orders ({len(orders)})</b>\n" + ("ចុចលើការកម្ម៉ង់ដើម្បីមើលព័ត៌មានលម្អិត៖" if chunk else "អ្នកមិនទាន់មានការកម្ម៉ង់ទេ។"),
+            InlineKeyboardMarkup(rows),
+        )
+
+    async def show_my_order_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, oid: int) -> None:
+        uid = update.effective_user.id
+        o = brdb.get_br_order(oid)
+        if not o or int(o["user_id"]) != int(uid):
+            await _edit_or_send(update, "⛔ រកមិនឃើញ Order នេះទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:my_orders:0")]]))
+            return
+        d = brdb.get_br_order_delivery(oid)
+        lines = [
+            f"📦 <b>Order #{html.escape(o['order_code'])}</b>",
+            f"🛠️ Tool: <b>{html.escape(o['tool_name'])}</b>",
+            f"📌 Type: <b>{o['order_type']}</b>" + (f" ({DUR_LABELS.get(o['rental_duration'], o['rental_duration'])})" if o.get("rental_duration") else ""),
+            f"💵 Amount Paid: <b>{_fmt(o['amount_paid'], currency)}</b>",
+            f"🕒 Order Date: <code>{o['created_at']}</code>",
+            f"📊 Status: <b>{STATUS_BADGES.get(o['status'], o['status'])}</b>",
+        ]
+        if d and o["status"] == "COMPLETED":
+            lines.append("\n🎁 <b>Delivery Information:</b>")
+            if d.get("rental_activation_info"):
+                lines.append(f"📅 Activation: <code>{html.escape(d['rental_activation_info'])}</code>")
+            if d.get("access_link"):
+                lines.append(f"🔗 Link: {html.escape(d['access_link'])}")
+            if d.get("login_instructions"):
+                lines.append(f"📋 Instructions:\n<code>{html.escape(d['login_instructions'])}</code>")
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("💰 Request Refund / Support", callback_data="support:menu", style="primary")],
+                [InlineKeyboardButton("🔙 My Orders", callback_data="br:my_orders:0", style="danger")],
+            ]
+        )
+        await _edit_or_send(update, "\n".join(lines), kb)
+
+    # ---------------- ADMIN MANAGEMENT ROOM ----------------
+    async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not is_admin_fn(update.effective_user.id):
+            return
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("➕ Add New Tool", callback_data="br_adm:add_tool", style="success")],
+                [
+                    InlineKeyboardButton("🛒 Manage Buy Tools", callback_data="br_adm:tools:buy:0", style="primary"),
+                    InlineKeyboardButton("⏳ Manage Rent Tools", callback_data="br_adm:tools:rent:0", style="primary"),
+                ],
+                [InlineKeyboardButton("🔎 Search / Edit / Delete Tool", callback_data="br_adm:search_tool", style="primary")],
+                [
+                    InlineKeyboardButton("⏳ Pending Orders", callback_data="br_adm:ords:PENDING:0", style="primary"),
+                    InlineKeyboardButton("⚙️ Processing Orders", callback_data="br_adm:ords:PROCESSING:0", style="primary"),
+                ],
+                [
+                    InlineKeyboardButton("✅ Completed Orders", callback_data="br_adm:ords:COMPLETED:0", style="success"),
+                    InlineKeyboardButton("❌ Cancelled Orders", callback_data="br_adm:ords:CANCELLED:0", style="danger"),
+                ],
+                [
+                    InlineKeyboardButton("⚠️ Delivery Failed", callback_data="br_adm:ords:DELIVERY_FAILED:0", style="danger"),
+                    InlineKeyboardButton("🔍 Search Orders", callback_data="br_adm:search_ord", style="primary"),
+                ],
+                [InlineKeyboardButton("📜 Order History (All)", callback_data="br_adm:ords:ALL:0", style="primary")],
+                [InlineKeyboardButton("🔙 Back to Admin Menu", callback_data="admin:menu", style="danger")],
+            ]
+        )
+        await _edit_or_send(update, "🛠️ <b>Buy & Rent Management Room (Admin)</b>", kb)
+
+    async def show_admin_tools_list(update: Update, context: ContextTypes.DEFAULT_TYPE, kind: str, page: int = 0) -> None:
+        if not is_admin_fn(update.effective_user.id):
+            return
+        tools = brdb.list_tools(buy_only=(kind == "buy"), rent_only=(kind == "rent"))
+        per_page = 8
+        max_page = max(0, (len(tools) - 1) // per_page)
+        page = max(0, min(page, max_page))
+        chunk = tools[page * per_page : (page + 1) * per_page]
+        rows = [
+            [InlineKeyboardButton(f"{'🟢' if t['is_available'] else '🔴'} {t['name']} • Buy:{_fmt(t['buy_price'], currency)}", callback_data=f"br_adm:tool_view:{t['id']}")]
+            for t in chunk
+        ]
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️", callback_data=f"br_adm:tools:{kind}:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("➡️", callback_data=f"br_adm:tools:{kind}:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu", style="danger")])
+        await _edit_or_send(update, f"📋 <b>Manage {'Buy' if kind == 'buy' else 'Rent'} Tools ({len(tools)})</b>", InlineKeyboardMarkup(rows))
+
+    async def show_admin_tool_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
+        if not is_admin_fn(update.effective_user.id):
+            return
+        t = brdb.get_tool(tid)
+        if not t:
+            await _edit_or_send(update, "⚠️ រកមិនឃើញ Tool នេះទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu")]]))
+            return
+        txt = (
+            f"🛠️ <b>{html.escape(t['name'])}</b> (ID: {t['id']})\n"
+            f"📂 Category: <b>{html.escape(t['category'])}</b>\n"
+            f"📊 Available: <b>{'✅ YES' if t['is_available'] else '🔴 NO'}</b>\n"
+            f"🛒 Buy: <b>{'ON' if t['buy_enabled'] else 'OFF'}</b> • {_fmt(t['buy_price'], currency)} • <b>{t['buy_delivery_mode']}</b>\n"
+            f"⏳ Rent: <b>{'ON' if t['rent_enabled'] else 'OFF'}</b> • <b>{t['rent_delivery_mode']}</b>\n"
+            f"   • H: {_fmt(t['rent_hourly_price'], currency)} | D: {_fmt(t['rent_daily_price'], currency)} | M: {_fmt(t['rent_monthly_price'], currency)} | Y: {_fmt(t['rent_yearly_price'], currency)}\n"
+            f"🔗 Link: <code>{html.escape(t.get('access_link') or '-')}</code>\n"
+            f"📎 File: <b>{'Yes' if t.get('file_id') else 'No'}</b>\n"
+            f"🕒 Updated: <code>{t['updated_at']}</code>"
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("✏️ Edit Name", callback_data=f"br_adm:ef:{tid}:name"),
+                    InlineKeyboardButton("📂 Category", callback_data=f"br_adm:ef:{tid}:category"),
+                ],
+                [
+                    InlineKeyboardButton("💵 Set Buy Price", callback_data=f"br_adm:ef:{tid}:buy_price"),
+                    InlineKeyboardButton("⚡ Buy Mode", callback_data=f"br_adm:toggle_mode:{tid}:buy"),
+                ],
+                [
+                    InlineKeyboardButton("⏱️ Hourly", callback_data=f"br_adm:ef:{tid}:rent_hourly_price"),
+                    InlineKeyboardButton("📅 Daily", callback_data=f"br_adm:ef:{tid}:rent_daily_price"),
+                ],
+                [
+                    InlineKeyboardButton("🗓️ Monthly", callback_data=f"br_adm:ef:{tid}:rent_monthly_price"),
+                    InlineKeyboardButton("📆 Yearly", callback_data=f"br_adm:ef:{tid}:rent_yearly_price"),
+                ],
+                [
+                    InlineKeyboardButton("⚡ Rent Mode", callback_data=f"br_adm:toggle_mode:{tid}:rent"),
+                    InlineKeyboardButton("🔄 Toggle Avail", callback_data=f"br_adm:toggle_avail:{tid}"),
+                ],
+                [
+                    InlineKeyboardButton("🛒 Toggle Buy", callback_data=f"br_adm:toggle_en:{tid}:buy_enabled"),
+                    InlineKeyboardButton("⏳ Toggle Rent", callback_data=f"br_adm:toggle_en:{tid}:rent_enabled"),
+                ],
+                [
+                    InlineKeyboardButton("🔗 Edit Link", callback_data=f"br_adm:ef:{tid}:access_link"),
+                    InlineKeyboardButton("📋 Instructions", callback_data=f"br_adm:ef:{tid}:login_instructions"),
+                ],
+                [
+                    InlineKeyboardButton("🗑️ Delete Tool", callback_data=f"br_adm:del_ask:{tid}", style="danger"),
+                    InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu"),
+                ],
+            ]
+        )
+        await _edit_or_send(update, txt, kb)
+
+    async def show_admin_orders_list(update: Update, context: ContextTypes.DEFAULT_TYPE, status: str, page: int = 0) -> None:
+        if not is_admin_fn(update.effective_user.id):
+            return
+        orders = brdb.list_br_orders(None if status == "ALL" else status, limit=50)
+        per_page = 8
+        max_page = max(0, (len(orders) - 1) // per_page)
+        page = max(0, min(page, max_page))
+        chunk = orders[page * per_page : (page + 1) * per_page]
+        rows = [
+            [InlineKeyboardButton(f"{STATUS_BADGES.get(o['status'], o['status'])} • #{o['order_code']} • {_fmt(o['amount_paid'], currency)}", callback_data=f"br_adm:ord_view:{o['id']}")]
+            for o in chunk
+        ]
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️", callback_data=f"br_adm:ords:{status}:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("➡️", callback_data=f"br_adm:ords:{status}:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu", style="danger")])
+        await _edit_or_send(update, f"📋 <b>Orders [{status}] ({len(orders)})</b>", InlineKeyboardMarkup(rows))
+
+    async def show_admin_order_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, oid: int) -> None:
+        if not is_admin_fn(update.effective_user.id):
+            return
+        o = brdb.get_br_order(oid)
+        if not o:
+            await _edit_or_send(update, "⚠️ រកមិនឃើញ Order ទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu")]]))
+            return
+        d = brdb.get_br_order_delivery(oid)
+        uname = f"@{o['username']}" if o.get("username") else f"ID: {o['user_id']}"
+        txt = (
+            f"📦 <b>Order #{html.escape(o['order_code'])}</b> (ID: {o['id']})\n"
+            f"👤 Customer: {html.escape(str(o.get('customer_name') or o['user_id']))} ({html.escape(uname)})\n"
+            f"🛠️ Tool: <b>{html.escape(o['tool_name'])}</b>\n"
+            f"📌 Type: <b>{o['order_type']}</b> {o.get('rental_duration') or ''} • Mode: <b>{o['delivery_mode']}</b>\n"
+            f"💵 Paid: <b>{_fmt(o['amount_paid'], currency)}</b>\n"
+            f"📊 Status: <b>{STATUS_BADGES.get(o['status'], o['status'])}</b>\n"
+            f"🕒 Created: <code>{o['created_at']}</code>"
+        )
+        if d and d.get("error_message"):
+            txt += f"\n⚠️ Last Error: <code>{html.escape(d['error_message'])}</code>"
+        rows = []
+        if o["status"] in ("PENDING", "PROCESSING"):
+            if o["status"] == "PENDING":
+                rows.append([InlineKeyboardButton("⚙️ Mark PROCESSING", callback_data=f"br_adm:mark_proc:{oid}", style="primary")])
+            rows.append([InlineKeyboardButton("✅ COMPLETE & SEND", callback_data=f"br_adm:complete:{oid}", style="success")])
+            rows.append([InlineKeyboardButton("❌ Cancel Order", callback_data=f"br_adm:cancel_ord:{oid}", style="danger")])
+        elif o["status"] == "DELIVERY_FAILED":
+            rows.append([InlineKeyboardButton("🔁 Retry Delivery (No Re-charge)", callback_data=f"br_adm:retry:{oid}", style="success")])
+        rows.append([InlineKeyboardButton("📜 Status History", callback_data=f"br_adm:ord_hist:{oid}")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu")])
+        await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
+
+    # ---------------- ADD TOOL WIZARD ----------------
+    async def at_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        if not is_admin_fn(update.effective_user.id):
+            return ConversationHandler.END
+        await update.callback_query.answer()
+        context.user_data["new_tool"] = {}
+        await _edit_or_send(update, "➕ <b>Add New Tool (1/17)</b>\n\nសូមវាយ <b>Tool Name</b>៖", InlineKeyboardMarkup([[InlineKeyboardButton("❌ Cancel", callback_data="br_adm:menu", style="danger")]]))
+        return AT_NAME
+
+    async def at_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["new_tool"]["name"] = update.message.text.strip()
+        await update.message.reply_text("2/17៖ សូមវាយ <b>Category</b> (ឧ. Digital Tools / UnlockBox)៖", parse_mode="HTML")
+        return AT_CAT
+
+    async def at_cat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["new_tool"]["category"] = update.message.text.strip() or "General"
+        await update.message.reply_text("3/17៖ សូមវាយ <b>Description</b> (ឬចុច Skip)៖", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip", callback_data="br_adm:at_skip_desc")]]), parse_mode="HTML")
+        return AT_DESC
+
+    async def at_desc_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["new_tool"]["description"] = update.message.text.strip()
+        return await _at_ask_img(update, context)
+
+    async def at_desc_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["new_tool"]["description"] = ""
+        return await _at_ask_img(update, context)
+
+    async def _at_ask_img(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip Image", callback_data="br_adm:at_skip_img")]])
+        if update.callback_query:
+            await _edit_or_send(update, "4/17៖ សូមផ្ញើ <b>Product Image</b> (Optional) ឬ Skip៖", kb)
+        else:
+            await update.message.reply_text("4/17៖ សូមផ្ញើ <b>Product Image</b> (Optional) ឬ Skip៖", reply_markup=kb, parse_mode="HTML")
+        return AT_IMG
+
+    async def at_img_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["new_tool"]["image_file_id"] = update.message.photo[-1].file_id
+        return await _at_ask_buy_en(update, context)
+
+    async def at_img_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["new_tool"]["image_file_id"] = None
+        return await _at_ask_buy_en(update, context)
+
+    async def _at_ask_buy_en(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Yes (Enable Buy)", callback_data="br_adm:at_buy_yes", style="success"), InlineKeyboardButton("❌ No", callback_data="br_adm:at_buy_no", style="danger")]])
+        if update.callback_query:
+            await _edit_or_send(update, "5/17៖ <b>Enable Buy?</b>", kb)
+        else:
+            await update.message.reply_text("5/17៖ <b>Enable Buy?</b>", reply_markup=kb, parse_mode="HTML")
+        return AT_BUY_EN
+
+    async def at_buy_en(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        yes = update.callback_query.data.endswith("_yes")
+        context.user_data["new_tool"]["buy_enabled"] = yes
+        if yes:
+            await _edit_or_send(update, "6/17៖ សូមវាយ <b>Buy Price ($)</b> (ឧ. <code>10</code>)៖")
+            return AT_BUY_PRICE
+        context.user_data["new_tool"]["buy_price"] = 0.0
+        context.user_data["new_tool"]["buy_delivery_mode"] = "INSTANT"
+        return await _at_ask_rent_en(update, context)
+
+    async def at_buy_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        try:
+            val = float(update.message.text.strip().replace("$", ""))
+            if val <= 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("⚠️ សូមវាយតម្លៃត្រឹមត្រូវ (> 0)៖")
+            return AT_BUY_PRICE
+        context.user_data["new_tool"]["buy_price"] = val
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⚡ INSTANT", callback_data="br_adm:at_bmode:INSTANT", style="success"), InlineKeyboardButton("👨‍💻 MANUAL", callback_data="br_adm:at_bmode:MANUAL", style="primary")]])
+        await update.message.reply_text("7/17៖ ជ្រើសរើស <b>Buy Delivery Mode</b>៖", reply_markup=kb, parse_mode="HTML")
+        return AT_BUY_MODE
+
+    async def at_buy_mode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["new_tool"]["buy_delivery_mode"] = update.callback_query.data.rsplit(":", 1)[1]
+        return await _at_ask_rent_en(update, context)
+
+    async def _at_ask_rent_en(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Yes (Enable Rent)", callback_data="br_adm:at_rent_yes", style="success"), InlineKeyboardButton("❌ No", callback_data="br_adm:at_rent_no", style="danger")]])
+        await _edit_or_send(update, "8/17៖ <b>Enable Rent?</b>", kb)
+        return AT_RENT_EN
+
+    async def at_rent_en(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        yes = update.callback_query.data.endswith("_yes")
+        context.user_data["new_tool"]["rent_enabled"] = yes
+        if yes:
+            await _edit_or_send(update, "9/17៖ វាយ <b>Hourly Price ($)</b> (0 = បិទជម្រើសនេះ)៖")
+            return AT_RENT_H
+        for k in ("rent_hourly_price", "rent_daily_price", "rent_monthly_price", "rent_yearly_price"):
+            context.user_data["new_tool"][k] = 0.0
+        context.user_data["new_tool"]["rent_delivery_mode"] = "MANUAL"
+        return await _at_ask_link(update, context)
+
+    async def _parse_nonneg(update: Update, next_prompt: str, field: str, cur_state: int, next_state: int) -> int:
+        try:
+            v = float(update.message.text.strip().replace("$", ""))
+            if v < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("⚠️ សូមវាយលេខ >= 0៖")
+            return cur_state
+        update.effective_user  # keep
+        return -1  # handled inline below
+
+    async def at_rent_h(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        try:
+            v = float(update.message.text.strip().replace("$", ""))
+            if v < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("⚠️ សូមវាយលេខ >= 0៖")
+            return AT_RENT_H
+        context.user_data["new_tool"]["rent_hourly_price"] = v
+        await update.message.reply_text("10/17៖ វាយ <b>Daily Price ($)</b> (0 = បិទ)៖", parse_mode="HTML")
+        return AT_RENT_D
+
+    async def at_rent_d(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        try:
+            v = float(update.message.text.strip().replace("$", ""))
+            if v < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("⚠️ សូមវាយលេខ >= 0៖")
+            return AT_RENT_D
+        context.user_data["new_tool"]["rent_daily_price"] = v
+        await update.message.reply_text("11/17៖ វាយ <b>Monthly Price ($)</b> (0 = បិទ)៖", parse_mode="HTML")
+        return AT_RENT_M
+
+    async def at_rent_m(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        try:
+            v = float(update.message.text.strip().replace("$", ""))
+            if v < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("⚠️ សូមវាយលេខ >= 0៖")
+            return AT_RENT_M
+        context.user_data["new_tool"]["rent_monthly_price"] = v
+        await update.message.reply_text("12/17៖ វាយ <b>Yearly Price ($)</b> (0 = បិទ)៖", parse_mode="HTML")
+        return AT_RENT_Y
+
+    async def at_rent_y(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        try:
+            v = float(update.message.text.strip().replace("$", ""))
+            if v < 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("⚠️ សូមវាយលេខ >= 0៖")
+            return AT_RENT_Y
+        context.user_data["new_tool"]["rent_yearly_price"] = v
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⚡ INSTANT", callback_data="br_adm:at_rmode:INSTANT", style="success"), InlineKeyboardButton("👨‍💻 MANUAL", callback_data="br_adm:at_rmode:MANUAL", style="primary")]])
+        await update.message.reply_text("13/17៖ ជ្រើសរើស <b>Rent Delivery Mode</b>៖", reply_markup=kb, parse_mode="HTML")
+        return AT_RENT_MODE
+
+    async def at_rent_mode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["new_tool"]["rent_delivery_mode"] = update.callback_query.data.rsplit(":", 1)[1]
+        return await _at_ask_link(update, context)
+
+    async def _at_ask_link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await _edit_or_send(update, "14/17៖ សូមវាយ <b>Access / Download Link</b> (ឬ Skip)៖", InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip", callback_data="br_adm:at_skip_link")]]))
+        return AT_LINK
+
+    async def at_link_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["new_tool"]["access_link"] = update.message.text.strip()
+        return await _at_ask_file(update, context)
+
+    async def at_link_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["new_tool"]["access_link"] = ""
+        return await _at_ask_file(update, context)
+
+    async def _at_ask_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip File", callback_data="br_adm:at_skip_file")]])
+        if update.callback_query:
+            await _edit_or_send(update, "15/17៖ សូមផ្ញើ <b>Optional File</b> (Document) ឬ Skip៖", kb)
+        else:
+            await update.message.reply_text("15/17៖ សូមផ្ញើ <b>Optional File</b> (Document) ឬ Skip៖", reply_markup=kb, parse_mode="HTML")
+        return AT_FILE
+
+    async def at_file_doc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["new_tool"]["file_id"] = update.message.document.file_id
+        return await _at_ask_instr(update, context)
+
+    async def at_file_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["new_tool"]["file_id"] = None
+        return await _at_ask_instr(update, context)
+
+    async def _at_ask_instr(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip", callback_data="br_adm:at_skip_instr")]])
+        if update.callback_query:
+            await _edit_or_send(update, "16/17៖ សូមវាយ <b>Login Instructions</b> (ឬ Skip)៖", kb)
+        else:
+            await update.message.reply_text("16/17៖ សូមវាយ <b>Login Instructions</b> (ឬ Skip)៖", reply_markup=kb, parse_mode="HTML")
+        return AT_INSTR
+
+    async def at_instr_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["new_tool"]["login_instructions"] = update.message.text.strip()
+        return await _at_ask_avail(update, context)
+
+    async def at_instr_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["new_tool"]["login_instructions"] = ""
+        return await _at_ask_avail(update, context)
+
+    async def _at_ask_avail(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("✅ Available", callback_data="br_adm:at_avail:1", style="success"), InlineKeyboardButton("🔴 Unavailable", callback_data="br_adm:at_avail:0", style="danger")]])
+        if update.callback_query:
+            await _edit_or_send(update, "17/17៖ កំណត់ <b>Availability</b>៖", kb)
+        else:
+            await update.message.reply_text("17/17៖ កំណត់ <b>Availability</b>៖", reply_markup=kb, parse_mode="HTML")
+        return AT_AVAIL
+
+    async def at_finish(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        data = context.user_data.pop("new_tool", {})
+        data["is_available"] = update.callback_query.data.endswith(":1")
+        tid = brdb.create_tool(data)
+        await _edit_or_send(
+            update,
+            f"✅ <b>បានបង្កើត Tool ថ្មីរួចរាល់! (ID: {tid})</b>\n🛠️ {html.escape(data.get('name', ''))}",
+            InlineKeyboardMarkup([[InlineKeyboardButton("🛠️ View Tool", callback_data=f"br_adm:tool_view:{tid}", style="primary")], [InlineKeyboardButton("🔙 Admin Buy/Rent", callback_data="br_adm:menu")]]),
+        )
+        return ConversationHandler.END
+
+    # ---------------- EDIT TOOL / MANUAL DELIVERY / SEARCH ----------------
+    async def et_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        if not is_admin_fn(update.effective_user.id):
+            return ConversationHandler.END
+        await update.callback_query.answer()
+        _, _, tid_s, field = update.callback_query.data.split(":", 3)
+        context.user_data["et_tid"] = int(tid_s)
+        context.user_data["et_field"] = field
+        await _edit_or_send(update, f"✏️ សូមវាយតម្លៃថ្មីសម្រាប់ <b>{html.escape(field)}</b>៖")
+        return ET_VAL
+
+    async def et_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        tid = int(context.user_data.pop("et_tid", 0) or 0)
+        field = str(context.user_data.pop("et_field", ""))
+        raw = update.message.text.strip()
+        if field.endswith("_price"):
+            try:
+                val: object = float(raw.replace("$", ""))
+                if val < 0:
+                    raise ValueError
+            except ValueError:
+                await update.message.reply_text("⚠️ សូមវាយតម្លៃជាលេខ >= 0៖")
+                return ET_VAL
+        else:
+            val = raw
+        brdb.update_tool_field(tid, field, val)
+        await update.message.reply_text("✅ បានកែប្រែរួចរាល់!", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 View Tool", callback_data=f"br_adm:tool_view:{tid}")]]))
+        return ConversationHandler.END
+
+    async def md_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        if not is_admin_fn(update.effective_user.id):
+            return ConversationHandler.END
+        oid = int(update.callback_query.data.rsplit(":", 1)[1])
+        o = brdb.get_br_order(oid)
+        if not o or o["status"] == "COMPLETED":
+            await update.callback_query.answer("⚠️ Order នេះ Complete រួចហើយ!", show_alert=True)
+            return ConversationHandler.END
+        await update.callback_query.answer()
+        context.user_data["md_oid"] = oid
+        context.user_data["md_type"] = o["order_type"]
+        await _edit_or_send(update, f"📦 <b>Complete & Send (Order #{o['order_code']})</b>\n\n1/4៖ សូមវាយ <b>Access Link</b> (ឬ Skip)៖", InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip", callback_data="br_adm:md_skip_link")]]))
+        return MD_LINK
+
+    async def md_link_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["md_link"] = update.message.text.strip()
+        return await _md_ask_file(update, context)
+
+    async def md_link_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["md_link"] = ""
+        return await _md_ask_file(update, context)
+
+    async def _md_ask_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip File", callback_data="br_adm:md_skip_file")]])
+        if update.callback_query:
+            await _edit_or_send(update, "2/4៖ សូមផ្ញើ <b>File</b> (Document) ឬ Skip៖", kb)
+        else:
+            await update.message.reply_text("2/4៖ សូមផ្ញើ <b>File</b> (Document) ឬ Skip៖", reply_markup=kb, parse_mode="HTML")
+        return MD_FILE
+
+    async def md_file_doc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["md_file"] = update.message.document.file_id
+        return await _md_ask_instr(update, context)
+
+    async def md_file_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["md_file"] = None
+        return await _md_ask_instr(update, context)
+
+    async def _md_ask_instr(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip", callback_data="br_adm:md_skip_instr")]])
+        if update.callback_query:
+            await _edit_or_send(update, "3/4៖ សូមវាយ <b>Login Instructions / ព័ត៌មានប្រើប្រាស់</b> (ឬ Skip)៖", kb)
+        else:
+            await update.message.reply_text("3/4៖ សូមវាយ <b>Login Instructions / ព័ត៌មានប្រើប្រាស់</b> (ឬ Skip)៖", reply_markup=kb, parse_mode="HTML")
+        return MD_INSTR
+
+    async def md_instr_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["md_instr"] = update.message.text.strip()
+        return await _md_ask_act(update, context)
+
+    async def md_instr_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["md_instr"] = ""
+        return await _md_ask_act(update, context)
+
+    async def _md_ask_act(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        if context.user_data.get("md_type") == "RENT":
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip", callback_data="br_adm:md_skip_act")]])
+            if update.callback_query:
+                await _edit_or_send(update, "4/4៖ សូមវាយ <b>Rental Activation / Start & Agreed Duration</b> (ឧ. <code>ចាប់ផ្តើម 2026-12-23 ដល់ 2026-12-24</code>)៖", kb)
+            else:
+                await update.message.reply_text("4/4៖ សូមវាយ <b>Rental Activation / Start & Agreed Duration</b>៖", reply_markup=kb, parse_mode="HTML")
+            return MD_ACT
+        return await _md_finish(update, context, "")
+
+    async def md_act_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        return await _md_finish(update, context, update.message.text.strip())
+
+    async def md_act_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        return await _md_finish(update, context, "")
+
+    async def _md_finish(update: Update, context: ContextTypes.DEFAULT_TYPE, act_info: str) -> int:
+        oid = int(context.user_data.pop("md_oid", 0) or 0)
+        link = str(context.user_data.pop("md_link", "") or "")
+        fid = context.user_data.pop("md_file", None)
+        instr = str(context.user_data.pop("md_instr", "") or "")
+        o = brdb.get_br_order(oid)
+        if not o or o["status"] == "COMPLETED":
+            return ConversationHandler.END
+        ok, err = await _deliver_order_to_customer(
+            context.bot, o, link, fid, instr, rental_activation_info=act_info, delivered_by=update.effective_user.id
+        )
+        msg = f"✅ <b>COMPLETED & SENT (#{o['order_code']})</b>" if ok else f"⚠️ <b>DELIVERY_FAILED</b>: <code>{html.escape(err)}</code>"
+        await _edit_or_send(update, msg, InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{oid}")]]))
+        return ConversationHandler.END
+
+    async def so_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        if not is_admin_fn(update.effective_user.id):
+            return ConversationHandler.END
+        await update.callback_query.answer()
+        await _edit_or_send(update, "🔍 សូមវាយ <b>Order Code, Order ID, User ID, ឬ Tool Name</b>៖")
+        return SO_QUERY
+
+    async def so_run(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        res = brdb.search_br_orders(update.message.text.strip(), limit=15)
+        rows = [[InlineKeyboardButton(f"{STATUS_BADGES.get(o['status'], o['status'])} • #{o['order_code']} • {o['tool_name'][:18]}", callback_data=f"br_adm:ord_view:{o['id']}")] for o in res]
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu")])
+        await update.message.reply_text(f"🔍 លទ្ធផលស្វែងរក ({len(res)})៖", reply_markup=InlineKeyboardMarkup(rows))
+        return ConversationHandler.END
+
+    async def st_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        if not is_admin_fn(update.effective_user.id):
+            return ConversationHandler.END
+        await update.callback_query.answer()
+        await _edit_or_send(update, "🔎 សូមវាយ <b>ឈ្មោះ ឬ Category របស់ Tool</b>៖")
+        return ST_QUERY
+
+    async def st_run(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        res = brdb.list_tools(search=update.message.text.strip())
+        rows = [[InlineKeyboardButton(f"{'🟢' if t['is_available'] else '🔴'} {t['name']}", callback_data=f"br_adm:tool_view:{t['id']}")] for t in res[:15]]
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu")])
+        await update.message.reply_text(f"🔎 Tool ដែលរកឃើញ ({len(res)})៖", reply_markup=InlineKeyboardMarkup(rows))
+        return ConversationHandler.END
+
+    # ---------------- ROUTER ----------------
+    async def br_callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        q = update.callback_query
+        data = q.data or ""
+        uid = update.effective_user.id
+
+        if data.startswith("br_adm:") and not is_admin_fn(uid):
+            await q.answer("⛔ Admin Only!", show_alert=True)
+            return
+
+        if data == "br:menu":
+            await q.answer()
+            await show_customer_menu(update, context)
+        elif data.startswith("br:buy_list:"):
+            await q.answer()
+            await show_tool_list(update, context, "BUY", int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br:rent_list:"):
+            await q.answer()
+            await show_tool_list(update, context, "RENT", int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br:buy_view:"):
+            await q.answer()
+            await show_buy_detail(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br:buy_confirm:"):
+            await execute_buy(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br:rent_view:"):
+            await q.answer()
+            await show_rent_detail(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br:rent_pick:"):
+            await q.answer()
+            _, _, tid_s, dur = data.split(":", 3)
+            await show_rent_confirm(update, context, int(tid_s), dur)
+        elif data.startswith("br:rent_confirm:"):
+            _, _, tid_s, dur = data.split(":", 3)
+            await execute_rent(update, context, int(tid_s), dur)
+        elif data.startswith("br:my_orders:"):
+            await q.answer()
+            await show_my_orders(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br:ord_view:"):
+            await q.answer()
+            await show_my_order_detail(update, context, int(data.rsplit(":", 1)[1]))
+        elif data == "br_adm:menu":
+            await q.answer()
+            await show_admin_menu(update, context)
+        elif data.startswith("br_adm:tools:"):
+            await q.answer()
+            _, _, kind, pg = data.split(":", 3)
+            await show_admin_tools_list(update, context, kind, int(pg))
+        elif data.startswith("br_adm:tool_view:"):
+            await q.answer()
+            await show_admin_tool_detail(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br_adm:toggle_mode:"):
+            _, _, tid_s, kind = data.split(":", 3)
+            tid = int(tid_s)
+            t = brdb.get_tool(tid)
+            if t:
+                field = "buy_delivery_mode" if kind == "buy" else "rent_delivery_mode"
+                nxt = "MANUAL" if t[field] == "INSTANT" else "INSTANT"
+                brdb.update_tool_field(tid, field, nxt)
+                await q.answer(f"✅ {field} -> {nxt}")
+                await show_admin_tool_detail(update, context, tid)
+        elif data.startswith("br_adm:toggle_avail:"):
+            tid = int(data.rsplit(":", 1)[1])
+            t = brdb.get_tool(tid)
+            if t:
+                brdb.update_tool_field(tid, "is_available", 0 if t["is_available"] else 1)
+                await q.answer("✅ Updated Availability")
+                await show_admin_tool_detail(update, context, tid)
+        elif data.startswith("br_adm:toggle_en:"):
+            _, _, tid_s, field = data.split(":", 3)
+            tid = int(tid_s)
+            t = brdb.get_tool(tid)
+            if t:
+                brdb.update_tool_field(tid, field, 0 if t[field] else 1)
+                await q.answer("✅ Updated!")
+                await show_admin_tool_detail(update, context, tid)
+        elif data.startswith("br_adm:del_ask:"):
+            await q.answer()
+            tid = int(data.rsplit(":", 1)[1])
+            await _edit_or_send(update, f"⚠️ បញ្ជាក់លុប Tool ID {tid}? (ប្រវត្តិ Order ចាស់ៗនៅរក្សាទុកដដែល)", InlineKeyboardMarkup([[InlineKeyboardButton("🗑️ Confirm Delete", callback_data=f"br_adm:del_ok:{tid}", style="danger"), InlineKeyboardButton("🔙 Cancel", callback_data=f"br_adm:tool_view:{tid}")]]))
+        elif data.startswith("br_adm:del_ok:"):
+            tid = int(data.rsplit(":", 1)[1])
+            brdb.soft_delete_tool(tid)
+            await q.answer("🗑️ Deleted Tool!", show_alert=True)
+            await show_admin_menu(update, context)
+        elif data.startswith("br_adm:ords:"):
+            await q.answer()
+            _, _, st, pg = data.split(":", 3)
+            await show_admin_orders_list(update, context, st, int(pg))
+        elif data.startswith("br_adm:ord_view:"):
+            await q.answer()
+            await show_admin_order_detail(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br_adm:mark_proc:"):
+            oid = int(data.rsplit(":", 1)[1])
+            brdb.update_br_order_status(oid, "PROCESSING", changed_by=uid, note="Admin started processing")
+            await q.answer("⚙️ Marked PROCESSING")
+            await show_admin_order_detail(update, context, oid)
+        elif data.startswith("br_adm:cancel_ord:"):
+            oid = int(data.rsplit(":", 1)[1])
+            brdb.update_br_order_status(oid, "CANCELLED", changed_by=uid, note="Cancelled by Admin")
+            await q.answer("❌ Marked CANCELLED")
+            await show_admin_order_detail(update, context, oid)
+        elif data.startswith("br_adm:ord_hist:"):
+            await q.answer()
+            oid = int(data.rsplit(":", 1)[1])
+            hist = brdb.get_br_order_history(oid)
+            lines = [f"📜 <b>Order #{oid} History</b>\n"] + [
+                f"• <code>{h['created_at']}</code>: {h['old_status'] or 'NEW'} → <b>{h['new_status']}</b> ({html.escape(h['note'])})"
+                for h in hist
+            ]
+            await _edit_or_send(update, "\n".join(lines), InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"br_adm:ord_view:{oid}")]]))
+        elif data.startswith("br_adm:retry:"):
+            oid = int(data.rsplit(":", 1)[1])
+            o = brdb.get_br_order(oid)
+            d = brdb.get_br_order_delivery(oid)
+            t = brdb.get_tool(int(o["tool_id"]), include_deleted=True) if o else None
+            if not o or o["status"] == "COMPLETED":
+                await q.answer("✅ Order already completed!", show_alert=True)
+                return
+            link = (d.get("access_link") if d else "") or (t.get("access_link") if t else "")
+            fid = (d.get("file_id") if d else None) or (t.get("file_id") if t else None)
+            instr = (d.get("login_instructions") if d else "") or (t.get("login_instructions") if t else "")
+            act = d.get("rental_activation_info", "") if d else ""
+            ok, err = await _deliver_order_to_customer(context.bot, o, link, fid, instr, act, delivered_by=uid)
+            await q.answer("✅ Retry Succeeded!" if ok else f"⚠️ Failed: {err}", show_alert=True)
+            await show_admin_order_detail(update, context, oid)
+
+    # Register conversations BEFORE the generic br:/br_adm: callback router
+    app.add_handler(
+        ConversationHandler(
+            entry_points=[CallbackQueryHandler(at_start, pattern="^br_adm:add_tool$")],
+            states={
+                AT_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, at_name)],
+                AT_CAT: [MessageHandler(filters.TEXT & ~filters.COMMAND, at_cat)],
+                AT_DESC: [CallbackQueryHandler(at_desc_skip, pattern="^br_adm:at_skip_desc$"), MessageHandler(filters.TEXT & ~filters.COMMAND, at_desc_txt)],
+                AT_IMG: [CallbackQueryHandler(at_img_skip, pattern="^br_adm:at_skip_img$"), MessageHandler(filters.PHOTO, at_img_photo)],
+                AT_BUY_EN: [CallbackQueryHandler(at_buy_en, pattern="^br_adm:at_buy_(yes|no)$")],
+                AT_BUY_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, at_buy_price)],
+                AT_BUY_MODE: [CallbackQueryHandler(at_buy_mode, pattern="^br_adm:at_bmode:(INSTANT|MANUAL)$")],
+                AT_RENT_EN: [CallbackQueryHandler(at_rent_en, pattern="^br_adm:at_rent_(yes|no)$")],
+                AT_RENT_H: [MessageHandler(filters.TEXT & ~filters.COMMAND, at_rent_h)],
+                AT_RENT_D: [MessageHandler(filters.TEXT & ~filters.COMMAND, at_rent_d)],
+                AT_RENT_M: [MessageHandler(filters.TEXT & ~filters.COMMAND, at_rent_m)],
+                AT_RENT_Y: [MessageHandler(filters.TEXT & ~filters.COMMAND, at_rent_y)],
+                AT_RENT_MODE: [CallbackQueryHandler(at_rent_mode, pattern="^br_adm:at_rmode:(INSTANT|MANUAL)$")],
+                AT_LINK: [CallbackQueryHandler(at_link_skip, pattern="^br_adm:at_skip_link$"), MessageHandler(filters.TEXT & ~filters.COMMAND, at_link_txt)],
+                AT_FILE: [CallbackQueryHandler(at_file_skip, pattern="^br_adm:at_skip_file$"), MessageHandler(filters.Document.ALL, at_file_doc)],
+                AT_INSTR: [CallbackQueryHandler(at_instr_skip, pattern="^br_adm:at_skip_instr$"), MessageHandler(filters.TEXT & ~filters.COMMAND, at_instr_txt)],
+                AT_AVAIL: [CallbackQueryHandler(at_finish, pattern="^br_adm:at_avail:[01]$")],
+            },
+            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            allow_reentry=True,
+        )
+    )
+    app.add_handler(
+        ConversationHandler(
+            entry_points=[CallbackQueryHandler(et_start, pattern="^br_adm:ef:\\d+:")],
+            states={ET_VAL: [MessageHandler(filters.TEXT & ~filters.COMMAND, et_save)]},
+            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            allow_reentry=True,
+        )
+    )
+    app.add_handler(
+        ConversationHandler(
+            entry_points=[CallbackQueryHandler(md_start, pattern="^br_adm:complete:\\d+$")],
+            states={
+                MD_LINK: [CallbackQueryHandler(md_link_skip, pattern="^br_adm:md_skip_link$"), MessageHandler(filters.TEXT & ~filters.COMMAND, md_link_txt)],
+                MD_FILE: [CallbackQueryHandler(md_file_skip, pattern="^br_adm:md_skip_file$"), MessageHandler(filters.Document.ALL, md_file_doc)],
+                MD_INSTR: [CallbackQueryHandler(md_instr_skip, pattern="^br_adm:md_skip_instr$"), MessageHandler(filters.TEXT & ~filters.COMMAND, md_instr_txt)],
+                MD_ACT: [CallbackQueryHandler(md_act_skip, pattern="^br_adm:md_skip_act$"), MessageHandler(filters.TEXT & ~filters.COMMAND, md_act_txt)],
+            },
+            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            allow_reentry=True,
+        )
+    )
+    app.add_handler(
+        ConversationHandler(
+            entry_points=[CallbackQueryHandler(so_start, pattern="^br_adm:search_ord$")],
+            states={SO_QUERY: [MessageHandler(filters.TEXT & ~filters.COMMAND, so_run)]},
+            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            allow_reentry=True,
+        )
+    )
+    app.add_handler(
+        ConversationHandler(
+            entry_points=[CallbackQueryHandler(st_start, pattern="^br_adm:search_tool$")],
+            states={ST_QUERY: [MessageHandler(filters.TEXT & ~filters.COMMAND, st_run)]},
+            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            allow_reentry=True,
+        )
+    )
+    app.add_handler(CallbackQueryHandler(br_callback_router, pattern="^(br:|br_adm:)"))

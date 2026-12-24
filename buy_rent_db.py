@@ -1,0 +1,527 @@
+"""Database layer for HomeUnlock Store Buy & Rent Tool System.
+
+Uses db.get_conn() so it shares the exact SQLite / PostgreSQL connection
+without modifying any existing User, Credit, Payment, Bakong, or Refund tables.
+"""
+from __future__ import annotations
+
+import time
+from datetime import datetime
+from typing import Any
+
+import db
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def init_br_db() -> None:
+    """Create Buy & Rent tables if they do not exist."""
+    with db.get_conn() as conn:
+        is_pg = getattr(conn, "is_postgres", False)
+        if is_pg:
+            stmts = [
+                """
+                CREATE TABLE IF NOT EXISTS tools (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'General',
+                    description TEXT NOT NULL DEFAULT '',
+                    image_file_id TEXT,
+                    buy_enabled INTEGER NOT NULL DEFAULT 0,
+                    buy_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    buy_delivery_mode TEXT NOT NULL DEFAULT 'INSTANT',
+                    rent_enabled INTEGER NOT NULL DEFAULT 0,
+                    rent_hourly_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    rent_daily_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    rent_monthly_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    rent_yearly_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    rent_delivery_mode TEXT NOT NULL DEFAULT 'MANUAL',
+                    access_link TEXT NOT NULL DEFAULT '',
+                    file_id TEXT,
+                    login_instructions TEXT NOT NULL DEFAULT '',
+                    is_available INTEGER NOT NULL DEFAULT 1,
+                    is_deleted INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS br_orders (
+                    id SERIAL PRIMARY KEY,
+                    order_code TEXT NOT NULL UNIQUE,
+                    user_id BIGINT NOT NULL,
+                    username TEXT,
+                    customer_name TEXT,
+                    tool_id INTEGER NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    order_type TEXT NOT NULL,
+                    rental_duration TEXT NOT NULL DEFAULT '',
+                    amount_paid DOUBLE PRECISION NOT NULL,
+                    delivery_mode TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    payment_tx_ref TEXT UNIQUE,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS order_delivery (
+                    id SERIAL PRIMARY KEY,
+                    order_id INTEGER NOT NULL UNIQUE,
+                    access_link TEXT NOT NULL DEFAULT '',
+                    file_id TEXT,
+                    login_instructions TEXT NOT NULL DEFAULT '',
+                    rental_activation_info TEXT NOT NULL DEFAULT '',
+                    delivered_at TEXT,
+                    delivered_by BIGINT,
+                    error_message TEXT
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS order_status_history (
+                    id SERIAL PRIMARY KEY,
+                    order_id INTEGER NOT NULL,
+                    old_status TEXT,
+                    new_status TEXT NOT NULL,
+                    changed_by BIGINT,
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                )
+                """,
+            ]
+            for sql in stmts:
+                conn.execute(sql)
+        else:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS tools (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'General',
+                    description TEXT NOT NULL DEFAULT '',
+                    image_file_id TEXT,
+                    buy_enabled INTEGER NOT NULL DEFAULT 0,
+                    buy_price REAL NOT NULL DEFAULT 0,
+                    buy_delivery_mode TEXT NOT NULL DEFAULT 'INSTANT',
+                    rent_enabled INTEGER NOT NULL DEFAULT 0,
+                    rent_hourly_price REAL NOT NULL DEFAULT 0,
+                    rent_daily_price REAL NOT NULL DEFAULT 0,
+                    rent_monthly_price REAL NOT NULL DEFAULT 0,
+                    rent_yearly_price REAL NOT NULL DEFAULT 0,
+                    rent_delivery_mode TEXT NOT NULL DEFAULT 'MANUAL',
+                    access_link TEXT NOT NULL DEFAULT '',
+                    file_id TEXT,
+                    login_instructions TEXT NOT NULL DEFAULT '',
+                    is_available INTEGER NOT NULL DEFAULT 1,
+                    is_deleted INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS br_orders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_code TEXT NOT NULL UNIQUE,
+                    user_id INTEGER NOT NULL,
+                    username TEXT,
+                    customer_name TEXT,
+                    tool_id INTEGER NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    order_type TEXT NOT NULL,
+                    rental_duration TEXT NOT NULL DEFAULT '',
+                    amount_paid REAL NOT NULL,
+                    delivery_mode TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    payment_tx_ref TEXT UNIQUE,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS order_delivery (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_id INTEGER NOT NULL UNIQUE,
+                    access_link TEXT NOT NULL DEFAULT '',
+                    file_id TEXT,
+                    login_instructions TEXT NOT NULL DEFAULT '',
+                    rental_activation_info TEXT NOT NULL DEFAULT '',
+                    delivered_at TEXT,
+                    delivered_by INTEGER,
+                    error_message TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS order_status_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_id INTEGER NOT NULL,
+                    old_status TEXT,
+                    new_status TEXT NOT NULL,
+                    changed_by INTEGER,
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+
+
+def create_tool(data: dict[str, Any]) -> int:
+    now = _now()
+    params = (
+        str(data["name"]).strip(),
+        str(data.get("category") or "General").strip(),
+        str(data.get("description") or "").strip(),
+        data.get("image_file_id"),
+        1 if data.get("buy_enabled") else 0,
+        round(float(data.get("buy_price") or 0), 2),
+        str(data.get("buy_delivery_mode") or "INSTANT").upper(),
+        1 if data.get("rent_enabled") else 0,
+        round(float(data.get("rent_hourly_price") or 0), 2),
+        round(float(data.get("rent_daily_price") or 0), 2),
+        round(float(data.get("rent_monthly_price") or 0), 2),
+        round(float(data.get("rent_yearly_price") or 0), 2),
+        str(data.get("rent_delivery_mode") or "MANUAL").upper(),
+        str(data.get("access_link") or "").strip(),
+        data.get("file_id"),
+        str(data.get("login_instructions") or "").strip(),
+        1 if data.get("is_available", True) else 0,
+        now,
+        now,
+    )
+    with db.get_conn() as conn:
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO tools (
+                    name, category, description, image_file_id,
+                    buy_enabled, buy_price, buy_delivery_mode,
+                    rent_enabled, rent_hourly_price, rent_daily_price,
+                    rent_monthly_price, rent_yearly_price, rent_delivery_mode,
+                    access_link, file_id, login_instructions, is_available,
+                    is_deleted, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                RETURNING id
+                """,
+                params,
+            )
+            return int(cur.fetchone()[0])
+        cur = conn.execute(
+            """
+            INSERT INTO tools (
+                name, category, description, image_file_id,
+                buy_enabled, buy_price, buy_delivery_mode,
+                rent_enabled, rent_hourly_price, rent_daily_price,
+                rent_monthly_price, rent_yearly_price, rent_delivery_mode,
+                access_link, file_id, login_instructions, is_available,
+                is_deleted, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+            """,
+            params,
+        )
+        return int(cur.lastrowid)
+
+
+def get_tool(tool_id: int, include_deleted: bool = False) -> dict[str, Any] | None:
+    with db.get_conn() as conn:
+        sql = "SELECT * FROM tools WHERE id = ?"
+        if not include_deleted:
+            sql += " AND is_deleted = 0"
+        row = conn.execute(sql, (tool_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def list_tools(
+    buy_only: bool = False,
+    rent_only: bool = False,
+    available_only: bool = False,
+    search: str = "",
+) -> list[dict[str, Any]]:
+    clauses = ["is_deleted = 0"]
+    args: list[Any] = []
+    if buy_only:
+        clauses.append("buy_enabled = 1")
+    if rent_only:
+        clauses.append("rent_enabled = 1")
+    if available_only:
+        clauses.append("is_available = 1")
+    if search.strip():
+        q = f"%{search.strip().lower()}%"
+        clauses.append("(LOWER(name) LIKE ? OR LOWER(category) LIKE ?)")
+        args.extend([q, q])
+    sql = f"SELECT * FROM tools WHERE {' AND '.join(clauses)} ORDER BY id DESC"
+    with db.get_conn() as conn:
+        return [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]
+
+
+_ALLOWED_TOOL_FIELDS = {
+    "name",
+    "category",
+    "description",
+    "image_file_id",
+    "buy_enabled",
+    "buy_price",
+    "buy_delivery_mode",
+    "rent_enabled",
+    "rent_hourly_price",
+    "rent_daily_price",
+    "rent_monthly_price",
+    "rent_yearly_price",
+    "rent_delivery_mode",
+    "access_link",
+    "file_id",
+    "login_instructions",
+    "is_available",
+}
+
+
+def update_tool_field(tool_id: int, field: str, value: Any) -> bool:
+    if field not in _ALLOWED_TOOL_FIELDS:
+        raise ValueError(f"Unsupported tool field: {field}")
+    with db.get_conn() as conn:
+        cur = conn.execute(
+            f"UPDATE tools SET {field} = ?, updated_at = ? WHERE id = ? AND is_deleted = 0",
+            (value, _now(), tool_id),
+        )
+        return getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) > 0
+
+
+def soft_delete_tool(tool_id: int) -> bool:
+    """Safely archive a tool so historical orders remain intact."""
+    with db.get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE tools SET is_deleted = 1, is_available = 0, updated_at = ? WHERE id = ?",
+            (_now(), tool_id),
+        )
+        return getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) > 0
+
+
+def create_br_order(
+    user_id: int,
+    username: str | None,
+    customer_name: str,
+    tool_id: int,
+    tool_name: str,
+    order_type: str,
+    rental_duration: str,
+    amount_paid: float,
+    delivery_mode: str,
+    payment_tx_ref: str,
+    initial_status: str = "PENDING",
+) -> dict[str, Any]:
+    now = _now()
+    code = f"HU{int(time.time() * 1000) % 100000000}"
+    with db.get_conn() as conn:
+        existing = conn.execute(
+            "SELECT * FROM br_orders WHERE payment_tx_ref = ?", (payment_tx_ref,)
+        ).fetchone()
+        if existing:
+            return dict(existing)
+
+        params = (
+            code,
+            int(user_id),
+            username,
+            customer_name,
+            int(tool_id),
+            tool_name,
+            order_type.upper(),
+            rental_duration.upper(),
+            round(float(amount_paid), 2),
+            delivery_mode.upper(),
+            initial_status.upper(),
+            payment_tx_ref,
+            now,
+            now,
+        )
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO br_orders (
+                    order_code, user_id, username, customer_name,
+                    tool_id, tool_name, order_type, rental_duration,
+                    amount_paid, delivery_mode, status, payment_tx_ref,
+                    created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING id
+                """,
+                params,
+            )
+            oid = int(cur.fetchone()[0])
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO br_orders (
+                    order_code, user_id, username, customer_name,
+                    tool_id, tool_name, order_type, rental_duration,
+                    amount_paid, delivery_mode, status, payment_tx_ref,
+                    created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                params,
+            )
+            oid = int(cur.lastrowid)
+
+        conn.execute(
+            """
+            INSERT INTO order_status_history (order_id, old_status, new_status, changed_by, note, created_at)
+            VALUES (?, NULL, ?, ?, ?, ?)
+            """,
+            (oid, initial_status.upper(), int(user_id), f"Order created ({order_type})", now),
+        )
+        row = conn.execute("SELECT * FROM br_orders WHERE id = ?", (oid,)).fetchone()
+        return dict(row)
+
+
+def update_br_order_status(
+    order_id: int, new_status: str, changed_by: int | None = None, note: str = ""
+) -> bool:
+    now = _now()
+    st = new_status.upper()
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT status FROM br_orders WHERE id = ?", (order_id,)).fetchone()
+        if not row:
+            return False
+        old_st = row["status"]
+        conn.execute(
+            "UPDATE br_orders SET status = ?, updated_at = ? WHERE id = ?",
+            (st, now, order_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO order_status_history (order_id, old_status, new_status, changed_by, note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (order_id, old_st, st, changed_by, note, now),
+        )
+        return True
+
+
+def save_order_delivery(
+    order_id: int,
+    access_link: str = "",
+    file_id: str | None = None,
+    login_instructions: str = "",
+    rental_activation_info: str = "",
+    delivered_by: int | None = None,
+    error_message: str | None = None,
+) -> None:
+    now = _now() if not error_message else None
+    with db.get_conn() as conn:
+        existing = conn.execute(
+            "SELECT id FROM order_delivery WHERE order_id = ?", (order_id,)
+        ).fetchone()
+        if existing:
+            conn.execute(
+                """
+                UPDATE order_delivery
+                SET access_link = ?, file_id = ?, login_instructions = ?,
+                    rental_activation_info = ?, delivered_at = ?, delivered_by = ?, error_message = ?
+                WHERE order_id = ?
+                """,
+                (
+                    access_link,
+                    file_id,
+                    login_instructions,
+                    rental_activation_info,
+                    now,
+                    delivered_by,
+                    error_message,
+                    order_id,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO order_delivery (
+                    order_id, access_link, file_id, login_instructions,
+                    rental_activation_info, delivered_at, delivered_by, error_message
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    order_id,
+                    access_link,
+                    file_id,
+                    login_instructions,
+                    rental_activation_info,
+                    now,
+                    delivered_by,
+                    error_message,
+                ),
+            )
+
+
+def get_br_order(order_id: int) -> dict[str, Any] | None:
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT * FROM br_orders WHERE id = ?", (order_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_br_order_delivery(order_id: int) -> dict[str, Any] | None:
+    with db.get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM order_delivery WHERE order_id = ?", (order_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_br_order_history(order_id: int) -> list[dict[str, Any]]:
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM order_status_history WHERE order_id = ? ORDER BY id ASC",
+            (order_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_user_br_orders(user_id: int, limit: int = 20) -> list[dict[str, Any]]:
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM br_orders WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (int(user_id), limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def list_br_orders(status: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+    with db.get_conn() as conn:
+        if status:
+            rows = conn.execute(
+                "SELECT * FROM br_orders WHERE status = ? ORDER BY id DESC LIMIT ?",
+                (status.upper(), limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM br_orders ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def search_br_orders(query: str, limit: int = 20) -> list[dict[str, Any]]:
+    q = query.strip()
+    if not q:
+        return []
+    like = f"%{q.lower()}%"
+    with db.get_conn() as conn:
+        if q.isdigit():
+            rows = conn.execute(
+                """
+                SELECT * FROM br_orders
+                WHERE id = ? OR user_id = ? OR LOWER(order_code) LIKE ? OR LOWER(tool_name) LIKE ?
+                ORDER BY id DESC LIMIT ?
+                """,
+                (int(q), int(q), like, like, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM br_orders
+                WHERE LOWER(order_code) LIKE ? OR LOWER(tool_name) LIKE ? OR LOWER(COALESCE(customer_name, '')) LIKE ?
+                ORDER BY id DESC LIMIT ?
+                """,
+                (like, like, like, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]

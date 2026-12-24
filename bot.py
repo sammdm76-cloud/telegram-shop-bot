@@ -221,7 +221,7 @@ async def send_security_alert(
 
 
 def _is_admin_action(update: Update) -> bool:
-    if update.callback_query and (update.callback_query.data or "").startswith("admin:"):
+    if update.callback_query and (update.callback_query.data or "").startswith(("admin:", "br_adm:")):
         return True
     if update.message and update.message.text:
         txt = update.message.text.strip().lower()
@@ -824,7 +824,7 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
         [
             [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
         [
-            InlineKeyboardButton("🛠️ លក់ / ជួល Tool & Box", callback_data="tools:list", style="primary"),
+            InlineKeyboardButton("🛒 Buy & ⏳ Rent Tool", callback_data="br:menu", style="primary"),
         ],
         [
             InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free+Paid)", callback_data="free:list", style="primary"),
@@ -3779,7 +3779,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             [InlineKeyboardButton("🛟 គ្រប់គ្រង Refund Requests", callback_data="admin:refunds", style="primary")],
             [InlineKeyboardButton("📂 គ្រប់គ្រងឯកសារ & Link", callback_data="admin:free_menu", style="success")],
             [
-                InlineKeyboardButton("🛠️ គ្រប់គ្រងលក់ / ជួល Tool & Box", callback_data="admin:tools_menu", style="primary"),
+                InlineKeyboardButton("🛠️ Buy & Rent Tools (Admin)", callback_data="br_adm:menu", style="primary"),
                 InlineKeyboardButton("🔑 គ្រប់គ្រង Reseller API", callback_data="admin:resellers", style="primary"),
             ],
             [InlineKeyboardButton("🌐 នាំចូលទំនិញ CamStore KH", callback_data="admin:camstore_menu", style="success")],
@@ -8163,7 +8163,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|support:|admin:menu|admin:list_prod|admin:orders|admin:stock_bc:|admin:refunds|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|support:|br:|br_adm:|admin:menu|admin:list_prod|admin:orders|admin:stock_bc:|admin:refunds|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
         ),
     ]
 
@@ -8480,7 +8480,6 @@ def main() -> None:
     app.add_handler(broadcast_conv)
     app.add_handler(ar_conv)
     app.add_handler(credit_conv)
-    app.add_handler(tools_conv)
     app.add_handler(reseller_conv)
     app.add_handler(edit_stock_conv)
     refund_conv = ConversationHandler(
@@ -8512,7 +8511,8 @@ def main() -> None:
         fallbacks=common_fallbacks,
         allow_reentry=True,
     )
-    app.add_handler(rent_complete_conv)
+    import buy_rent_module
+    buy_rent_module.register_buy_rent_handlers(app, is_admin, list(ADMIN_IDS), CURRENCY)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
     app.add_handler(CallbackQueryHandler(credit_check_khqr_cb, pattern="^credit:check_khqr:"))
