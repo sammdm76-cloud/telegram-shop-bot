@@ -271,7 +271,7 @@
       background: rgba(255, 255, 255, 0.86);
       backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
       border-top: 1px solid rgba(148, 163, 184, 0.24);
-      display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 4px 8px;
+      display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 2px 8px;
       box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.05);
     }
     .tab-btn {
@@ -369,6 +369,17 @@
     <div class="grid" id="prodGrid"></div>
   </div>
 
+  <div id="view-buytools" style="display:none;">
+    <div class="list" style="padding-bottom:0;">
+      <div class="sub-head">
+        <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
+        <div class="sub-title">🛒 Buy Tool</div>
+      </div>
+      <input class="search-input" id="buyToolSearchBox" placeholder="🔍 ស្វែងរក Buy Tool..." oninput="renderBuyTools()" style="margin-top:8px;" />
+    </div>
+    <div class="grid" id="buyToolsGrid"></div>
+  </div>
+
   <div id="view-tools" style="display:none;">
     <div class="list" style="padding-bottom:0;">
       <div class="sub-head">
@@ -420,8 +431,9 @@
   </div>
 
   <div class="tabbar">
-    <button class="tab-btn active" id="tab-shop" onclick="switchTab('shop')"><span class="tab-icon">🛍️</span>Buy Tool</button>
-    <button class="tab-btn" id="tab-tools" onclick="switchTab('tools')"><span class="tab-icon">🛠️</span>Rent Tool</button>
+    <button class="tab-btn active" id="tab-shop" onclick="switchTab('shop')"><span class="tab-icon">⚡</span>All</button>
+    <button class="tab-btn" id="tab-buytools" onclick="switchTab('buytools')"><span class="tab-icon">🛒</span>Buy Tool</button>
+    <button class="tab-btn" id="tab-tools" onclick="switchTab('tools')"><span class="tab-icon">⏳</span>Rent Tool</button>
     <button class="tab-btn" id="tab-topup" onclick="switchTab('topup')"><span class="tab-icon">💰</span>Deposit</button>
     <button class="tab-btn" id="tab-orders" onclick="switchTab('orders')"><span class="tab-icon">📦</span>Orders</button>
   </div>
@@ -469,7 +481,8 @@
         <span style="font-weight:700;color:var(--gold-text);" id="tCreditInfo">Credit៖ $0</span>
       </div>
       <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="tDesc"></div>
-      <div class="qty-row">
+      <div id="tDurRow" class="qty-row" style="margin-bottom:8px;"></div>
+      <div class="qty-row" style="display:none;">
         <button class="qty-btn" onclick="setToolQty(curToolQty-1)">➖</button>
         <span style="font-weight:800;min-width:52px;text-align:center;" id="tQtyVal">x1</span>
         <button class="qty-btn" onclick="setToolQty(curToolQty+1)">➕</button>
@@ -592,6 +605,7 @@ async function loadData(showMsg = false) {
     renderCats();
     renderTicker();
     renderProducts();
+    renderBuyTools();
     renderTools();
     renderOrders();
     handleDeepLink();
@@ -602,7 +616,7 @@ async function loadData(showMsg = false) {
 }
 function switchTab(name) {
   activeTab = name;
-  ["shop", "tools", "topup", "orders"].forEach(t => {
+  ["shop", "buytools", "tools", "topup", "orders"].forEach(t => {
     document.getElementById("view-" + t).style.display = t === name ? "block" : "none";
     document.getElementById("tab-" + t).classList.toggle("active", t === name);
   });
@@ -660,6 +674,48 @@ function renderProducts() {
       </div>
     </div>
   `).join("");
+}
+function renderBuyTools() {
+  const grid = document.getElementById("buyToolsGrid");
+  if (!grid) return;
+  const q = ((document.getElementById("buyToolSearchBox") || {}).value || "").toLowerCase().trim();
+  const list = (state.buy_tools || []).filter(t =>
+    !q || (t.name || "").toLowerCase().includes(q) || (t.category || "").toLowerCase().includes(q)
+  );
+  if (!list.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មាន Buy Tool ទេ</div>`;
+    return;
+  }
+  grid.innerHTML = list.map(t => `
+    <div class="card">
+      <div>
+        <div class="prod-cat">${esc(t.category || "Tool")}</div>
+        <div class="prod-name">${esc(t.name)}</div>
+      </div>
+      <div>
+        <div class="prod-foot">
+          <span class="price">${fmt(t.price)}</span>
+          <span class="stock">${t.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}</span>
+        </div>
+        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${t.id})">🛒 មើល / ទិញ</button>
+      </div>
+    </div>
+  `).join("");
+}
+let selectedBrBuy = null;
+function openBrBuy(tid) {
+  selectedBrBuy = (state.buy_tools || []).find(x => x.id === tid);
+  if (!selectedBrBuy) return;
+  selectedProd = { ...selectedBrBuy, stock: 1, _isBrTool: true };
+  curQty = 1;
+  document.getElementById("mTitle").textContent = selectedBrBuy.name;
+  document.getElementById("mCat").textContent = `${selectedBrBuy.category || "Tool"} • ${selectedBrBuy.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}`;
+  document.getElementById("mUnitPrice").textContent = `តម្លៃ៖ ${fmt(selectedBrBuy.price)}`;
+  document.getElementById("mCreditInfo").textContent = `Credit៖ ${fmt(state.credit)}`;
+  document.getElementById("mDesc").textContent = selectedBrBuy.description || "មិនមានការពិពណ៌នាបន្ថែមទេ";
+  setQty(1);
+  document.getElementById("buyModal").classList.add("open");
+  syncBackButton();
 }
 function renderTools() {
   const el = document.getElementById("toolsList");
@@ -749,20 +805,42 @@ function setQty(q) {
   document.getElementById("mBuyBtn").textContent = `⚡ ទិញភ្លាមៗ (${fmt(total)})`;
   document.getElementById("mShortageBox").style.display = total > cred ? "block" : "none";
 }
+let selectedToolDur = "HOURLY";
 function openToolModal(tid) {
   selectedTool = (state.tools || []).find(x => x.id === tid);
   if (!selectedTool) return;
   curToolQty = 1;
-  const deal = selectedTool.deal_type === "sale" ? "🏷️ លក់" : "⏳ ជួល";
+  const durs = [
+    ["HOURLY", "⏱️ Hourly", Number(selectedTool.rent_hourly_price || 0)],
+    ["DAILY", "📅 Daily", Number(selectedTool.rent_daily_price || 0)],
+    ["MONTHLY", "🗓️ Monthly", Number(selectedTool.rent_monthly_price || 0)],
+    ["YEARLY", "📆 Yearly", Number(selectedTool.rent_yearly_price || 0)],
+  ].filter(x => x[2] > 0);
+  selectedToolDur = durs.length ? durs[0][0] : "HOURLY";
   document.getElementById("tTitle").textContent = selectedTool.name;
-  document.getElementById("tMeta").textContent = `${deal}${selectedTool.duration ? " • " + selectedTool.duration : ""} • ស្តុក៖ ${selectedTool.stock}`;
-  document.getElementById("tUnitPrice").textContent = `តម្លៃ៖ ${fmt(selectedTool.price)}`;
-  document.getElementById("tCreditInfo").textContent = `Credit៖ ${fmt(state.credit)}`;
-  document.getElementById("tDesc").textContent = selectedTool.description || "សូមបញ្ចូលព័ត៌មានខាងក្រោមដើម្បីកក់/ជួល Tool នេះ។";
+  document.getElementById("tMeta").textContent = `⏳ ជួល Tool${selectedTool.category ? " • " + selectedTool.category : ""}`;
+  document.getElementById("tDesc").textContent = selectedTool.description || "សូមជ្រើសរើសរយៈពេលជួលខាងក្រោម៖";
   document.getElementById("tNote").value = "";
-  setToolQty(1);
+  const durRow = document.getElementById("tDurRow");
+  if (durRow) {
+    durRow.innerHTML = durs.map(([k, lbl, p]) =>
+      `<button class="chip ${selectedToolDur === k ? "active" : ""}" onclick="pickToolDur('${k}', ${p})">${lbl} (${fmt(p)})</button>`
+    ).join("");
+  }
+  pickToolDur(selectedToolDur, durs.length ? durs[0][2] : Number(selectedTool.price || 0));
   document.getElementById("toolModal").classList.add("open");
   syncBackButton();
+}
+function pickToolDur(dur, price) {
+  selectedToolDur = dur;
+  if (selectedTool) selectedTool.price = price;
+  document.getElementById("tUnitPrice").textContent = `តម្លៃ៖ ${fmt(price)}`;
+  document.getElementById("tCreditInfo").textContent = `Credit៖ ${fmt(state.credit)}`;
+  const durRow = document.getElementById("tDurRow");
+  if (durRow) {
+    Array.from(durRow.children).forEach(btn => btn.classList.toggle("active", (btn.getAttribute("onclick") || "").includes(`'${dur}'`)));
+  }
+  setToolQty(1);
 }
 function closeToolModal() { document.getElementById("toolModal").classList.remove("open"); syncBackButton(); }
 function setToolQty(q) {
@@ -782,7 +860,7 @@ async function confirmToolOrder() {
   const note = (document.getElementById("tNote").value || "").trim();
   btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
   try {
-    const res = await api("/webapp/api/rent", { tool_id: selectedTool.id, qty: curToolQty, note });
+    const res = await api("/webapp/api/rent", { tool_id: selectedTool.id, qty: curToolQty, duration: selectedToolDur, note });
     if (!res.ok) {
       toast("⚠️ " + (res.error || "បរាជ័យ"));
       await loadData(false);
@@ -801,7 +879,9 @@ async function confirmBuy() {
   const btn = document.getElementById("mBuyBtn");
   btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
   try {
-    const res = await api("/webapp/api/buy", { product_id: selectedProd.id, qty: curQty });
+    const res = selectedProd._isBrTool
+      ? await api("/webapp/api/br_buy", { tool_id: selectedProd.id })
+      : await api("/webapp/api/buy", { product_id: selectedProd.id, qty: curQty });
     if (!res.ok) {
       toast("⚠️ " + (res.error || "ទិញមិនបាន"));
       await loadData(false);

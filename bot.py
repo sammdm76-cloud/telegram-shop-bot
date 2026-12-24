@@ -7607,6 +7607,7 @@ def start_health_server() -> None:
                 uid = int(tg_user["id"])
                 import buy_rent_db as brdb
                 prods = db.get_all_products(active_only=True)
+                buy_tools = brdb.list_tools(buy_only=True, available_only=True)
                 tools = brdb.list_tools(rent_only=True, available_only=True)
                 orders = db.get_user_orders(uid, limit=15)
                 rich_orders = []
@@ -7630,6 +7631,24 @@ def start_health_server() -> None:
                             ],
                         }
                     )
+                for bo in brdb.get_user_br_orders(uid, limit=15):
+                    rich_orders.append(
+                        {
+                            "id": bo["order_code"],
+                            "total_amount": float(bo["amount_paid"]),
+                            "status": bo["status"],
+                            "payment_method": "Credit",
+                            "created_at": bo["created_at"],
+                            "items": [
+                                {
+                                    "name": f"[{bo['order_type']}] {bo['tool_name']}" + (f" ({bo['rental_duration']})" if bo.get("rental_duration") else ""),
+                                    "qty": 1,
+                                    "price": float(bo["amount_paid"]),
+                                }
+                            ],
+                        }
+                    )
+                rich_orders.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
                 _send_json(
                     self,
                     200,
@@ -7654,15 +7673,31 @@ def start_health_server() -> None:
                             }
                             for p in prods
                         ],
+                        "buy_tools": [
+                            {
+                                "id": t["id"],
+                                "name": t["name"],
+                                "category": t.get("category", "Tool"),
+                                "price": float(t.get("buy_price") or 0),
+                                "delivery_mode": t.get("buy_delivery_mode", "INSTANT"),
+                                "description": t.get("description", ""),
+                            }
+                            for t in buy_tools
+                        ],
                         "tools": [
                             {
                                 "id": t["id"],
                                 "name": t["name"],
+                                "category": t.get("category", "Tool"),
                                 "deal_type": "rent",
                                 "duration": next(
                                     (lbl for k, lbl in [("rent_hourly_price", "Hourly"), ("rent_daily_price", "Daily"), ("rent_monthly_price", "Monthly"), ("rent_yearly_price", "Yearly")] if float(t.get(k) or 0) > 0),
                                     "",
                                 ),
+                                "rent_hourly_price": float(t.get("rent_hourly_price") or 0),
+                                "rent_daily_price": float(t.get("rent_daily_price") or 0),
+                                "rent_monthly_price": float(t.get("rent_monthly_price") or 0),
+                                "rent_yearly_price": float(t.get("rent_yearly_price") or 0),
                                 "price": min(
                                     [float(t.get(k) or 0) for k in ("rent_hourly_price", "rent_daily_price", "rent_monthly_price", "rent_yearly_price") if float(t.get(k) or 0) > 0] or [0.0]
                                 ),
@@ -7809,10 +7844,74 @@ def start_health_server() -> None:
                     )
                     return
 
+                if parsed.path == "/webapp/api/br_buy":
+                    import buy_rent_db as brdb
+                    tid = int(data.get("tool_id", 0) or 0)
+                    it = brdb.get_tool(tid)
+                    if not it or not it.get("buy_enabled") or not it.get("is_available", 1):
+                        _send_json(self, 404, {"ok": False, "error": "រកមិនឃើញ Tool នេះទេ"})
+                        return
+                    total = round(float(it.get("buy_price") or 0), 2)
+                    if total <= 0:
+                        _send_json(self, 400, {"ok": False, "error": "តម្លៃមិនត្រឹមត្រូវ"})
+                        return
+                    if not db.deduct_user_credit(uid, total):
+                        _send_json(self, 402, {"ok": False, "error": "Credit មិនគ្រប់គ្រាន់ទេ សូមដាក់ប្រាក់បន្ថែម!"})
+                        return
+                    mode = str(it.get("buy_delivery_mode") or "INSTANT").upper()
+                    cname = tg_user.get("first_name") or "Customer"
+                    uname = f"@{tg_user.get('username')}" if tg_user.get("username") else f"ID: {uid}"
+                    order = brdb.create_br_order(
+                        user_id=uid,
+                        username=tg_user.get("username"),
+                        customer_name=cname,
+                        tool_id=tid,
+                        tool_name=str(it["name"]),
+                        order_type="BUY",
+                        rental_duration="",
+                        amount_paid=total,
+                        delivery_mode=mode,
+                        payment_tx_ref=f"wa_br_buy:{uid}:{tid}:{int(time.time() * 1000)}",
+                        initial_status="PENDING",
+                    )
+                    delivered_txt = ""
+                    if mode == "INSTANT":
+                        link = str(it.get("access_link") or "")
+                        instr = str(it.get("login_instructions") or "")
+                        delivered_txt = "\n\n".join([x for x in [f"🔗 Link: {link}" if link else "", f"📋 Instructions:\n{instr}" if instr else ""] if x])
+                        brdb.save_order_delivery(order["id"], access_link=link, file_id=it.get("file_id"), login_instructions=instr, delivered_by=0)
+                        brdb.update_br_order_status(order["id"], "COMPLETED", changed_by=0, note="Mini App Instant Delivery")
+                        _send_telegram_sync(
+                            uid,
+                            f"✅ <b>ទិញ Tool ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                            f"🛠️ Tool: <b>{html.escape(str(it['name']))}</b>\n"
+                            f"💵 ចំនួនប្រាក់: <b>{fmt_price(total)}</b>\n\n"
+                            + (f"<code>{html.escape(delivered_txt)}</code>" if delivered_txt else "✅ COMPLETED"),
+                        )
+                    else:
+                        _send_telegram_sync(
+                            uid,
+                            f"✅ <b>ទិញ Tool ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                            f"🛠️ Tool: <b>{html.escape(str(it['name']))}</b>\n"
+                            f"💵 ចំនួនប្រាក់: <b>{fmt_price(total)}</b>\n"
+                            f"📌 ស្ថានភាព: <b>⏳ PENDING</b> (កំពុងរង់ចាំ Admin រៀបចំ)",
+                        )
+                        threading.Thread(
+                            target=_notify_admins_sync,
+                            args=(
+                                f"🛒 <b>Mini App Buy Tool #{order['order_code']}</b>\n👤 {html.escape(str(cname))} ({html.escape(uname)})\n🛠️ {html.escape(str(it['name']))}\n💵 {fmt_price(total)} • PENDING",
+                                {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"br_adm:ord_view:{order['id']}", "style": "primary"}]]},
+                            ),
+                            daemon=True,
+                        ).start()
+                    _send_json(self, 200, {"ok": True, "order_id": order["order_code"], "delivered_data": delivered_txt, "new_balance": db.get_user_credit(uid)})
+                    return
+
                 if parsed.path == "/webapp/api/rent":
                     import buy_rent_db as brdb
                     tid = int(data.get("tool_id", 0) or 0)
                     qty = max(1, int(data.get("qty", 1) or 1))
+                    req_dur = str(data.get("duration", "") or "").upper()
                     note = str(data.get("note", "") or "").strip()[:300] or "-"
                     it = brdb.get_tool(tid)
                     if not it or not it.get("rent_enabled") or not it.get("is_available", 1):
@@ -7826,7 +7925,8 @@ def start_health_server() -> None:
                     if not dur_opts:
                         _send_json(self, 400, {"ok": False, "error": "Tool នេះមិនមានតម្លៃជួលទេ"})
                         return
-                    dur_key, unit_price = dur_opts[0]
+                    picked = next((x for x in dur_opts if x[0] == req_dur), dur_opts[0])
+                    dur_key, unit_price = picked
                     total = round(unit_price * qty, 2)
                     if not db.deduct_user_credit(uid, total):
                         _send_json(self, 402, {"ok": False, "error": "Credit មិនគ្រប់គ្រាន់ទេ សូមដាក់ប្រាក់បន្ថែម!"})
