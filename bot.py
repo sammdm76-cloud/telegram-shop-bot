@@ -3920,14 +3920,16 @@ async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYP
 
 def _build_stock_bc_payload(kind: str, item_id: int) -> tuple[str, InlineKeyboardMarkup | None, str | None]:
     """Build auto-generated restock broadcast message and single Mini App deep-link button."""
+    import buy_rent_db as brdb
     if kind == "tool":
-        it = db.get_tool_rental(item_id) if hasattr(db, "get_tool_rental") else None
-        if not it:
+        it = brdb.get_tool(item_id)
+        if not it or not it.get("is_available", 1):
             return "", None, "រកមិនឃើញ Tool នេះទេ។"
         name = str(it["name"])
-        cat = DEAL_TYPE_LABELS.get(it.get("deal_type", "rent"), it.get("deal_type", "rent"))
-        price = float(it["price"])
-        stock = int(it.get("stock", 1))
+        cat = str(it.get("category") or "Tool & Box")
+        prices = [float(p) for p in (it.get("buy_price"), it.get("rent_hourly_price"), it.get("rent_daily_price"), it.get("rent_monthly_price"), it.get("rent_yearly_price")) if float(p or 0) > 0]
+        price = min(prices) if prices else 0.0
+        stock_line = ""
         param = f"tid={item_id}"
     else:
         p = db.get_product(item_id)
@@ -3937,6 +3939,7 @@ def _build_stock_bc_payload(kind: str, item_id: int) -> tuple[str, InlineKeyboar
         cat = str(p.get("category", "Product"))
         price = float(p["price"])
         stock = int(p.get("stock", 0))
+        stock_line = f"✅ ស្តុកនៅសល់៖ <b>{stock}</b>\n"
         param = f"pid={item_id}"
 
     webapp_url = _get_webapp_url()
@@ -3950,7 +3953,7 @@ def _build_stock_bc_payload(kind: str, item_id: int) -> tuple[str, InlineKeyboar
         f"📦 ផលិតផល៖ <b>{html.escape(name)}</b>\n"
         f"📂 ប្រភេទ៖ <b>{html.escape(cat)}</b>\n"
         f"💵 តម្លៃ៖ <b>{fmt_price(price)}</b>\n"
-        f"✅ ស្តុកនៅសល់៖ <b>{stock}</b>\n\n"
+        f"{stock_line}\n"
         "⚡ ប្រញាប់ឡើង មកមុនបានមុន! ចុចប៊ូតុងខាងក្រោមដើម្បីមើល ឬទិញភ្លាមៗ៖"
     )
     markup = InlineKeyboardMarkup(
@@ -3967,10 +3970,11 @@ async def _handle_stock_broadcast_cb(
     per_page = 8
 
     if action in ("menu", "tools"):
+        import buy_rent_db as brdb
         page = max(0, int(parts[3])) if len(parts) > 3 and parts[3].isdigit() else 0
         is_tools = action == "tools"
         items = (
-            (db.get_tool_rentals(active_only=True) if hasattr(db, "get_tool_rentals") else [])
+            brdb.list_tools(available_only=True)
             if is_tools
             else db.get_all_products(active_only=True)
         )
@@ -3995,13 +3999,19 @@ async def _handle_stock_broadcast_cb(
         ]
         kind = "tool" if is_tools else "prod"
         for it in slice_items:
-            st = int(it.get("stock", 0))
-            pr = fmt_price(float(it.get("price", 0)))
             nm = str(it["name"])[:28]
+            if is_tools:
+                prices = [float(p) for p in (it.get("buy_price"), it.get("rent_hourly_price"), it.get("rent_daily_price"), it.get("rent_monthly_price"), it.get("rent_yearly_price")) if float(p or 0) > 0]
+                pr = fmt_price(min(prices)) if prices else "$0"
+                lbl = f"🛠️ {nm} • {pr}"
+            else:
+                st = int(it.get("stock", 0))
+                pr = fmt_price(float(it.get("price", 0)))
+                lbl = f"📦 {nm} • {pr} (ស្តុក {st})"
             rows.append(
                 [
                     InlineKeyboardButton(
-                        f"📦 {nm} • {pr} (ស្តុក {st})",
+                        lbl,
                         callback_data=f"admin:stock_bc:pick:{kind}:{it['id']}",
                     )
                 ]
@@ -7595,8 +7605,9 @@ def start_health_server() -> None:
                     _send_json(self, 401, {"ok": False, "error": "Invalid Telegram initData"})
                     return
                 uid = int(tg_user["id"])
+                import buy_rent_db as brdb
                 prods = db.get_all_products(active_only=True)
-                tools = db.get_tool_rentals(active_only=True) if hasattr(db, "get_tool_rentals") else []
+                tools = brdb.list_tools(rent_only=True, available_only=True)
                 orders = db.get_user_orders(uid, limit=15)
                 rich_orders = []
                 for o in orders:
@@ -7647,10 +7658,15 @@ def start_health_server() -> None:
                             {
                                 "id": t["id"],
                                 "name": t["name"],
-                                "deal_type": t.get("deal_type", "rent"),
-                                "duration": t.get("duration", ""),
-                                "price": float(t["price"]),
-                                "stock": int(t.get("stock", 1)),
+                                "deal_type": "rent",
+                                "duration": next(
+                                    (lbl for k, lbl in [("rent_hourly_price", "Hourly"), ("rent_daily_price", "Daily"), ("rent_monthly_price", "Monthly"), ("rent_yearly_price", "Yearly")] if float(t.get(k) or 0) > 0),
+                                    "",
+                                ),
+                                "price": min(
+                                    [float(t.get(k) or 0) for k in ("rent_hourly_price", "rent_daily_price", "rent_monthly_price", "rent_yearly_price") if float(t.get(k) or 0) > 0] or [0.0]
+                                ),
+                                "stock": 1 if t.get("is_available", 1) else 0,
                                 "description": t.get("description", ""),
                             }
                             for t in tools
@@ -7794,74 +7810,61 @@ def start_health_server() -> None:
                     return
 
                 if parsed.path == "/webapp/api/rent":
+                    import buy_rent_db as brdb
                     tid = int(data.get("tool_id", 0) or 0)
                     qty = max(1, int(data.get("qty", 1) or 1))
                     note = str(data.get("note", "") or "").strip()[:300] or "-"
-                    it = db.get_tool_rental(tid) if hasattr(db, "get_tool_rental") else None
-                    if not it or not it.get("is_active", 1):
+                    it = brdb.get_tool(tid)
+                    if not it or not it.get("rent_enabled") or not it.get("is_available", 1):
                         _send_json(self, 404, {"ok": False, "error": "រកមិនឃើញ Tool នេះទេ"})
                         return
-                    stock = int(it.get("stock", 1))
-                    if stock < qty:
-                        _send_json(self, 400, {"ok": False, "error": f"ស្តុកនៅសល់តែ {stock}"})
+                    dur_opts = [
+                        (k, float(it.get(f) or 0))
+                        for k, f in [("HOURLY", "rent_hourly_price"), ("DAILY", "rent_daily_price"), ("MONTHLY", "rent_monthly_price"), ("YEARLY", "rent_yearly_price")]
+                        if float(it.get(f) or 0) > 0
+                    ]
+                    if not dur_opts:
+                        _send_json(self, 400, {"ok": False, "error": "Tool នេះមិនមានតម្លៃជួលទេ"})
                         return
-                    total = round(float(it["price"]) * qty, 2)
+                    dur_key, unit_price = dur_opts[0]
+                    total = round(unit_price * qty, 2)
                     if not db.deduct_user_credit(uid, total):
                         _send_json(self, 402, {"ok": False, "error": "Credit មិនគ្រប់គ្រាន់ទេ សូមដាក់ប្រាក់បន្ថែម!"})
                         return
-                    if hasattr(db, "deduct_tool_stock") and not db.deduct_tool_stock(tid, qty):
-                        db.add_user_credit(uid, total)
-                        _send_json(self, 400, {"ok": False, "error": "ស្តុកមិនគ្រប់គ្រាន់ទេ"})
-                        return
-                    deal_lbl = DEAL_TYPE_LABELS.get(it.get("deal_type", "rent"), it.get("deal_type", "rent"))
                     uname = f"@{tg_user.get('username')}" if tg_user.get("username") else f"ID: {uid}"
                     cname = tg_user.get("first_name") or "Customer"
-                    order_id = (
-                        db.create_tool_order(
-                            user_id=uid,
-                            username=tg_user.get("username"),
-                            customer_name=cname,
-                            tool_id=tid,
-                            tool_name=str(it["name"]),
-                            unit_price=float(it["price"]),
-                            quantity=qty,
-                            note=note,
-                            deal_type=str(it.get("deal_type", "rent")),
-                            duration=str(it.get("duration", "")),
-                        )
-                        if hasattr(db, "create_tool_order")
-                        else 0
+                    order = brdb.create_br_order(
+                        user_id=uid,
+                        username=tg_user.get("username"),
+                        customer_name=cname,
+                        tool_id=tid,
+                        tool_name=str(it["name"]),
+                        order_type="RENT",
+                        rental_duration=dur_key,
+                        amount_paid=total,
+                        delivery_mode=str(it.get("rent_delivery_mode") or "MANUAL"),
+                        payment_tx_ref=f"wa_rent:{uid}:{tid}:{int(time.time() * 1000)}",
+                        initial_status="PENDING",
                     )
+                    order_id = order["id"]
                     _send_telegram_sync(
                         uid,
-                        f"✅ <b>ការជួល / ទិញ Tool បានជោគជ័យ!</b>\n\n"
-                        f"🆔 Order ID៖ <b>#{order_id}</b>\n"
-                        f"🛠️ Tool៖ <b>{html.escape(str(it['name']))} x{qty}</b> ({html.escape(str(deal_lbl))})\n"
+                        f"✅ <b>ការជួល Tool បានជោគជ័យ!</b>\n\n"
+                        f"🆔 Order ID៖ <b>#{order['order_code']}</b>\n"
+                        f"🛠️ Tool៖ <b>{html.escape(str(it['name']))}</b> ({dur_key})\n"
                         f"💵 ទឹកប្រាក់៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួចរាល់)\n"
                         f"📝 ព័ត៌មាន៖ <code>{html.escape(note)}</code>\n"
-                        f"📌 ស្ថានភាព៖ <b>⏳ PENDING</b>\n\n"
-                        "⏳ កំពុងរង់ចាំ Admin រៀបចំ Tool ជូនអ្នក។ <i>(ថ្ងៃជួលនឹងចាប់ផ្តើមរាប់នៅពេល Admin ប្រគល់ Tool ជាក់ស្តែង)</i>",
+                        f"📌 ស្ថានភាព៖ <b>⏳ PENDING</b>",
                     )
                     threading.Thread(
                         target=_notify_admins_sync,
                         args=(
-                            f"🛠️ <b>Mini App Tool Order #{order_id}!</b>\n\n"
-                            f"📦 ឈ្មោះ៖ <b>{html.escape(str(it['name']))} x{qty}</b> ({html.escape(str(deal_lbl))})\n"
+                            f"🛠️ <b>Mini App Tool Order #{order['order_code']}!</b>\n\n"
+                            f"📦 ឈ្មោះ៖ <b>{html.escape(str(it['name']))}</b> ({dur_key})\n"
                             f"💵 សរុប៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួច)\n"
                             f"👤 ភ្ញៀវ៖ {html.escape(str(cname))} ({html.escape(uname)})\n"
-                            f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(note)}</code>\n"
-                            f"📌 ស្ថានភាព៖ <b>PENDING</b>",
-                            {
-                                "inline_keyboard": [
-                                    [
-                                        {
-                                            "text": "✅ Complete & Send",
-                                            "callback_data": f"admin:rent_done:{order_id}",
-                                            "style": "success",
-                                        }
-                                    ]
-                                ]
-                            },
+                            f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(note)}</code>",
+                            {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"br_adm:ord_view:{order_id}", "style": "primary"}]]},
                         ),
                         daemon=True,
                     ).start()
@@ -7870,7 +7873,7 @@ def start_health_server() -> None:
                         200,
                         {
                             "ok": True,
-                            "order_id": order_id,
+                            "order_id": order['order_code'],
                             "status": "PENDING",
                             "tool_name": it["name"],
                             "qty": qty,

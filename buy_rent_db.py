@@ -161,6 +161,11 @@ def init_br_db() -> None:
                 );
                 """
             )
+        # Clear legacy tool_rentals stock so old items never appear in Broadcast or Mini App
+        try:
+            conn.execute("DELETE FROM tool_rentals")
+        except Exception:
+            pass
 
 
 def create_tool(data: dict[str, Any]) -> int:
