@@ -388,7 +388,7 @@
       </div>
       <input class="search-input" id="toolSearchBox" placeholder="🔍 ស្វែងរក Tool / Box..." oninput="renderTools()" style="margin-top:8px;" />
     </div>
-    <div class="list" id="toolsList"></div>
+    <div class="grid" id="toolsList"></div>
   </div>
 
   <div id="view-topup" style="display:none;">
@@ -724,27 +724,23 @@ function renderTools() {
     !q || (t.name || "").toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q)
   );
   if (!list.length) {
-    el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">មិនទាន់មាន Tool/Box ទេ</div>`;
+    el.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មាន Tool/Box ទេ</div>`;
     return;
   }
   el.innerHTML = list.map(t => {
-    const deal = t.deal_type === "sale" ? "🏷️ លក់" : "⏳ ជួល";
     const out = Number(t.stock || 0) <= 0;
     return `
-    <div class="row-card">
-      <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
-        <b style="font-size:15px;line-height:1.45;">${esc(t.name)}</b>
-        <span class="price">${fmt(t.price)}</span>
+    <div class="card">
+      <div>
+        <div class="prod-cat">${esc(t.category || "Rent Tool")}</div>
+        <div class="prod-name">${esc(t.name)}</div>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
-        <span class="prod-cat" style="margin:0;">${deal}</span>
-        ${t.duration ? `<span class="stock">⏱️ ${esc(t.duration)}</span>` : ""}
-        <span class="stock ${out ? "out" : ""}">${out ? "អស់ស្តុក" : "ស្តុក " + t.stock}</span>
-      </div>
-      ${t.description ? `<div style="font-size:13px;color:#1e293b;line-height:1.55;margin-bottom:10px;white-space:pre-wrap;">${esc(t.description)}</div>` : ""}
-      <div style="display:flex;gap:8px;">
-        <button class="btn" ${out ? "disabled" : ""} onclick="openToolModal(${t.id})">${out ? "អស់ស្តុក" : "💳 មើល / កក់ជួល"}</button>
-        <button class="btn btn-gold" style="width:auto;padding:10px 14px;" onclick="askToolAdmin(${t.id})">💬 សួរ Admin</button>
+      <div>
+        <div class="prod-foot">
+          <span class="price">${fmt(t.price)}</span>
+          <span class="stock ${out ? "out" : ""}">${out ? "អស់" : (t.duration ? "⏳ " + esc(t.duration) : "⏳ ជួល")}</span>
+        </div>
+        <button class="btn" style="margin-top:8px;" ${out ? "disabled" : ""} onclick="openToolModal(${t.id})">${out ? "អស់ស្តុក" : "⏳ មើល / ជួល"}</button>
       </div>
     </div>`;
   }).join("");
