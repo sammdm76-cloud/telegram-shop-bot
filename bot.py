@@ -1562,6 +1562,39 @@ async def _sync_camstore_stock_for_products(products: list[dict], force: bool = 
             db.update_product_stock(local_pid, stock_map[cs_pid])
 
 
+def _sync_camstore_stock_sync(products: list[dict], force: bool = False) -> None:
+    """Synchronous CamStore live stock sync for Mini App HTTP worker threads."""
+    if not CAMSTORE_API_KEY or not products:
+        return
+    mapped = []
+    for p in products:
+        pid = p.get("id") or p.get("product_id")
+        if pid is None:
+            continue
+        cs_pid = db.get_setting(f"camstore_map:{pid}")
+        if cs_pid:
+            mapped.append((p, int(pid), str(cs_pid), int(p.get("stock", 0))))
+    if not mapped:
+        return
+    now = time.time()
+    stock_map: dict[str, int] = _CS_STOCK_CACHE.get("map", {})  # type: ignore[assignment]
+    if force or (now - float(_CS_STOCK_CACHE.get("ts", 0.0)) > 60.0):
+        res = _camstore_get("/api/v1/products")
+        if res and res.get("ok"):
+            stock_map = {
+                str(cp.get("product_id")): int(cp.get("stock", 0))
+                for cp in res.get("products", [])
+            }
+            _CS_STOCK_CACHE["map"] = stock_map
+            _CS_STOCK_CACHE["ts"] = now
+    for p, local_pid, cs_pid, cur_stock in mapped:
+        if cs_pid in stock_map:
+            new_st = stock_map[cs_pid]
+            p["stock"] = new_st
+            if new_st != cur_stock:
+                db.update_product_stock(local_pid, new_st)
+
+
 async def _deliver_camstore_items(
     bot: object,
     user_id: int,
@@ -7606,7 +7639,12 @@ def start_health_server() -> None:
                     return
                 uid = int(tg_user["id"])
                 import buy_rent_db as brdb
+                qs_wa = parse_qs(parsed.query)
+                force_sync = (qs_wa.get("refresh", ["0"])[0] == "1")
+                if force_sync and hasattr(db, "_READ_CACHE"):
+                    db._READ_CACHE.clear()
                 prods = db.get_all_products(active_only=True)
+                _sync_camstore_stock_sync(prods, force=force_sync)
                 buy_tools = brdb.list_tools(buy_only=True, available_only=True)
                 tools = brdb.list_tools(rent_only=True, available_only=True)
                 orders = db.get_user_orders(uid, limit=15)
