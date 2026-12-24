@@ -5830,32 +5830,132 @@ async def admin_edit_back_to_prod(update: Update, context: ContextTypes.DEFAULT_
 
 
 
+def _fmt_admin_order_status(status: str) -> str:
+    st = str(status or "").strip().lower()
+    mapping = {
+        "pending": "⏳ Pending",
+        "processing": "⚙️ Processing",
+        "confirmed": "✅ Approved",
+        "approved": "✅ Approved",
+        "completed": "🎉 Completed",
+        "cancelled": "❌ Rejected",
+        "rejected": "❌ Rejected",
+        "refunded": "💸 Refunded",
+        "delivery_failed": "⚠️ Delivery Failed",
+    }
+    return mapping.get(st, status)
+
+
 async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    orders = db.get_recent_orders(10)
-    rows = []
-    lines = ["🧾 <b>ការកម្ម៉ង់ថ្មីៗទាំង ១០៖</b>\n"]
-    for o in orders:
-        st = STATUS_LABELS.get(o["status"], o["status"])
-        lines.append(
-            f"• <b>#{o['id']}</b> | {html.escape(str(o['customer_name']))} | {fmt_price(o['total_amount'])} | {st}"
+    if not is_admin(update.effective_user.id):
+        return
+    if hasattr(db, "_READ_CACHE"):
+        db._READ_CACHE.clear()
+    import buy_rent_db as brdb
+
+    unified: list[dict] = []
+    for bo in brdb.list_br_orders(None, limit=15):
+        dur = f" ({bo['rental_duration']})" if bo.get("rental_duration") else ""
+        unified.append(
+            {
+                "kind": "br",
+                "id": int(bo["id"]),
+                "code": str(bo["order_code"]),
+                "user_id": int(bo["user_id"]),
+                "name": str(bo["tool_name"]),
+                "type_lbl": f"{bo['order_type']}{dur}",
+                "amount": float(bo["amount_paid"]),
+                "date": str(bo["created_at"]),
+                "status": str(bo["status"]),
+            }
         )
+    for o in db.get_recent_orders(15):
+        full_o = db.get_order(o["id"]) if hasattr(db, "get_order") else None
+        items = (full_o or {}).get("items", [])
+        pname = ", ".join(f"{it.get('product_name', 'Item')} x{it.get('quantity', 1)}" for it in items) or "Shop Order"
+        addr = str(o.get("address", ""))
+        otype = "RENT" if addr.startswith("tool:") else "BUY (Auto/Shop)"
+        unified.append(
+            {
+                "kind": "shop",
+                "id": int(o["id"]),
+                "code": str(o["id"]),
+                "user_id": int(o["user_id"]),
+                "name": pname,
+                "type_lbl": otype,
+                "amount": float(o["total_amount"]),
+                "date": str(o["created_at"]),
+                "status": str(o["status"]),
+            }
+        )
+
+    unified.sort(key=lambda x: x["date"], reverse=True)
+    latest = unified[:12]
+
+    rows = [[InlineKeyboardButton("🔄 Refresh Orders", callback_data="admin:orders", style="success")]]
+    lines = [f"🧾 <b>ការកម្ម៉ង់ថ្មីៗទាំងអស់ ({len(latest)}/{len(unified)})</b>\n"]
+    for idx, item in enumerate(latest, 1):
+        st_lbl = _fmt_admin_order_status(item["status"])
+        lines.append(
+            f"{idx}. <b>#{html.escape(item['code'])}</b> | User: <code>{item['user_id']}</code>\n"
+            f"   🛠️ {html.escape(item['name'][:45])} • <b>{html.escape(item['type_lbl'])}</b>\n"
+            f"   💵 <b>{fmt_price(item['amount'])}</b> • {st_lbl} • <code>{html.escape(item['date'])}</code>"
+        )
+        cb = f"br_adm:ord_view:{item['id']}" if item["kind"] == "br" else f"admin:ord_detail:{item['id']}"
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"#{o['id']} ✅", callback_data=f"admin:ord_status:{o['id']}:confirmed"
-                ),
-                InlineKeyboardButton(
-                    f"#{o['id']} 🎉", callback_data=f"admin:ord_status:{o['id']}:completed"
-                ),
-                InlineKeyboardButton(
-                    f"#{o['id']} ❌", callback_data=f"admin:ord_status:{o['id']}:cancelled"
-                ),
+                    f"👁️ View Order #{item['code']} ({st_lbl})",
+                    callback_data=cb,
+                    style="primary",
+                )
             ]
         )
-    if not orders:
+    if not latest:
         lines.append("មិនទាន់មានការកម្ម៉ង់នៅឡើយទេ។")
-    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu", style="danger")])
     await send_or_edit(update, "\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def show_admin_legacy_order_detail(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, order_id: int
+) -> None:
+    if not is_admin(update.effective_user.id):
+        return
+    o = db.get_order(order_id)
+    if not o:
+        await send_or_edit(
+            update,
+            "⚠️ រកមិនឃើញ Order នេះទេ។",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="admin:orders")]]),
+        )
+        return
+    items = o.get("items") or []
+    items_txt = "\n".join(
+        f"• {html.escape(str(it.get('product_name', 'Item')))} x{it.get('quantity', 1)} ({fmt_price(float(it.get('unit_price', 0)))})"
+        for it in items
+    ) or "• Shop Order"
+    st_lbl = _fmt_admin_order_status(o["status"])
+    txt = (
+        f"📦 <b>Order #{o['id']}</b>\n"
+        f"👤 Customer: {html.escape(str(o.get('customer_name') or o['user_id']))} (User ID: <code>{o['user_id']}</code>)\n"
+        f"💵 Total: <b>{fmt_price(float(o['total_amount']))}</b>\n"
+        f"📊 Status: <b>{st_lbl}</b>\n"
+        f"🕒 Date: <code>{html.escape(str(o['created_at']))}</code>\n\n"
+        f"🛒 <b>Items:</b>\n{items_txt}"
+    )
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ Approved", callback_data=f"admin:ord_status:{order_id}:confirmed", style="success"),
+                InlineKeyboardButton("🎉 Completed", callback_data=f"admin:ord_status:{order_id}:completed", style="primary"),
+                InlineKeyboardButton("❌ Rejected", callback_data=f"admin:ord_status:{order_id}:cancelled", style="danger"),
+            ],
+            [InlineKeyboardButton("🔄 Refresh", callback_data=f"admin:ord_detail:{order_id}")],
+            [InlineKeyboardButton("🔙 ត្រឡប់ Orders", callback_data="admin:orders")],
+        ]
+    )
+    await send_or_edit(update, txt, reply_markup=kb)
 
 
 def build_brands_keyboard() -> InlineKeyboardMarkup:
@@ -7121,6 +7221,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             db.delete_free_resource(res_id)
             await query.answer("🗑️ បានលុបរួចរាល់!", show_alert=False)
             await show_admin_free_menu(update, context)
+        elif data.startswith("admin:ord_detail:"):
+            oid = int(data.split("admin:ord_detail:", 1)[1])
+            await show_admin_legacy_order_detail(update, context, oid)
         elif data.startswith("admin:ord_status:"):
             _, _, ord_id_str, new_status = data.split(":")
             ord_id = int(ord_id_str)
