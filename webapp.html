@@ -8,19 +8,19 @@
   <style>
     :root {
       --pearl: #f8fafc;
-      --sky: #e0f2fe;
-      --lavender: #ede9fe;
-      --gold-bg: #fef3c7;
-      --gold-text: #92400e;
-      --gold-border: rgba(217, 119, 6, 0.32);
-      --glass: rgba(255, 255, 255, 0.78);
-      --glass-strong: rgba(255, 255, 255, 0.92);
-      --glass-border: rgba(255, 255, 255, 0.95);
+      --sky: #e2e8f0;
+      --lavender: #dbeafe;
+      --gold-bg: #f1f5f9;
+      --gold-text: #1e3a8a;
+      --gold-border: rgba(30, 58, 138, 0.22);
+      --glass: rgba(255, 255, 255, 0.92);
+      --glass-strong: #ffffff;
+      --glass-border: rgba(203, 213, 225, 0.8);
       --text: #0f172a;
       --subtext: #1e293b;
-      --muted-ink: #334155;
-      --primary: #3b82f6;
-      --primary-deep: #2563eb;
+      --muted-ink: #475569;
+      --primary: #1e3a8a;
+      --primary-deep: #0f172a;
       --emerald: #059669;
       --danger: #dc2626;
       --shadow-soft: 0 10px 28px rgba(30, 41, 59, 0.08);
@@ -72,7 +72,7 @@
     }
     .user-sub { font-size: 13px; color: var(--muted-ink); font-weight: 600; line-height: 1.45; }
 
-    .header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .icon-btn {
       width: 36px; height: 36px; border-radius: 11px; border: 1px solid rgba(148, 163, 184, 0.25);
       background: var(--glass-strong); color: var(--text); font-size: 15px; cursor: pointer;
@@ -339,6 +339,7 @@
       </div>
     </div>
     <div class="header-actions">
+      <button class="icon-btn" id="langBtn" onclick="toggleLang()" title="Language" style="width:auto;padding:0 9px;font-size:12px;font-weight:800;">EN</button>
       <button class="icon-btn" onclick="loadData(true)" title="Refresh">🔄</button>
       <div class="credit-pill" onclick="switchTab('topup')">💰 <span id="creditVal">$0</span></div>
     </div>
@@ -355,6 +356,12 @@
           <button class="btn btn-gold" style="width:auto;padding:8px 12px;font-size:12px;" onclick="openContact()">💬 Admin</button>
         </div>
         <div class="promo-banner" id="promoBanner"></div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px;">
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('phones')">📱 Phones</button>
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('resources')">📚 Free</button>
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('promos')">🎁 Promos</button>
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('account')">👤 Account</button>
+        </div>
       </div>
     </div>
 
@@ -367,6 +374,47 @@
     </div>
     <div class="cats" id="catList"></div>
     <div class="grid" id="prodGrid"></div>
+  </div>
+
+  <div id="view-phones" style="display:none;">
+    <div class="list" style="padding-bottom:0;">
+      <div class="sub-head">
+        <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
+        <div class="sub-title">📱 Mobile Phones</div>
+      </div>
+      <input class="search-input" id="phoneSearchBox" placeholder="🔍 ស្វែងរកម៉ាក ឬម៉ូដែលទូរស័ព្ទ..." oninput="renderPhones()" style="margin-top:8px;" />
+    </div>
+    <div class="grid" id="phonesGrid"></div>
+  </div>
+
+  <div id="view-resources" style="display:none;">
+    <div class="list" style="padding-bottom:0;">
+      <div class="sub-head">
+        <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
+        <div class="sub-title">📚 Free Resources</div>
+      </div>
+    </div>
+    <div class="list" id="resourcesList"></div>
+  </div>
+
+  <div id="view-promos" style="display:none;">
+    <div class="list" style="padding-bottom:0;">
+      <div class="sub-head">
+        <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
+        <div class="sub-title">🎁 Promotions & Coupons</div>
+      </div>
+    </div>
+    <div class="list" id="promosList"></div>
+  </div>
+
+  <div id="view-account" style="display:none;">
+    <div class="list">
+      <div class="sub-head">
+        <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
+        <div class="sub-title">👤 My Account</div>
+      </div>
+      <div class="row-card" id="accountCard"></div>
+    </div>
   </div>
 
   <div id="view-buytools" style="display:none;">
@@ -469,6 +517,26 @@
     </div>
   </div>
 
+  <div class="modal-bg" id="phoneModal" onclick="if(event.target===this)closePhoneModal()">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
+        <div style="font-weight:800;font-size:16.5px;line-height:1.45;" id="pTitle"></div>
+        <button class="chip" onclick="closePhoneModal()">✕</button>
+      </div>
+      <div style="font-size:13px;color:var(--subtext);margin-top:4px;font-weight:600;" id="pMeta"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:#f1f5f9;border:1px solid rgba(148,163,184,0.25);">
+        <span style="font-weight:700;color:var(--text);" id="pPrice">តម្លៃ៖ $0</span>
+        <span style="font-weight:700;" id="pCredit">Credit៖ $0</span>
+      </div>
+      <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="pDesc"></div>
+      <input id="pNote" class="search-input" style="margin:12px 0;" placeholder="📍 លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន..." />
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-sec" style="width:auto;padding:10px 14px;" onclick="closePhoneModal()">← ត្រឡប់</button>
+        <button class="btn" id="pBuyBtn" onclick="confirmPhoneBuy()">📱 ទិញឥឡូវ</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-bg" id="toolModal" onclick="if(event.target===this)closeToolModal()">
     <div class="modal">
       <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
@@ -537,14 +605,16 @@ function syncBackButton() {
   if (!tg || !tg.BackButton) return;
   const buyOpen = document.getElementById("buyModal").classList.contains("open");
   const toolOpen = document.getElementById("toolModal").classList.contains("open");
+  const phOpen = document.getElementById("phoneModal").classList.contains("open");
   const resOpen = document.getElementById("resultModal").classList.contains("open");
-  if (buyOpen || toolOpen || resOpen || activeTab !== "shop") tg.BackButton.show();
+  if (buyOpen || toolOpen || phOpen || resOpen || activeTab !== "shop") tg.BackButton.show();
   else tg.BackButton.hide();
 }
 if (tg && tg.BackButton) {
   tg.BackButton.onClick(() => {
     if (document.getElementById("buyModal").classList.contains("open")) closeModal();
     else if (document.getElementById("toolModal").classList.contains("open")) closeToolModal();
+    else if (document.getElementById("phoneModal").classList.contains("open")) closePhoneModal();
     else if (document.getElementById("resultModal").classList.contains("open")) closeResult();
     else if (activeTab !== "shop") switchTab("shop");
   });
@@ -607,6 +677,10 @@ async function loadData(showMsg = false) {
     renderProducts();
     renderBuyTools();
     renderTools();
+    renderPhones();
+    renderResources();
+    renderPromos();
+    renderAccount();
     renderOrders();
     handleDeepLink();
     if (showMsg) toast("🔄 បានធ្វើបច្ចុប្បន្នភាព!");
@@ -614,14 +688,110 @@ async function loadData(showMsg = false) {
     toast("⚠️ មិនអាចតភ្ជាប់ Server បានទេ");
   }
 }
+let curLang = "km";
+function toggleLang() {
+  curLang = curLang === "km" ? "en" : "km";
+  const btn = document.getElementById("langBtn");
+  if (btn) btn.textContent = curLang === "km" ? "EN" : "ខ្មែរ";
+  const sub = document.querySelector(".hero-sub");
+  if (sub) sub.textContent = curLang === "km" ? "ទិញ និងជួល Tool រហ័ស ទំនុកចិត្តខ្ពស់ ២៤/៧" : "Fast & Trusted Mobile & Digital Marketplace 24/7";
+  const sb = document.getElementById("searchBox");
+  if (sb) sb.placeholder = curLang === "km" ? "🔍 ស្វែងរក Tool ឬសេវាកម្ម..." : "🔍 Search phones, tools, services...";
+  toast(curLang === "km" ? "🇰🇭 ភាសាខ្មែរ" : "🇬🇧 English");
+}
 function switchTab(name) {
   activeTab = name;
-  ["shop", "buytools", "tools", "topup", "orders"].forEach(t => {
-    document.getElementById("view-" + t).style.display = t === name ? "block" : "none";
-    document.getElementById("tab-" + t).classList.toggle("active", t === name);
+  ["shop", "buytools", "tools", "topup", "orders", "phones", "resources", "promos", "account"].forEach(t => {
+    const el = document.getElementById("view-" + t);
+    if (el) el.style.display = t === name ? "block" : "none";
+    const tab = document.getElementById("tab-" + t);
+    if (tab) tab.classList.toggle("active", t === name);
   });
   window.scrollTo({ top: 0, behavior: "smooth" });
   syncBackButton();
+}
+function renderPhones() {
+  const grid = document.getElementById("phonesGrid");
+  if (!grid) return;
+  const q = ((document.getElementById("phoneSearchBox") || {}).value || "").toLowerCase().trim();
+  const list = (state.phones || []).filter(p => !q || `${p.brand} ${p.model_name} ${p.specs}`.toLowerCase().includes(q));
+  if (!list.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មានទូរស័ព្ទទេ</div>`;
+    return;
+  }
+  grid.innerHTML = list.map(p => `
+    <div class="card">
+      <div>
+        <div class="prod-cat">${p.condition === "NEW" ? "✨ NEW" : "♻️ USED"} • ${esc(p.brand)}</div>
+        <div class="prod-name">${esc(p.model_name)} (${esc(p.storage || "-")})</div>
+      </div>
+      <div>
+        <div class="prod-foot">
+          <span class="price">${fmt(p.price)}</span>
+          <span class="stock">ស្តុក ${p.stock}</span>
+        </div>
+        <button class="btn" style="margin-top:8px;" onclick="openPhoneModal(${p.id})">📱 មើល / ទិញ</button>
+      </div>
+    </div>
+  `).join("");
+}
+let selectedPhone = null;
+function openPhoneModal(pid) {
+  selectedPhone = (state.phones || []).find(x => x.id === pid);
+  if (!selectedPhone) return;
+  document.getElementById("pTitle").textContent = `${selectedPhone.brand} ${selectedPhone.model_name}`;
+  document.getElementById("pMeta").textContent = `${selectedPhone.condition} • ${selectedPhone.storage} • ${selectedPhone.color} • Stock: ${selectedPhone.stock}`;
+  document.getElementById("pPrice").textContent = `តម្លៃ៖ ${fmt(selectedPhone.price)}`;
+  const cred = Number(state.credit || 0);
+  const pCred = document.getElementById("pCredit");
+  pCred.textContent = `Credit៖ ${fmt(cred)}`;
+  pCred.style.color = (cred > 0 && cred >= Number(selectedPhone.price)) ? "#2563eb" : "#dc2626";
+  document.getElementById("pDesc").textContent = `${selectedPhone.specs || ""}\n${selectedPhone.condition_desc || ""}`.trim() || "ទូរស័ព្ទគុណភាពល្អ";
+  document.getElementById("pNote").value = "";
+  document.getElementById("phoneModal").classList.add("open");
+  syncBackButton();
+}
+function closePhoneModal() { document.getElementById("phoneModal").classList.remove("open"); syncBackButton(); }
+async function confirmPhoneBuy() {
+  if (!selectedPhone) return;
+  const note = (document.getElementById("pNote").value || "").trim();
+  const btn = document.getElementById("pBuyBtn");
+  btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
+  try {
+    const res = await api("/webapp/api/phone_buy", { phone_id: selectedPhone.id, note });
+    if (!res.ok) { toast("⚠️ " + (res.error || "បរាជ័យ")); }
+    else { closePhoneModal(); await loadData(false); toast(`✅ បញ្ជាទិញទូរស័ព្ទ #${res.order_id} ជោគជ័យ!`); }
+  } finally { btn.disabled = false; btn.textContent = "📱 ទិញឥឡូវ"; }
+}
+function renderResources() {
+  const el = document.getElementById("resourcesList");
+  if (!el) return;
+  const list = state.resources || [];
+  if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">មិនទាន់មានឯកសារទេ</div>`; return; }
+  el.innerHTML = list.map(r => `<div class="row-card"><b>📚 ${esc(r.title)}</b><div style="font-size:12.5px;color:var(--subtext);margin-top:4px;">${esc(r.description || r.res_type)}</div></div>`).join("");
+}
+function renderPromos() {
+  const el = document.getElementById("promosList");
+  if (!el) return;
+  const list = state.promotions || [];
+  if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">មិនទាន់មានប្រម៉ូសិនទេ</div>`; return; }
+  el.innerHTML = list.map(p => `<div class="row-card"><b>🎁 ${esc(p.title)}</b>${p.coupon_code ? ` <span class="stock">${esc(p.coupon_code)}</span>` : ""}<div style="font-size:13px;color:var(--subtext);margin-top:4px;">${esc(p.description)}</div></div>`).join("");
+}
+function renderAccount() {
+  const el = document.getElementById("accountCard");
+  if (!el) return;
+  const loy = state.loyalty || { vip_level: "Standard", points: 0 };
+  el.innerHTML = `
+    <div style="font-weight:800;font-size:16px;margin-bottom:8px;">👤 ${esc(state.user_name || "Customer")}</div>
+    <div style="font-size:13.5px;line-height:1.7;">
+      🆔 User ID: <code>${state.user_id || "-"}</code><br/>
+      💰 Wallet: <b style="color:#059669;">${fmt(state.credit)}</b><br/>
+      🏅 VIP Level: <b>${esc(loy.vip_level)}</b> (${loy.points} pts)
+    </div>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button class="btn" onclick="switchTab('topup')">💰 ដាក់ប្រាក់</button>
+      <button class="btn btn-gold" onclick="openContact()">🎧 Support</button>
+    </div>`;
 }
 function renderTicker() {
   const wrap = document.getElementById("tickerWrap");

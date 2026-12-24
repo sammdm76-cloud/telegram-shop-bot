@@ -221,7 +221,7 @@ async def send_security_alert(
 
 
 def _is_admin_action(update: Update) -> bool:
-    if update.callback_query and (update.callback_query.data or "").startswith(("admin:", "br_adm:")):
+    if update.callback_query and (update.callback_query.data or "").startswith(("admin:", "br_adm:", "aio_adm:")):
         return True
     if update.message and update.message.text:
         txt = update.message.text.strip().lower()
@@ -822,21 +822,25 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
         )
     rows.extend(
         [
-            [InlineKeyboardButton("🛍️ មើលទំនិញ", callback_data="shop:categories", style="success")],
-        [
-            InlineKeyboardButton("🛒 Buy & ⏳ Rent Tool", callback_data="br:menu", style="primary"),
-        ],
-        [
-            InlineKeyboardButton("🎁 ឯកសារ & វីដេអូ (Free+Paid)", callback_data="free:list", style="primary"),
-            InlineKeyboardButton(f"💰 Credit: {fmt_price(credit)} (+)", callback_data="credit:topup", style="success"),
-        ],
-        [
-            InlineKeyboardButton(cart_label, callback_data="cart:view", style="primary"),
-            InlineKeyboardButton("📦 ការកម្ម៉ង់របស់ខ្ញុំ", callback_data="orders:mine", style="primary"),
-        ],
             [
-                InlineKeyboardButton("ℹ️ អំពីហាង & ការទូទាត់", callback_data="shop:info", style="primary"),
-                InlineKeyboardButton("🛟 Customer Support", callback_data="support:menu", style="primary"),
+                InlineKeyboardButton("📱 Mobile Phones", callback_data="aio:phones:ALL:0", style="primary"),
+                InlineKeyboardButton("🌐 Digital Tools", callback_data="shop:categories", style="success"),
+            ],
+            [
+                InlineKeyboardButton("🛒 Buy Tool", callback_data="br:buy_list:0", style="primary"),
+                InlineKeyboardButton("⏳ Rent Tool", callback_data="br:rent_list:0", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("📚 Free Resources", callback_data="free:list", style="primary"),
+                InlineKeyboardButton("🎁 Promotions", callback_data="aio:promos", style="primary"),
+            ],
+            [
+                InlineKeyboardButton("📦 My Orders", callback_data="aio:my_orders", style="primary"),
+                InlineKeyboardButton(f"💰 My Wallet ({fmt_price(credit)})", callback_data="credit:topup", style="success"),
+            ],
+            [
+                InlineKeyboardButton("🎧 Customer Support", callback_data="support:menu", style="primary"),
+                InlineKeyboardButton("👤 My Account", callback_data="aio:account", style="primary"),
             ],
         ]
     )
@@ -3810,6 +3814,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             ],
             [InlineKeyboardButton("🔔 ប្រកាសស្តុកថ្មី (Stock Broadcast)", callback_data="admin:stock_bc:menu:0", style="success")],
             [InlineKeyboardButton("🛟 គ្រប់គ្រង Refund Requests", callback_data="admin:refunds", style="primary")],
+            [InlineKeyboardButton("📊 Executive Dashboard (All-in-One)", callback_data="aio_adm:dashboard", style="success")],
             [InlineKeyboardButton("📂 គ្រប់គ្រងឯកសារ & Link", callback_data="admin:free_menu", style="success")],
             [
                 InlineKeyboardButton("🛠️ Buy & Rent Tools (Admin)", callback_data="br_adm:menu", style="primary"),
@@ -7741,6 +7746,7 @@ def start_health_server() -> None:
                     _send_json(self, 401, {"ok": False, "error": "Invalid Telegram initData"})
                     return
                 uid = int(tg_user["id"])
+                import all_in_one_db as aiodb
                 import buy_rent_db as brdb
                 qs_wa = parse_qs(parsed.query)
                 force_sync = (qs_wa.get("refresh", ["0"])[0] == "1")
@@ -7848,6 +7854,28 @@ def start_health_server() -> None:
                             for t in tools
                         ],
                         "orders": rich_orders,
+                        "phones": [
+                            {
+                                "id": ph["id"],
+                                "brand": ph["brand"],
+                                "model_name": ph["model_name"],
+                                "condition": ph["condition"],
+                                "storage": ph["storage"],
+                                "color": ph["color"],
+                                "specs": ph["specs"],
+                                "condition_desc": ph["condition_desc"],
+                                "price": float(ph["price"]),
+                                "stock": int(ph["stock"]),
+                                "status": ph["status"],
+                            }
+                            for ph in aiodb.list_mobile_phones(available_only=True)
+                        ],
+                        "promotions": aiodb.list_promotions(active_only=True),
+                        "resources": [
+                            {"id": r["id"], "title": r["title"], "res_type": r["res_type"], "description": r.get("description", "")}
+                            for r in (db.get_free_resources() if hasattr(db, "get_free_resources") else [])
+                        ],
+                        "loyalty": aiodb.get_loyalty(uid),
                     },
                 )
                 return
@@ -7983,6 +8011,49 @@ def start_health_server() -> None:
                             "new_balance": db.get_user_credit(uid),
                         },
                     )
+                    return
+
+                if parsed.path == "/webapp/api/phone_buy":
+                    import all_in_one_db as aiodb
+                    pid = int(data.get("phone_id", 0) or 0)
+                    note = str(data.get("note", "") or "").strip()[:250] or "-"
+                    ph = aiodb.get_mobile_phone(pid)
+                    if not ph or int(ph["stock"]) <= 0:
+                        _send_json(self, 404, {"ok": False, "error": "ទូរស័ព្ទនេះអស់ស្តុកហើយ"})
+                        return
+                    price = round(float(ph["price"]), 2)
+                    if not db.deduct_user_credit(uid, price):
+                        _send_json(self, 402, {"ok": False, "error": "Credit មិនគ្រប់គ្រាន់ទេ!"})
+                        return
+                    ok, order, err = aiodb.create_mobile_order(
+                        user_id=uid,
+                        username=tg_user.get("username"),
+                        customer_name=tg_user.get("first_name") or "Customer",
+                        phone_id=pid,
+                        quantity=1,
+                        delivery_note=note,
+                        tx_ref=f"wa_mob:{uid}:{pid}:{int(time.time() * 1000)}",
+                    )
+                    if not ok or not order:
+                        db.add_user_credit(uid, price)
+                        _send_json(self, 400, {"ok": False, "error": err})
+                        return
+                    aiodb.add_loyalty_points(uid, max(1, int(price)))
+                    aiodb.log_audit(uid, "WA_MOBILE_ORDER", order["order_code"], order["phone_title"])
+                    _send_telegram_sync(
+                        uid,
+                        f"✅ <b>បញ្ជាទិញទូរស័ព្ទជោគជ័យ!</b>\n\n"
+                        f"🆔 Order ID: <b>#{order['order_code']}</b>\n"
+                        f"📱 Model: <b>{html.escape(order['phone_title'])}</b>\n"
+                        f"💵 ចំនួនប្រាក់: <b>{fmt_price(price)}</b>\n"
+                        f"📌 ស្ថានភាព: <b>⏳ PENDING</b>",
+                    )
+                    threading.Thread(
+                        target=_notify_admins_sync,
+                        args=(f"📱 <b>Mini App Mobile Order #{order['order_code']}</b>\n👤 {html.escape(str(tg_user.get('first_name') or uid))}\n📱 {html.escape(order['phone_title'])}\n💵 {fmt_price(price)}\n📍 <code>{html.escape(note)}</code>",),
+                        daemon=True,
+                    ).start()
+                    _send_json(self, 200, {"ok": True, "order_id": order["order_code"], "new_balance": db.get_user_credit(uid)})
                     return
 
                 if parsed.path == "/webapp/api/br_buy":
@@ -8407,7 +8478,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|support:|br:|br_adm:|admin:menu|admin:list_prod|admin:orders|admin:stock_bc:|admin:refunds|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|support:|br:|br_adm:|aio:|aio_adm:|admin:menu|admin:list_prod|admin:orders|admin:stock_bc:|admin:refunds|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
         ),
     ]
 
@@ -8757,6 +8828,8 @@ def main() -> None:
     )
     import buy_rent_module
     buy_rent_module.register_buy_rent_handlers(app, is_admin, list(ADMIN_IDS), CURRENCY)
+    import all_in_one_module
+    all_in_one_module.register_all_in_one_handlers(app, is_admin, list(ADMIN_IDS), CURRENCY, bool(CAMSTORE_API_KEY))
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
     app.add_handler(CallbackQueryHandler(credit_check_khqr_cb, pattern="^credit:check_khqr:"))
