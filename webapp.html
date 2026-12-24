@@ -645,19 +645,25 @@ function renderCats() {
     `<button class="chip ${activeCat === c ? "active" : ""}" onclick="activeCat='${esc(c).replace(/'/g,"\\'")}';renderCats();renderProducts();">${c === "ALL" ? "ទាំងអស់" : esc(c)}</button>`
   ).join("");
 }
+function _matchQuery(item, q) {
+  if (!q) return true;
+  const hay = `${item.name || ""} ${item.category || ""} ${item.description || ""}`.toLowerCase();
+  return hay.includes(q);
+}
 function renderProducts() {
   const q = (document.getElementById("searchBox").value || "").toLowerCase().trim();
-  const list = (state.products || []).filter(p => {
-    if (activeCat !== "ALL" && p.category !== activeCat) return false;
-    if (q && !p.name.toLowerCase().includes(q) && !p.category.toLowerCase().includes(q)) return false;
-    return true;
+  const prods = (state.products || []).filter(p => {
+    if (!q && activeCat !== "ALL" && p.category !== activeCat) return false;
+    return _matchQuery(p, q);
   });
+  const buyMatches = q ? (state.buy_tools || []).filter(t => _matchQuery(t, q)) : [];
+  const rentMatches = q ? (state.tools || []).filter(t => _matchQuery(t, q)) : [];
   const grid = document.getElementById("prodGrid");
-  if (!list.length) {
+  if (!prods.length && !buyMatches.length && !rentMatches.length) {
     grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនមានទំនិញទេ</div>`;
     return;
   }
-  grid.innerHTML = list.map(p => `
+  const prodCards = prods.map(p => `
     <div class="card">
       <div>
         <div class="prod-cat">${esc(p.category)}</div>
@@ -673,15 +679,44 @@ function renderProducts() {
         </button>
       </div>
     </div>
-  `).join("");
+  `);
+  const buyCards = buyMatches.map(t => `
+    <div class="card">
+      <div>
+        <div class="prod-cat">🛒 ${esc(t.category || "Buy Tool")}</div>
+        <div class="prod-name">${esc(t.name)}</div>
+      </div>
+      <div>
+        <div class="prod-foot">
+          <span class="price">${fmt(t.price)}</span>
+          <span class="stock">${t.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}</span>
+        </div>
+        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${t.id})">🛒 មើល / ទិញ</button>
+      </div>
+    </div>
+  `);
+  const rentCards = rentMatches.map(t => `
+    <div class="card">
+      <div>
+        <div class="prod-cat">⏳ ${esc(t.category || "Rent Tool")}</div>
+        <div class="prod-name">${esc(t.name)}</div>
+      </div>
+      <div>
+        <div class="prod-foot">
+          <span class="price">${fmt(t.price)}</span>
+          <span class="stock">${t.duration ? "⏳ " + esc(t.duration) : "⏳ ជួល"}</span>
+        </div>
+        <button class="btn" style="margin-top:8px;" onclick="openToolModal(${t.id})">⏳ មើល / ជួល</button>
+      </div>
+    </div>
+  `);
+  grid.innerHTML = [...prodCards, ...buyCards, ...rentCards].join("");
 }
 function renderBuyTools() {
   const grid = document.getElementById("buyToolsGrid");
   if (!grid) return;
   const q = ((document.getElementById("buyToolSearchBox") || {}).value || "").toLowerCase().trim();
-  const list = (state.buy_tools || []).filter(t =>
-    !q || (t.name || "").toLowerCase().includes(q) || (t.category || "").toLowerCase().includes(q)
-  );
+  const list = (state.buy_tools || []).filter(t => _matchQuery(t, q));
   if (!list.length) {
     grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មាន Buy Tool ទេ</div>`;
     return;
@@ -720,9 +755,7 @@ function openBrBuy(tid) {
 function renderTools() {
   const el = document.getElementById("toolsList");
   const q = ((document.getElementById("toolSearchBox") || {}).value || "").toLowerCase().trim();
-  const list = (state.tools || []).filter(t =>
-    !q || (t.name || "").toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q)
-  );
+  const list = (state.tools || []).filter(t => _matchQuery(t, q));
   if (!list.length) {
     el.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មាន Tool/Box ទេ</div>`;
     return;
