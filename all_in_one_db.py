@@ -172,6 +172,53 @@ def init_aio_db() -> None:
                 );
                 """
             )
+    migrate_phones_to_used()
+
+
+def migrate_phones_to_used() -> int:
+    """Safely move non-Digital-Tools products (e.g. OPPO, VIVO, HONOR) to mobile_phones (USED) once."""
+    moved = 0
+    now = _now()
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM products WHERE is_active = 1 AND LOWER(TRIM(category)) != 'digital tools'"
+        ).fetchall()
+        for r in rows:
+            p = dict(r)
+            brand = str(p.get("category") or "Phone").strip()
+            model = str(p.get("name") or "Model").strip()
+            exists = conn.execute(
+                "SELECT id FROM mobile_phones WHERE LOWER(brand) = LOWER(?) AND LOWER(model_name) = LOWER(?) AND is_deleted = 0 LIMIT 1",
+                (brand, model),
+            ).fetchone()
+            if not exists:
+                photos = json.dumps([p["image_file_id"]] if p.get("image_file_id") else [])
+                stock = max(0, int(p.get("stock", 1)))
+                status = "AVAILABLE" if stock > 0 else "SOLD_OUT"
+                params = (
+                    brand, model, "USED", "", "", "",
+                    str(p.get("description") or ""),
+                    round(float(p.get("price") or 0), 2),
+                    stock, status, photos, now, now,
+                )
+                conn.execute(
+                    """
+                    INSERT INTO mobile_phones (
+                        brand, model_name, condition, storage, color, specs,
+                        condition_desc, price, stock, status, photos_json,
+                        is_deleted, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    """,
+                    params,
+                )
+                moved += 1
+            conn.execute("UPDATE products SET is_active = 0 WHERE id = ?", (p["id"],))
+        try:
+            conn.execute("DELETE FROM brands WHERE LOWER(TRIM(name)) != 'digital tools'")
+        except Exception:
+            pass
+    return moved
 
 
 def log_audit(actor_id: int, action: str, target: str = "", detail: str = "") -> None:

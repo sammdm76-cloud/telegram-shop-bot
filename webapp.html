@@ -383,6 +383,11 @@
         <div class="sub-title">📱 Mobile Phones</div>
       </div>
       <input class="search-input" id="phoneSearchBox" placeholder="🔍 ស្វែងរកម៉ាក ឬម៉ូដែលទូរស័ព្ទ..." oninput="renderPhones()" style="margin-top:8px;" />
+      <div class="cats" style="padding:8px 0 0;">
+        <button class="chip active" id="phf-ALL" onclick="setPhoneCond('ALL')">ទាំងអស់</button>
+        <button class="chip" id="phf-NEW" onclick="setPhoneCond('NEW')">✨ New</button>
+        <button class="chip" id="phf-USED" onclick="setPhoneCond('USED')">♻️ Used</button>
+      </div>
     </div>
     <div class="grid" id="phonesGrid"></div>
   </div>
@@ -714,11 +719,23 @@ function switchTab(name) {
   window.scrollTo({ top: 0, behavior: "smooth" });
   syncBackButton();
 }
+let phoneCondFilter = "ALL";
+function setPhoneCond(c) {
+  phoneCondFilter = c;
+  ["ALL", "NEW", "USED"].forEach(k => {
+    const el = document.getElementById("phf-" + k);
+    if (el) el.classList.toggle("active", k === c);
+  });
+  renderPhones();
+}
 function renderPhones() {
   const grid = document.getElementById("phonesGrid");
   if (!grid) return;
   const q = ((document.getElementById("phoneSearchBox") || {}).value || "").toLowerCase().trim();
-  const list = (state.phones || []).filter(p => !q || `${p.brand} ${p.model_name} ${p.specs}`.toLowerCase().includes(q));
+  const list = (state.phones || []).filter(p =>
+    (phoneCondFilter === "ALL" || p.condition === phoneCondFilter) &&
+    (!q || `${p.brand} ${p.model_name} ${p.specs}`.toLowerCase().includes(q))
+  );
   if (!list.length) {
     grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មានទូរស័ព្ទទេ</div>`;
     return;
