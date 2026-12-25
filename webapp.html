@@ -705,7 +705,7 @@ async function loadData(showMsg = false) {
     handleDeepLink();
     if (showMsg) toast("🔄 បានធ្វើបច្ចុប្បន្នភាព!");
   } catch (e) {
-    toast("⚠️ មិនអាចតភ្ជាប់ Server បានទេ");
+    toast("⚠️ " + (e && e.message ? e.message : "មិនអាចតភ្ជាប់ Server បានទេ"));
   }
 }
 let curLang = localStorage.getItem("hu_lang") || "km";

@@ -7833,147 +7833,151 @@ def start_health_server() -> None:
                 return
 
             if parsed.path == "/webapp/api/init":
-                tg_user = _verify_tg_webapp_init_data(self.headers.get("X-Tg-Init-Data", ""))
-                if not tg_user:
-                    _send_json(self, 401, {"ok": False, "error": "Invalid Telegram initData"})
-                    return
-                uid = int(tg_user["id"])
-                import all_in_one_db as aiodb
-                import buy_rent_db as brdb
-                qs_wa = parse_qs(parsed.query)
-                force_sync = (qs_wa.get("refresh", ["0"])[0] == "1")
-                if force_sync and hasattr(db, "_READ_CACHE"):
-                    db._READ_CACHE.clear()
-                prods = db.get_all_products(active_only=True)
                 try:
-                    _sync_camstore_stock_sync(prods, force=force_sync)
-                except Exception:
-                    pass
-                buy_tools = brdb.list_tools(buy_only=True, available_only=True)
-                tools = brdb.list_tools(rent_only=True, available_only=True)
-                orders = db.get_user_orders(uid, limit=15)
-                rich_orders = []
-                for o in orders:
-                    full_o = db.get_order(o["id"]) if hasattr(db, "get_order") else None
-                    items = (full_o or {}).get("items", [])
-                    rich_orders.append(
+                    tg_user = _verify_tg_webapp_init_data(self.headers.get("X-Tg-Init-Data", ""))
+                    if not tg_user:
+                        _send_json(self, 401, {"ok": False, "error": "Invalid Telegram initData"})
+                        return
+                    uid = int(tg_user["id"])
+                    import all_in_one_db as aiodb
+                    import buy_rent_db as brdb
+                    qs_wa = parse_qs(parsed.query)
+                    force_sync = (qs_wa.get("refresh", ["0"])[0] == "1")
+                    if force_sync and hasattr(db, "_READ_CACHE"):
+                        db._READ_CACHE.clear()
+                    prods = db.get_all_products(active_only=True)
+                    try:
+                        _sync_camstore_stock_sync(prods, force=force_sync)
+                    except Exception:
+                        pass
+                    buy_tools = brdb.list_tools(buy_only=True, available_only=True)
+                    tools = brdb.list_tools(rent_only=True, available_only=True)
+                    orders = db.get_user_orders(uid, limit=15)
+                    rich_orders = []
+                    for o in orders:
+                        full_o = db.get_order(o["id"]) if hasattr(db, "get_order") else None
+                        items = (full_o or {}).get("items", [])
+                        rich_orders.append(
+                            {
+                                "id": o["id"],
+                                "total_amount": float(o["total_amount"]),
+                                "status": o["status"],
+                                "payment_method": o.get("payment_method", ""),
+                                "created_at": o["created_at"],
+                                "items": [
+                                    {
+                                        "name": it.get("product_name", "Item"),
+                                        "qty": int(it.get("quantity", 1)),
+                                        "price": float(it.get("price", 0)),
+                                    }
+                                    for it in items
+                                ],
+                            }
+                        )
+                    for bo in brdb.get_user_br_orders(uid, limit=15):
+                        rich_orders.append(
+                            {
+                                "id": bo["order_code"],
+                                "total_amount": float(bo["amount_paid"]),
+                                "status": bo["status"],
+                                "payment_method": "Credit",
+                                "created_at": bo["created_at"],
+                                "items": [
+                                    {
+                                        "name": f"[{bo['order_type']}] {bo['tool_name']}" + (f" ({bo['rental_duration']})" if bo.get("rental_duration") else ""),
+                                        "qty": 1,
+                                        "price": float(bo["amount_paid"]),
+                                    }
+                                ],
+                            }
+                        )
+                    rich_orders.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+                    _send_json(
+                        self,
+                        200,
                         {
-                            "id": o["id"],
-                            "total_amount": float(o["total_amount"]),
-                            "status": o["status"],
-                            "payment_method": o.get("payment_method", ""),
-                            "created_at": o["created_at"],
-                            "items": [
+                            "ok": True,
+                            "user_id": uid,
+                            "shop_name": SHOP_NAME,
+                            "currency": CURRENCY,
+                            "shop_notice": (db.get_setting("shop_notice", "") or "").strip(),
+                            "contact_url": ADMIN_CONTACT_URL,
+                            "user_name": tg_user.get("first_name") or "Customer",
+                            "credit": db.get_user_credit(uid),
+                            "brands": db.get_brands(),
+                            "products": [
                                 {
-                                    "name": it.get("product_name", "Item"),
-                                    "qty": int(it.get("quantity", 1)),
-                                    "price": float(it.get("price", 0)),
+                                    "id": p["id"],
+                                    "name": p["name"],
+                                    "category": p["category"],
+                                    "price": float(p["price"]),
+                                    "stock": int(p["stock"]),
+                                    "description": p.get("description", ""),
                                 }
-                                for it in items
+                                for p in prods
                             ],
-                        }
-                    )
-                for bo in brdb.get_user_br_orders(uid, limit=15):
-                    rich_orders.append(
-                        {
-                            "id": bo["order_code"],
-                            "total_amount": float(bo["amount_paid"]),
-                            "status": bo["status"],
-                            "payment_method": "Credit",
-                            "created_at": bo["created_at"],
-                            "items": [
+                            "buy_tools": [
                                 {
-                                    "name": f"[{bo['order_type']}] {bo['tool_name']}" + (f" ({bo['rental_duration']})" if bo.get("rental_duration") else ""),
-                                    "qty": 1,
-                                    "price": float(bo["amount_paid"]),
+                                    "id": t["id"],
+                                    "name": t["name"],
+                                    "category": t.get("category", "Tool"),
+                                    "price": float(t.get("buy_price") or 0),
+                                    "delivery_mode": t.get("buy_delivery_mode", "INSTANT"),
+                                    "description": t.get("description", ""),
                                 }
+                                for t in buy_tools
                             ],
-                        }
+                            "tools": [
+                                {
+                                    "id": t["id"],
+                                    "name": t["name"],
+                                    "category": t.get("category", "Tool"),
+                                    "deal_type": "rent",
+                                    "duration": next(
+                                        (lbl for k, lbl in [("rent_hourly_price", "Hourly"), ("rent_daily_price", "Daily"), ("rent_monthly_price", "Monthly"), ("rent_yearly_price", "Yearly")] if float(t.get(k) or 0) > 0),
+                                        "",
+                                    ),
+                                    "rent_hourly_price": float(t.get("rent_hourly_price") or 0),
+                                    "rent_daily_price": float(t.get("rent_daily_price") or 0),
+                                    "rent_monthly_price": float(t.get("rent_monthly_price") or 0),
+                                    "rent_yearly_price": float(t.get("rent_yearly_price") or 0),
+                                    "price": min(
+                                        [float(t.get(k) or 0) for k in ("rent_hourly_price", "rent_daily_price", "rent_monthly_price", "rent_yearly_price") if float(t.get(k) or 0) > 0] or [0.0]
+                                    ),
+                                    "stock": 1 if t.get("is_available", 1) else 0,
+                                    "description": t.get("description", ""),
+                                }
+                                for t in tools
+                            ],
+                            "orders": rich_orders,
+                            "phone_brands": aiodb.PHONE_BRANDS,
+                            "phones": [
+                                {
+                                    "id": ph["id"],
+                                    "brand": aiodb.normalize_phone_brand(ph["brand"], ph["model_name"]),
+                                    "model_name": ph["model_name"],
+                                    "condition": ph["condition"],
+                                    "storage": ph["storage"],
+                                    "color": ph["color"],
+                                    "specs": ph["specs"],
+                                    "condition_desc": ph["condition_desc"],
+                                    "price": float(ph["price"]),
+                                    "stock": int(ph["stock"]),
+                                    "status": ph["status"],
+                                }
+                                for ph in aiodb.list_mobile_phones(available_only=False)
+                            ],
+                            "promotions": aiodb.list_promotions(active_only=True),
+                            "resources": [
+                                {"id": r["id"], "title": r["title"], "res_type": r["res_type"], "description": r.get("description", "")}
+                                for r in (db.get_free_resources() if hasattr(db, "get_free_resources") else [])
+                            ],
+                            "loyalty": aiodb.get_loyalty(uid),
+                        },
                     )
-                rich_orders.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
-                _send_json(
-                    self,
-                    200,
-                    {
-                        "ok": True,
-                        "user_id": uid,
-                        "shop_name": SHOP_NAME,
-                        "currency": CURRENCY,
-                        "shop_notice": (db.get_setting("shop_notice", "") or "").strip(),
-                        "contact_url": ADMIN_CONTACT_URL,
-                        "user_name": tg_user.get("first_name") or "Customer",
-                        "credit": db.get_user_credit(uid),
-                        "brands": db.get_brands(),
-                        "products": [
-                            {
-                                "id": p["id"],
-                                "name": p["name"],
-                                "category": p["category"],
-                                "price": float(p["price"]),
-                                "stock": int(p["stock"]),
-                                "description": p.get("description", ""),
-                            }
-                            for p in prods
-                        ],
-                        "buy_tools": [
-                            {
-                                "id": t["id"],
-                                "name": t["name"],
-                                "category": t.get("category", "Tool"),
-                                "price": float(t.get("buy_price") or 0),
-                                "delivery_mode": t.get("buy_delivery_mode", "INSTANT"),
-                                "description": t.get("description", ""),
-                            }
-                            for t in buy_tools
-                        ],
-                        "tools": [
-                            {
-                                "id": t["id"],
-                                "name": t["name"],
-                                "category": t.get("category", "Tool"),
-                                "deal_type": "rent",
-                                "duration": next(
-                                    (lbl for k, lbl in [("rent_hourly_price", "Hourly"), ("rent_daily_price", "Daily"), ("rent_monthly_price", "Monthly"), ("rent_yearly_price", "Yearly")] if float(t.get(k) or 0) > 0),
-                                    "",
-                                ),
-                                "rent_hourly_price": float(t.get("rent_hourly_price") or 0),
-                                "rent_daily_price": float(t.get("rent_daily_price") or 0),
-                                "rent_monthly_price": float(t.get("rent_monthly_price") or 0),
-                                "rent_yearly_price": float(t.get("rent_yearly_price") or 0),
-                                "price": min(
-                                    [float(t.get(k) or 0) for k in ("rent_hourly_price", "rent_daily_price", "rent_monthly_price", "rent_yearly_price") if float(t.get(k) or 0) > 0] or [0.0]
-                                ),
-                                "stock": 1 if t.get("is_available", 1) else 0,
-                                "description": t.get("description", ""),
-                            }
-                            for t in tools
-                        ],
-                        "orders": rich_orders,
-                        "phone_brands": aiodb.PHONE_BRANDS,
-                        "phones": [
-                            {
-                                "id": ph["id"],
-                                "brand": aiodb.normalize_phone_brand(ph["brand"], ph["model_name"]),
-                                "model_name": ph["model_name"],
-                                "condition": ph["condition"],
-                                "storage": ph["storage"],
-                                "color": ph["color"],
-                                "specs": ph["specs"],
-                                "condition_desc": ph["condition_desc"],
-                                "price": float(ph["price"]),
-                                "stock": int(ph["stock"]),
-                                "status": ph["status"],
-                            }
-                            for ph in aiodb.list_mobile_phones(available_only=False)
-                        ],
-                        "promotions": aiodb.list_promotions(active_only=True),
-                        "resources": [
-                            {"id": r["id"], "title": r["title"], "res_type": r["res_type"], "description": r.get("description", "")}
-                            for r in (db.get_free_resources() if hasattr(db, "get_free_resources") else [])
-                        ],
-                        "loyalty": aiodb.get_loyalty(uid),
-                    },
-                )
+                except Exception as exc:
+                    logger.exception("/webapp/api/init error: %s", exc)
+                    _send_json(self, 500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
                 return
 
             if parsed.path in ("/api/docs", "/api/v1/docs"):
