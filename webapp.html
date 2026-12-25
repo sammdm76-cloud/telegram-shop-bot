@@ -981,33 +981,33 @@ function renderProducts() {
       </div>
     </div>
   `);
-  const buyCards = buyMatches.map(t => `
+  const buyCards = buyMatches.map(item => `
     <div class="card">
       <div>
-        <div class="prod-cat">🛒 ${esc(t.category || "Buy Tool")}</div>
-        <div class="prod-name">${esc(t.name)}</div>
+        <div class="prod-cat">🛒 ${esc(item.category || "Buy Tool")}</div>
+        <div class="prod-name">${esc(item.name)}</div>
       </div>
       <div>
         <div class="prod-foot">
-          <span class="price">${fmt(t.price)}</span>
-          <span class="stock">${t.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}</span>
+          <span class="price">${fmt(item.price)}</span>
+          <span class="stock">${item.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${t.id})">${t("🛒 មើល / ទិញ", "🛒 View / Buy")}</button>
+        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${item.id})">${t("🛒 មើល / ទិញ", "🛒 View / Buy")}</button>
       </div>
     </div>
   `);
-  const rentCards = rentMatches.map(t => `
+  const rentCards = rentMatches.map(item => `
     <div class="card">
       <div>
-        <div class="prod-cat">⏳ ${esc(t.category || "Rent Tool")}</div>
-        <div class="prod-name">${esc(t.name)}</div>
+        <div class="prod-cat">⏳ ${esc(item.category || "Rent Tool")}</div>
+        <div class="prod-name">${esc(item.name)}</div>
       </div>
       <div>
         <div class="prod-foot">
-          <span class="price">${fmt(t.price)}</span>
-          <span class="stock">${t.duration ? "⏳ " + esc(t.duration) : "⏳ ជួល"}</span>
+          <span class="price">${fmt(item.price)}</span>
+          <span class="stock">${item.duration ? "⏳ " + esc(item.duration) : "⏳ ជួល"}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" onclick="openToolModal(${t.id})">${t("⏳ មើល / ជួល", "⏳ View / Rent")}</button>
+        <button class="btn" style="margin-top:8px;" onclick="openToolModal(${item.id})">${t("⏳ មើល / ជួល", "⏳ View / Rent")}</button>
       </div>
     </div>
   `);
@@ -1039,18 +1039,18 @@ function renderBuyTools() {
     grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មាន Buy Tool ទេ</div>`;
     return;
   }
-  grid.innerHTML = list.map(t => `
+  grid.innerHTML = list.map(item => `
     <div class="card">
       <div>
-        <div class="prod-cat">${esc(t.category || "Tool")}</div>
-        <div class="prod-name">${esc(t.name)}</div>
+        <div class="prod-cat">${esc(item.category || "Tool")}</div>
+        <div class="prod-name">${esc(item.name)}</div>
       </div>
       <div>
         <div class="prod-foot">
-          <span class="price">${fmt(t.price)}</span>
-          <span class="stock">${t.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}</span>
+          <span class="price">${fmt(item.price)}</span>
+          <span class="stock">${item.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${t.id})">${t("🛒 មើល / ទិញ", "🛒 View / Buy")}</button>
+        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${item.id})">${t("🛒 មើល / ទិញ", "🛒 View / Buy")}</button>
       </div>
     </div>
   `).join("");
@@ -1078,20 +1078,20 @@ function renderTools() {
     el.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មាន Tool/Box ទេ</div>`;
     return;
   }
-  el.innerHTML = list.map(t => {
-    const out = Number(t.stock || 0) <= 0;
+  el.innerHTML = list.map(item => {
+    const out = Number(item.stock || 0) <= 0;
     return `
     <div class="card">
       <div>
-        <div class="prod-cat">${esc(t.category || "Rent Tool")}</div>
-        <div class="prod-name">${esc(t.name)}</div>
+        <div class="prod-cat">${esc(item.category || "Rent Tool")}</div>
+        <div class="prod-name">${esc(item.name)}</div>
       </div>
       <div>
         <div class="prod-foot">
-          <span class="price">${fmt(t.price)}</span>
-          <span class="stock ${out ? "out" : ""}">${out ? t("អស់", "Out") : (t.duration ? "⏳ " + esc(t.duration) : t("⏳ ជួល", "⏳ Rent"))}</span>
+          <span class="price">${fmt(item.price)}</span>
+          <span class="stock ${out ? "out" : ""}">${out ? t("អស់", "Out") : (item.duration ? "⏳ " + esc(item.duration) : t("⏳ ជួល", "⏳ Rent"))}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" ${out ? "disabled" : ""} onclick="openToolModal(${t.id})">${out ? t("អស់ស្តុក", "Out of Stock") : t("⏳ មើល / ជួល", "⏳ View / Rent")}</button>
+        <button class="btn" style="margin-top:8px;" ${out ? "disabled" : ""} onclick="openToolModal(${item.id})">${out ? t("អស់ស្តុក", "Out of Stock") : t("⏳ មើល / ជួល", "⏳ View / Rent")}</button>
       </div>
     </div>`;
   }).join("");
