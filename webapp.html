@@ -937,7 +937,13 @@ function renderTicker() {
 }
 function renderCats() {
   const wrap = document.getElementById("catList");
-  const sorted = [...(state.brands || [])].sort((a, b) =>
+  const seen = new Set();
+  const merged = [];
+  [...(state.brands || []), ...(state.phones || []).map(p => p.brand).filter(Boolean)].forEach(b => {
+    const k = String(b).trim().toLowerCase();
+    if (k && !seen.has(k)) { seen.add(k); merged.push(String(b).trim()); }
+  });
+  const sorted = merged.sort((a, b) =>
     (a.toLowerCase() === "digital tools" ? 0 : 1) - (b.toLowerCase() === "digital tools" ? 0 : 1)
   );
   const cats = ["ALL", ...sorted];
@@ -958,7 +964,11 @@ function renderProducts() {
   });
   const buyMatches = q ? (state.buy_tools || []).filter(t => _matchQuery(t, q)) : [];
   const rentMatches = q ? (state.tools || []).filter(t => _matchQuery(t, q)) : [];
-  const phoneMatches = q ? (state.phones || []).filter(p => _matchQuery({ name: `${p.brand} ${p.model_name}`, category: p.brand, description: `${p.storage} ${p.color} ${p.specs}` }, q)) : [];
+  const phoneMatches = (state.phones || []).filter(p => {
+    const brand = p.brand || "";
+    if (!q && activeCat !== "ALL" && brand.toUpperCase() !== activeCat.toUpperCase()) return false;
+    return _matchQuery({ name: `${brand} ${p.model_name}`, category: brand, description: `${p.storage} ${p.color} ${p.specs}` }, q);
+  });
   const grid = document.getElementById("prodGrid");
   if (!prods.length && !buyMatches.length && !rentMatches.length && !phoneMatches.length) {
     grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនមានទំនិញទេ</div>`;
@@ -1022,9 +1032,9 @@ function renderProducts() {
       <div>
         <div class="prod-foot">
           <span class="price">${fmt(p.price)}</span>
-          <span class="stock ${avail ? "" : "out"}">${avail ? "ស្តុក " + p.stock : "អស់ស្តុក"}</span>
+          <span class="stock ${avail ? "" : "out"}">${avail ? t("ស្តុក ", "Stock ") + p.stock : t("អស់ស្តុក", "Out")}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" ${avail ? "" : "disabled"} onclick="openPhoneModal(${p.id})">${avail ? "📱 មើល / ទិញ" : "អស់ស្តុក"}</button>
+        <button class="btn" style="margin-top:8px;" ${avail ? "" : "disabled"} onclick="openPhoneModal(${p.id})">${avail ? t("📱 មើល / ទិញ", "📱 View / Buy") : t("អស់ស្តុក", "Out of Stock")}</button>
       </div>
     </div>`;
   });
