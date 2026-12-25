@@ -7943,10 +7943,18 @@ def start_health_server() -> None:
                     if force_sync and hasattr(db, "_READ_CACHE"):
                         db._READ_CACHE.clear()
                     prods = db.get_all_products(active_only=True)
-                    try:
-                        _sync_camstore_stock_sync(prods, force=force_sync)
-                    except Exception:
-                        pass
+                    if force_sync:
+                        try:
+                            _sync_camstore_stock_sync(prods, force=True)
+                        except Exception:
+                            pass
+                    else:
+                        threading.Thread(
+                            target=_sync_camstore_stock_sync,
+                            args=(list(prods),),
+                            kwargs={"force": False},
+                            daemon=True,
+                        ).start()
                     buy_tools = brdb.list_tools(buy_only=True, available_only=True)
                     tools = brdb.list_tools(rent_only=True, available_only=True)
                     orders = db.get_user_orders(uid, limit=15)

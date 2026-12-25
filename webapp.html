@@ -674,6 +674,44 @@ async function api(path, body = null) {
   const r = await fetch(path, opts);
   return await r.json();
 }
+function applyInitData(res) {
+  if (!res || !res.ok) return;
+  state = res;
+  document.getElementById("shopName").textContent = t("សូមស្វាគមន៍", "Welcome");
+  document.getElementById("userLabel").textContent = "👤 " + (res.user_name || "Customer");
+  document.getElementById("creditVal").textContent = fmt(res.credit);
+  const tc = document.getElementById("topupCreditInfo");
+  if (tc) tc.textContent = "Credit៖ " + fmt(res.credit);
+  const pb = document.getElementById("promoBanner");
+  if (res.shop_notice) { pb.textContent = "📢 " + res.shop_notice; pb.style.display = "block"; }
+  else { pb.style.display = "none"; }
+  renderCats();
+  renderTicker();
+  renderProducts();
+  renderBuyTools();
+  renderTools();
+  renderPhones();
+  renderResources();
+  renderPromos();
+  renderAccount();
+  renderOrders();
+  handleDeepLink();
+}
+function bootFromCache() {
+  try {
+    const raw = localStorage.getItem("hu_init_cache");
+    if (raw) {
+      const cached = JSON.parse(raw);
+      if (cached && cached.ok) {
+        applyInitData(cached);
+        return true;
+      }
+    }
+  } catch (e) {}
+  const g = document.getElementById("prodGrid");
+  if (g) g.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">⏳ ${t("កំពុងផ្ទុកទំនិញ...", "Loading products...")}</div>`;
+  return false;
+}
 async function loadData(showMsg = false) {
   try {
     let res;
@@ -683,26 +721,8 @@ async function loadData(showMsg = false) {
       res = await api("/webapp/api/init");
     }
     if (!res.ok) { toast("⚠️ " + (res.error || "Auth failed")); return; }
-    state = res;
-    document.getElementById("shopName").textContent = t("សូមស្វាគមន៍", "Welcome");
-    document.getElementById("userLabel").textContent = "👤 " + (res.user_name || "Customer");
-    document.getElementById("creditVal").textContent = fmt(res.credit);
-    const tc = document.getElementById("topupCreditInfo");
-    if (tc) tc.textContent = "Credit៖ " + fmt(res.credit);
-    const pb = document.getElementById("promoBanner");
-    if (res.shop_notice) { pb.textContent = "📢 " + res.shop_notice; pb.style.display = "block"; }
-    else { pb.style.display = "none"; }
-    renderCats();
-    renderTicker();
-    renderProducts();
-    renderBuyTools();
-    renderTools();
-    renderPhones();
-    renderResources();
-    renderPromos();
-    renderAccount();
-    renderOrders();
-    handleDeepLink();
+    try { localStorage.setItem("hu_init_cache", JSON.stringify(res)); } catch (e) {}
+    applyInitData(res);
     if (showMsg) toast("🔄 បានធ្វើបច្ចុប្បន្នភាព!");
   } catch (e) {
     toast("⚠️ " + (e && e.message ? e.message : "មិនអាចតភ្ជាប់ Server បានទេ"));
@@ -1408,6 +1428,7 @@ function handleDeepLink() {
   } catch (e) {}
 }
 applyLang();
+bootFromCache();
 loadData(false);
 </script>
 </body>
