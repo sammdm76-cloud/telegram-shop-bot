@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
     PH_STOCK,
     PH_PHOTOS,
 ) = range(300, 310)
+PH_ORDER_QTY = 316
 PH_ORDER_NOTE = 310
 PH_EDIT_VAL = 311
 PR_TITLE, PR_DESC, PR_CODE, PR_DISC = range(312, 316)
@@ -159,6 +160,28 @@ def register_all_in_one_handlers(
             await _edit_or_send(update, txt, kb)
 
     # ---------------- MOBILE ORDER CHECKOUT ----------------
+    async def _render_ph_qty(update: Update, p: dict, qty: int) -> None:
+        total = round(float(p["price"]) * qty, 2)
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("➖", callback_data="aio:ph_qty_dec"),
+                    InlineKeyboardButton(f"ចំនួន៖ {qty}/{p['stock']}", callback_data="aio:ph_qty_noop"),
+                    InlineKeyboardButton("➕", callback_data="aio:ph_qty_inc"),
+                ],
+                [InlineKeyboardButton(f"✅ បន្ត ({_fmt(total, currency)})", callback_data="aio:ph_qty_ok", style="success")],
+                [InlineKeyboardButton("❌ បោះបង់", callback_data="aio:phones:ALL:0", style="danger")],
+            ]
+        )
+        await _edit_or_send(
+            update,
+            f"📱 <b>បញ្ជាទិញ៖ {html.escape(p['brand'])} {html.escape(p['model_name'])}</b>\n"
+            f"📦 ស្តុកនៅសល់៖ <b>{p['stock']}</b>\n"
+            f"💵 សរុបត្រូវបង់៖ <b>{_fmt(total, currency)}</b>\n\n"
+            "សូមជ្រើសរើសចំនួន (➖ / ➕) រួចចុច <b>✅ បន្ត</b>៖",
+            kb,
+        )
+
     async def ph_buy_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         q = update.callback_query
         pid = int(q.data.rsplit(":", 1)[1])
@@ -172,10 +195,46 @@ def register_all_in_one_handlers(
             return ConversationHandler.END
         await q.answer()
         context.user_data["ph_buy_id"] = pid
+        context.user_data["ph_buy_qty"] = 1
+        await _render_ph_qty(update, p, 1)
+        return PH_ORDER_QTY
+
+    async def ph_qty_action(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        pid = int(context.user_data.get("ph_buy_id") or 0)
+        qty = int(context.user_data.get("ph_buy_qty") or 1)
+        p = aiodb.get_mobile_phone(pid)
+        if not p:
+            await q.answer()
+            return ConversationHandler.END
+        if q.data == "aio:ph_qty_noop":
+            await q.answer()
+            return PH_ORDER_QTY
+        if q.data == "aio:ph_qty_dec":
+            qty = max(1, qty - 1)
+            context.user_data["ph_buy_qty"] = qty
+            await q.answer()
+            await _render_ph_qty(update, p, qty)
+            return PH_ORDER_QTY
+        if q.data == "aio:ph_qty_inc":
+            if qty >= int(p["stock"]):
+                await q.answer(f"⚠️ មានស្តុកតែ {p['stock']} ប៉ុណ្ណោះ!", show_alert=True)
+                return PH_ORDER_QTY
+            qty += 1
+            context.user_data["ph_buy_qty"] = qty
+            await q.answer()
+            await _render_ph_qty(update, p, qty)
+            return PH_ORDER_QTY
+        total = round(float(p["price"]) * qty, 2)
+        bal = db.get_user_credit(update.effective_user.id)
+        if bal < total:
+            await q.answer(f"⚠️ Credit មិនគ្រប់គ្រាន់! (មាន {_fmt(bal, currency)} / ត្រូវការ {_fmt(total, currency)})", show_alert=True)
+            return PH_ORDER_QTY
+        await q.answer()
         await _edit_or_send(
             update,
-            f"📱 <b>បញ្ជាទិញ៖ {html.escape(p['brand'])} {html.escape(p['model_name'])}</b>\n"
-            f"💵 តម្លៃ៖ <b>{_fmt(p['price'], currency)}</b>\n\n"
+            f"📱 <b>{html.escape(p['brand'])} {html.escape(p['model_name'])} x{qty}</b>\n"
+            f"💵 សរុប៖ <b>{_fmt(total, currency)}</b>\n\n"
             "សូមផ្ញើ <b>លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន</b> របស់អ្នក៖",
             InlineKeyboardMarkup([[InlineKeyboardButton("❌ បោះបង់", callback_data="aio:phones:ALL:0", style="danger")]]),
         )
@@ -183,13 +242,14 @@ def register_all_in_one_handlers(
 
     async def ph_buy_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         pid = int(context.user_data.pop("ph_buy_id", 0) or 0)
+        qty = max(1, int(context.user_data.pop("ph_buy_qty", 1) or 1))
         note = (update.message.text or "").strip()[:250]
         user = update.effective_user
         p = aiodb.get_mobile_phone(pid)
-        if not p or int(p["stock"]) <= 0:
-            await update.message.reply_text("😔 ទូរស័ព្ទនេះអស់ស្តុកហើយ។")
+        if not p or int(p["stock"]) < qty:
+            await update.message.reply_text("😔 ទូរស័ព្ទនេះស្តុកមិនគ្រប់គ្រាន់ទេ។")
             return ConversationHandler.END
-        price = round(float(p["price"]), 2)
+        price = round(float(p["price"]) * qty, 2)
         if not db.deduct_user_credit(user.id, price):
             await update.message.reply_text("⚠️ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ។")
             return ConversationHandler.END
@@ -199,7 +259,7 @@ def register_all_in_one_handlers(
             username=user.username,
             customer_name=user.first_name or "Customer",
             phone_id=pid,
-            quantity=1,
+            quantity=qty,
             delivery_note=note,
             tx_ref=tx_ref,
         )
@@ -558,7 +618,10 @@ def register_all_in_one_handlers(
     app.add_handler(
         ConversationHandler(
             entry_points=[CallbackQueryHandler(ph_buy_start, pattern="^aio:ph_buy:\\d+$")],
-            states={PH_ORDER_NOTE: [MessageHandler(filters.TEXT & ~filters.COMMAND, ph_buy_confirm)]},
+            states={
+                PH_ORDER_QTY: [CallbackQueryHandler(ph_qty_action, pattern="^aio:ph_qty_")],
+                PH_ORDER_NOTE: [MessageHandler(filters.TEXT & ~filters.COMMAND, ph_buy_confirm)],
+            },
             fallbacks=[CallbackQueryHandler(aio_router, pattern="^aio:phones:")],
             allow_reentry=True,
         )
