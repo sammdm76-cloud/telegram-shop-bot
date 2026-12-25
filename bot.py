@@ -226,7 +226,7 @@ def _is_admin_action(update: Update) -> bool:
     if update.message and update.message.text:
         txt = update.message.text.strip().lower()
         cmd = txt.split()[0].split("@")[0] if txt.startswith("/") else ""
-        if cmd in {"/admin", "/setpin", "/lockadmin", "/autolock", "/broadcast", "/migratelocal", "/backup", "/setbakong", "/testkhqr", "/setmacrosecret"}:
+        if cmd in {"/admin", "/setpin", "/lockadmin", "/autolock", "/broadcast", "/migratelocal", "/backup", "/setbakong", "/testkhqr", "/testnotif", "/setmacrosecret"}:
             return True
     return False
 
@@ -648,6 +648,34 @@ async def testkhqr_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             f"• bakong-khqr: <code>{html.escape(ver)}</code>\n"
             f"• MD5: <code>{html.escape(md5)}</code>"
         ),
+        parse_mode="HTML",
+    )
+
+
+async def testnotif_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Admin-only production notification test without any real payment or order."""
+    user = update.effective_user
+    if not user or not is_admin(user.id) or not update.effective_chat:
+        return
+    import order_notifier
+    test_id = f"TEST-{int(time.time()) % 100000}"
+    ok = order_notifier.notify_customer_order_sync(
+        user_id=user.id,
+        order_id=test_id,
+        item_name="Production Notification Test (No Charge)",
+        amount=0.0,
+        order_type="TOOL_BUY",
+        delivery_mode="INSTANT",
+        status="COMPLETED",
+        delivery_info="Telegram Production API OK",
+        currency=CURRENCY,
+        bot_token=BOT_TOKEN,
+    )
+    await update.effective_chat.send_message(
+        f"🔔 <b>Production Notification Test</b>\n"
+        f"• REAL_TG_SEND: <b>{ok}</b>\n"
+        f"• BOT_TOKEN configured: <b>{bool(BOT_TOKEN)}</b>\n"
+        f"• Test ID: <code>{test_id}</code>",
         parse_mode="HTML",
     )
 
@@ -7717,16 +7745,20 @@ def _verify_tg_webapp_init_data(init_data: str) -> dict | None:
 
 def _deliver_camstore_sync(user_id: int, order_id: int, prod: dict, qty: int) -> tuple[bool, str]:
     """Deliver CamStore digital item synchronously from Mini App worker thread."""
+    import order_notifier
     total = round(float(prod["price"]) * qty, 2)
     cs_pid = db.get_setting(f"camstore_map:{prod['id']}")
     if not CAMSTORE_API_KEY or not cs_pid:
-        _send_telegram_sync(
-            user_id,
-            f"✅ <b>ការទិញ Tool បានជោគជ័យ!</b>\n\n"
-            f"🆔 Order ID៖ <b>#{order_id}</b>\n"
-            f"📦 Tool៖ <b>{html.escape(str(prod['name']))}</b> x{qty}\n"
-            f"💵 ចំនួនប្រាក់៖ <b>{fmt_price(total)}</b>\n"
-            f"📌 ស្ថានភាព៖ <b>⏳ PENDING</b> (កំពុងរង់ចាំ Admin រៀបចំការផ្តល់ Tool)",
+        order_notifier.notify_customer_order_sync(
+            user_id=user_id,
+            order_id=order_id,
+            item_name=f"{prod['name']} x{qty}",
+            amount=total,
+            order_type="DIGITAL_BUY",
+            delivery_mode="MANUAL",
+            status="PENDING",
+            currency=CURRENCY,
+            bot_token=BOT_TOKEN,
         )
         return True, ""
     cs_res = _camstore_buy(cs_pid, qty)
@@ -7734,13 +7766,17 @@ def _deliver_camstore_sync(user_id: int, order_id: int, prod: dict, qty: int) ->
     if cs_res and cs_res.get("ok") and cs_res.get("delivered_data"):
         delivered_txt = str(cs_res["delivered_data"])[:3500]
         db.update_order_status(order_id, "completed")
-        _send_telegram_sync(
-            user_id,
-            f"✅ <b>ការទិញ Tool បានជោគជ័យ! (COMPLETED)</b>\n\n"
-            f"🆔 Order ID៖ <b>#{order_id}</b>\n"
-            f"📦 Tool៖ <b>{html.escape(str(prod['name']))}</b> x{qty}\n"
-            f"💵 ចំនួនប្រាក់៖ <b>{fmt_price(total)}</b>\n\n"
-            f"🔗 <b>Link / ទិន្នន័យ Tool៖</b>\n<code>{html.escape(delivered_txt)}</code>",
+        order_notifier.notify_customer_order_sync(
+            user_id=user_id,
+            order_id=order_id,
+            item_name=f"{prod['name']} x{qty}",
+            amount=total,
+            order_type="DIGITAL_BUY",
+            delivery_mode="INSTANT",
+            status="COMPLETED",
+            delivery_info=delivered_txt,
+            currency=CURRENCY,
+            bot_token=BOT_TOKEN,
         )
         return True, delivered_txt
     err = (cs_res or {}).get("error") or str(cs_res) or "Unknown error"
@@ -8098,15 +8134,19 @@ def start_health_server() -> None:
                         db.add_user_credit(uid, price)
                         _send_json(self, 400, {"ok": False, "error": err})
                         return
+                    import order_notifier
                     aiodb.add_loyalty_points(uid, max(1, int(price)))
                     aiodb.log_audit(uid, "WA_MOBILE_ORDER", order["order_code"], order["phone_title"])
-                    _send_telegram_sync(
-                        uid,
-                        f"✅ <b>បញ្ជាទិញទូរស័ព្ទជោគជ័យ!</b>\n\n"
-                        f"🆔 Order ID: <b>#{order['order_code']}</b>\n"
-                        f"📱 Model: <b>{html.escape(order['phone_title'])}</b>\n"
-                        f"💵 ចំនួនប្រាក់: <b>{fmt_price(price)}</b>\n"
-                        f"📌 ស្ថានភាព: <b>⏳ PENDING</b>",
+                    order_notifier.notify_customer_order_sync(
+                        user_id=uid,
+                        order_id=order["order_code"],
+                        item_name=f"{order['phone_title']} x{qty}",
+                        amount=price,
+                        order_type="MOBILE_BUY",
+                        delivery_mode="MANUAL",
+                        status="PENDING",
+                        currency=CURRENCY,
+                        bot_token=BOT_TOKEN,
                     )
                     threading.Thread(
                         target=_notify_admins_sync,
@@ -8146,6 +8186,7 @@ def start_health_server() -> None:
                         payment_tx_ref=f"wa_br_buy:{uid}:{tid}:{int(time.time() * 1000)}",
                         initial_status="PENDING",
                     )
+                    import order_notifier
                     delivered_txt = ""
                     if mode == "INSTANT":
                         link = str(it.get("access_link") or "")
@@ -8153,20 +8194,29 @@ def start_health_server() -> None:
                         delivered_txt = "\n\n".join([x for x in [f"🔗 Link: {link}" if link else "", f"📋 Instructions:\n{instr}" if instr else ""] if x])
                         brdb.save_order_delivery(order["id"], access_link=link, file_id=it.get("file_id"), login_instructions=instr, delivered_by=0)
                         brdb.update_br_order_status(order["id"], "COMPLETED", changed_by=0, note="Mini App Instant Delivery")
-                        _send_telegram_sync(
-                            uid,
-                            f"✅ <b>ទិញ Tool ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
-                            f"🛠️ Tool: <b>{html.escape(str(it['name']))}</b>\n"
-                            f"💵 ចំនួនប្រាក់: <b>{fmt_price(total)}</b>\n\n"
-                            + (f"<code>{html.escape(delivered_txt)}</code>" if delivered_txt else "✅ COMPLETED"),
+                        order_notifier.notify_customer_order_sync(
+                            user_id=uid,
+                            order_id=order["order_code"],
+                            item_name=str(it["name"]),
+                            amount=total,
+                            order_type="TOOL_BUY",
+                            delivery_mode="INSTANT",
+                            status="COMPLETED",
+                            delivery_info=delivered_txt,
+                            currency=CURRENCY,
+                            bot_token=BOT_TOKEN,
                         )
                     else:
-                        _send_telegram_sync(
-                            uid,
-                            f"✅ <b>ទិញ Tool ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
-                            f"🛠️ Tool: <b>{html.escape(str(it['name']))}</b>\n"
-                            f"💵 ចំនួនប្រាក់: <b>{fmt_price(total)}</b>\n"
-                            f"📌 ស្ថានភាព: <b>⏳ PENDING</b> (កំពុងរង់ចាំ Admin រៀបចំ)",
+                        order_notifier.notify_customer_order_sync(
+                            user_id=uid,
+                            order_id=order["order_code"],
+                            item_name=str(it["name"]),
+                            amount=total,
+                            order_type="TOOL_BUY",
+                            delivery_mode="MANUAL",
+                            status="PENDING",
+                            currency=CURRENCY,
+                            bot_token=BOT_TOKEN,
                         )
                         threading.Thread(
                             target=_notify_admins_sync,
@@ -8218,15 +8268,19 @@ def start_health_server() -> None:
                         payment_tx_ref=f"wa_rent:{uid}:{tid}:{int(time.time() * 1000)}",
                         initial_status="PENDING",
                     )
+                    import order_notifier
                     order_id = order["id"]
-                    _send_telegram_sync(
-                        uid,
-                        f"✅ <b>ការជួល Tool បានជោគជ័យ!</b>\n\n"
-                        f"🆔 Order ID៖ <b>#{order['order_code']}</b>\n"
-                        f"🛠️ Tool៖ <b>{html.escape(str(it['name']))}</b> ({dur_key})\n"
-                        f"💵 ទឹកប្រាក់៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួចរាល់)\n"
-                        f"📝 ព័ត៌មាន៖ <code>{html.escape(note)}</code>\n"
-                        f"📌 ស្ថានភាព៖ <b>⏳ PENDING</b>",
+                    order_notifier.notify_customer_order_sync(
+                        user_id=uid,
+                        order_id=order["order_code"],
+                        item_name=str(it["name"]),
+                        amount=total,
+                        order_type="TOOL_RENT",
+                        delivery_mode=str(it.get("rent_delivery_mode") or "MANUAL"),
+                        status="PENDING",
+                        duration=dur_key,
+                        currency=CURRENCY,
+                        bot_token=BOT_TOKEN,
                     )
                     threading.Thread(
                         target=_notify_admins_sync,
@@ -8843,6 +8897,7 @@ def main() -> None:
     app.add_handler(CommandHandler("backup", backup_cmd))
     app.add_handler(CommandHandler("setbakong", setbakong_cmd))
     app.add_handler(CommandHandler("testkhqr", testkhqr_cmd))
+    app.add_handler(CommandHandler("testnotif", testnotif_cmd))
     app.add_handler(CommandHandler("setmacrosecret", setmacrosecret_cmd))
     app.add_handler(checkout_conv)
     app.add_handler(add_prod_conv)
