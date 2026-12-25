@@ -703,15 +703,79 @@ async function loadData(showMsg = false) {
     toast("⚠️ មិនអាចតភ្ជាប់ Server បានទេ");
   }
 }
-let curLang = "km";
-function toggleLang() {
-  curLang = curLang === "km" ? "en" : "km";
+let curLang = localStorage.getItem("hu_lang") || "km";
+function t(km, en) { return curLang === "en" ? en : km; }
+function applyLang() {
   const btn = document.getElementById("langBtn");
   if (btn) btn.textContent = curLang === "km" ? "EN" : "ខ្មែរ";
+  const sn = document.getElementById("shopName");
+  if (sn) sn.textContent = t("សូមស្វាគមន៍", "Welcome");
   const sub = document.querySelector(".hero-sub");
-  if (sub) sub.textContent = curLang === "km" ? "ទិញ និងជួល Tool រហ័ស ទំនុកចិត្តខ្ពស់ ២៤/៧" : "Fast & Trusted Mobile & Digital Marketplace 24/7";
-  const sb = document.getElementById("searchBox");
-  if (sb) sb.placeholder = curLang === "km" ? "🔍 ស្វែងរក Tool ឬសេវាកម្ម..." : "🔍 Search phones, tools, services...";
+  if (sub) sub.textContent = t("ទិញ និងជួល Tool រហ័ស ទំនុកចិត្តខ្ពស់ ២៤/៧", "Fast & Trusted Mobile & Digital Marketplace 24/7");
+  const phMap = {
+    searchBox: t("🔍 ស្វែងរក Tool ឬសេវាកម្ម...", "🔍 Search phones, tools, services..."),
+    phoneSearchBox: t("🔍 ស្វែងរកតាម Brand ឬ Model...", "🔍 Search by Brand or Model..."),
+    buyToolSearchBox: t("🔍 ស្វែងរក Buy Tool...", "🔍 Search Buy Tool..."),
+    toolSearchBox: t("🔍 ស្វែងរក Tool / Box...", "🔍 Search Rent Tool..."),
+    customAmt: t("ចំនួនផ្សេងទៀត ($)", "Custom amount ($)"),
+    pNote: t("📍 លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន...", "📍 Phone number & delivery address..."),
+    mPhone: t("📞 លេខទូរស័ព្ទទំនាក់ទំនង...", "📞 Contact phone number..."),
+    mAddress: t("📍 ទីតាំង / អាសយដ្ឋានដឹកជញ្ជូន...", "📍 Delivery address..."),
+  };
+  Object.entries(phMap).forEach(([id, txt]) => {
+    const el = document.getElementById(id);
+    if (el) el.placeholder = txt;
+  });
+  const tabs = {
+    "tab-shop": `<span class="tab-icon">⚡</span>${t("ទាំងអស់", "All")}`,
+    "tab-buytools": `<span class="tab-icon">🛒</span>${t("ទិញ Tool", "Buy Tool")}`,
+    "tab-tools": `<span class="tab-icon">⏳</span>${t("ជួល Tool", "Rent Tool")}`,
+    "tab-topup": `<span class="tab-icon">💰</span>${t("ដាក់ប្រាក់", "Deposit")}`,
+    "tab-orders": `<span class="tab-icon">📦</span>${t("ការកម្ម៉ង់", "Orders")}`,
+  };
+  Object.entries(tabs).forEach(([id, htm]) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = htm;
+  });
+  document.querySelectorAll(".back-btn").forEach(b => { b.textContent = t("← ត្រឡប់ក្រោយ", "← Back"); });
+  const qBtns = document.querySelectorAll("#view-shop .hero-card .chip");
+  const qLabels = [t("📱 ទូរស័ព្ទ", "📱 Phones"), t("📚 ឯកសារ", "📚 Free"), t("🎁 ប្រម៉ូសិន", "🎁 Promos"), t("👤 គណនី", "👤 Account")];
+  qBtns.forEach((b, idx) => { if (qLabels[idx]) b.textContent = qLabels[idx]; });
+  const subTitleMap = {
+    "view-phones": t("📱 ទូរស័ព្ទ Mobile Phones", "📱 Mobile Phones"),
+    "view-resources": t("📚 ឯកសារឥតគិតថ្លៃ", "📚 Free Resources"),
+    "view-promos": t("🎁 ប្រម៉ូសិន & គូប៉ុង", "🎁 Promotions & Coupons"),
+    "view-account": t("👤 គណនីរបស់ខ្ញុំ", "👤 My Account"),
+    "view-buytools": t("🛒 ទិញ Tool", "🛒 Buy Tool"),
+    "view-tools": t("⏳ ជួល Tool", "⏳ Rent Tool"),
+    "view-topup": t("💰 ដាក់ប្រាក់", "💰 Deposit"),
+    "view-orders": t("📦 ប្រវត្តិការកម្ម៉ង់", "📦 My Orders"),
+  };
+  Object.entries(subTitleMap).forEach(([vid, title]) => {
+    const el = document.querySelector(`#${vid} .sub-title`);
+    if (el) el.textContent = title;
+  });
+  const topupCard = document.querySelector("#view-topup .row-card");
+  if (topupCard) {
+    const hdr = topupCard.querySelector("div > div");
+    if (hdr) hdr.textContent = t("💳 ដាក់ប្រាក់ចូលគណនី (Bakong KHQR)", "💳 Deposit Funds (Bakong KHQR)");
+    const qrBtn = topupCard.querySelector("button.btn");
+    if (qrBtn) qrBtn.textContent = t("បង្កើត QR", "Create QR");
+  }
+}
+function toggleLang() {
+  curLang = curLang === "km" ? "en" : "km";
+  try { localStorage.setItem("hu_lang", curLang); } catch (e) {}
+  applyLang();
+  renderCats();
+  renderProducts();
+  renderBuyTools();
+  renderTools();
+  renderPhones();
+  renderResources();
+  renderPromos();
+  renderAccount();
+  renderOrders();
   toast(curLang === "km" ? "🇰🇭 ភាសាខ្មែរ" : "🇬🇧 English");
 }
 function switchTab(name) {
@@ -1248,6 +1312,7 @@ function handleDeepLink() {
     }
   } catch (e) {}
 }
+applyLang();
 loadData(false);
 </script>
 </body>
