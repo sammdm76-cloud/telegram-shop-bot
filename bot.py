@@ -7971,12 +7971,18 @@ def start_health_server() -> None:
                 if parsed.path == "/webapp/api/buy":
                     pid = int(data.get("product_id", 0) or 0)
                     qty = max(1, int(data.get("qty", 1) or 1))
+                    phone_in = str(data.get("phone", "") or "").strip()[:80]
+                    addr_in = str(data.get("address", "") or "").strip()[:220]
                     p = db.get_product(pid)
                     if not p or not p.get("is_active", 1):
                         _send_json(self, 404, {"ok": False, "error": "រកមិនឃើញទំនិញទេ"})
                         return
                     if int(p["stock"]) < qty:
                         _send_json(self, 400, {"ok": False, "error": f"ស្តុកនៅសល់តែ {p['stock']}"})
+                        return
+                    is_digital = bool(db.get_setting(f"camstore_map:{pid}")) or str(p.get("category", "")).strip().lower() == "digital tools"
+                    if not is_digital and (not phone_in or not addr_in):
+                        _send_json(self, 400, {"ok": False, "error": "សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!"})
                         return
                     total = round(float(p["price"]) * qty, 2)
                     if not db.deduct_user_credit(uid, total):
@@ -7989,13 +7995,17 @@ def start_health_server() -> None:
                         product_id=pid,
                         quantity=qty,
                     )
+                    if not is_digital:
+                        with db.get_conn() as conn:
+                            conn.execute("UPDATE orders SET phone = ?, address = ? WHERE id = ?", (phone_in, addr_in, order_id))
+                    ship_line = f"\n📞 {html.escape(phone_in)}\n📍 {html.escape(addr_in)}" if not is_digital else ""
                     threading.Thread(
                         target=_notify_admins_sync,
                         args=(
                             f"📱 <b>Mini App Order #{order_id}</b>\n\n"
                             f"👤 {html.escape(str(tg_user.get('first_name') or uid))}\n"
                             f"📦 {html.escape(str(p['name']))} x{qty}\n"
-                            f"💰 <b>{fmt_price(total)}</b> (កាត់ Credit រួច)",
+                            f"💰 <b>{fmt_price(total)}</b> (កាត់ Credit រួច){ship_line}",
                         ),
                         daemon=True,
                     ).start()

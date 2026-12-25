@@ -506,6 +506,10 @@
         <button class="qty-btn" onclick="setQty(3)">3</button>
         <button class="qty-btn" onclick="setQty(5)">5</button>
       </div>
+      <div id="mShipBox" style="display:none;margin-bottom:10px;">
+        <input id="mPhone" class="search-input" style="margin-bottom:8px;" placeholder="📞 លេខទូរស័ព្ទទំនាក់ទំនង..." />
+        <input id="mAddress" class="search-input" placeholder="📍 ទីតាំង / អាសយដ្ឋានដឹកជញ្ជូន..." />
+      </div>
       <div id="mShortageBox" style="display:none;margin-bottom:10px;padding:10px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:700;">
         ⚠️ Credit មិនគ្រប់គ្រាន់ទេ! <button class="btn btn-gold" style="margin-top:8px;" onclick="closeModal();switchTab('topup');">💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ</button>
       </div>
@@ -755,6 +759,7 @@ function closePhoneModal() { document.getElementById("phoneModal").classList.rem
 async function confirmPhoneBuy() {
   if (!selectedPhone) return;
   const note = (document.getElementById("pNote").value || "").trim();
+  if (!note) { toast("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!"); return; }
   const btn = document.getElementById("pBuyBtn");
   btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
   try {
@@ -988,6 +993,13 @@ function openBuy(pid) {
   document.getElementById("mUnitPrice").textContent = `តម្លៃ៖ ${fmt(selectedProd.price)}`;
   document.getElementById("mCreditInfo").textContent = `Credit៖ ${fmt(state.credit)}`;
   document.getElementById("mDesc").textContent = selectedProd.description || "មិនមានការពិពណ៌នាបន្ថែមទេ";
+  const needShip = !selectedProd._isBrTool && (selectedProd.category || "").toLowerCase() !== "digital tools";
+  const shipBox = document.getElementById("mShipBox");
+  if (shipBox) {
+    shipBox.style.display = needShip ? "block" : "none";
+    document.getElementById("mPhone").value = "";
+    document.getElementById("mAddress").value = "";
+  }
   setQty(1);
   document.getElementById("buyModal").classList.add("open");
   syncBackButton();
@@ -1075,12 +1087,19 @@ async function confirmToolOrder() {
 }
 async function confirmBuy() {
   if (!selectedProd) return;
+  const needShip = !selectedProd._isBrTool && (selectedProd.category || "").toLowerCase() !== "digital tools";
+  const phone = needShip ? (document.getElementById("mPhone").value || "").trim() : "";
+  const address = needShip ? (document.getElementById("mAddress").value || "").trim() : "";
+  if (needShip && (!phone || !address)) {
+    toast("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!");
+    return;
+  }
   const btn = document.getElementById("mBuyBtn");
   btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
   try {
     const res = selectedProd._isBrTool
       ? await api("/webapp/api/br_buy", { tool_id: selectedProd.id })
-      : await api("/webapp/api/buy", { product_id: selectedProd.id, qty: curQty });
+      : await api("/webapp/api/buy", { product_id: selectedProd.id, qty: curQty, phone, address });
     if (!res.ok) {
       toast("⚠️ " + (res.error || "ទិញមិនបាន"));
       await loadData(false);
