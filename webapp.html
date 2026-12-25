@@ -893,12 +893,56 @@ async function confirmPhoneBuy() {
     else { closePhoneModal(); await loadData(false); toast(`✅ បញ្ជាទិញទូរស័ព្ទ #${res.order_id} ជោគជ័យ!`); }
   } finally { btn.disabled = false; setPhoneQty(curPhoneQty); }
 }
+function openResLink(url) {
+  if (!url) return;
+  if (tg && tg.openLink) {
+    try { tg.openLink(url); return; } catch (e) {}
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+async function sendResourceToBot(resId, btn) {
+  if (!resId) return;
+  const oldTxt = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "⏳..."; }
+  try {
+    const res = await api("/webapp/api/send_resource", { res_id: resId });
+    if (res && res.ok) {
+      toast(t("✅ បានផ្ញើឯកសារទៅកាន់ Bot របស់អ្នកហើយ!", "✅ Sent to your Bot chat!"));
+    } else {
+      toast("⚠️ " + ((res && res.error) || t("មិនអាចផ្ញើបានទេ", "Failed to send")));
+    }
+  } catch (e) {
+    toast("⚠️ " + (e && e.message ? e.message : t("មិនអាចតភ្ជាប់ Server បានទេ", "Connection error")));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
+  }
+}
 function renderResources() {
   const el = document.getElementById("resourcesList");
   if (!el) return;
   const list = state.resources || [];
-  if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">មិនទាន់មានឯកសារទេ</div>`; return; }
-  el.innerHTML = list.map(r => `<div class="row-card"><b>📚 ${esc(r.title)}</b><div style="font-size:12.5px;color:var(--subtext);margin-top:4px;">${esc(r.description || r.res_type)}</div></div>`).join("");
+  if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">${t("មិនទាន់មានឯកសារទេ", "No resources yet")}</div>`; return; }
+  el.innerHTML = list.map(r => {
+    const items = Array.isArray(r.items) ? r.items : [];
+    const linkItems = items.filter(it => it.type === "link" && it.url);
+    const linkBtns = linkItems.map((it, idx) => {
+      const lbl = it.note ? esc(it.note) : (linkItems.length === 1 ? t("🔗 បើក Link / Download", "🔗 Open Link / Download") : `🔗 Link ${idx + 1}`);
+      return `<button class="btn" style="margin-top:8px;" data-url="${esc(it.url)}" onclick="openResLink(this.dataset.url)">${lbl}</button>`;
+    }).join("");
+    const needBotBtn = r.has_file || !linkItems.length;
+    const botBtn = needBotBtn
+      ? `<button class="btn ${linkItems.length ? "btn-gold" : ""}" style="margin-top:8px;" onclick="sendResourceToBot(${r.id}, this)">${t("📩 ផ្ញើឯកសារចូល Bot", "📩 Send to Bot Chat")}</button>`
+      : "";
+    return `
+    <div class="row-card">
+      <b>📚 ${esc(r.title)}</b>
+      ${r.description ? `<div style="font-size:12.5px;color:var(--subtext);margin-top:4px;white-space:pre-line;">${esc(r.description)}</div>` : ""}
+      <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
+        ${linkBtns}
+        ${botBtn}
+      </div>
+    </div>`;
+  }).join("");
 }
 function renderPromos() {
   const el = document.getElementById("promosList");

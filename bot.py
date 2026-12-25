@@ -7537,6 +7537,103 @@ def _notify_admins_sync(html_text: str, reply_markup: dict | None = None) -> Non
         _send_telegram_sync(admin_id, html_text, reply_markup=reply_markup)
 
 
+def _serialize_free_resource(r: dict) -> dict:
+    """Serialize a free_resources row for Mini App with clickable links and file flags."""
+    rtype = str(r.get("res_type") or "text").lower()
+    raw_url = str(r.get("url") or "").strip()
+    items = []
+    has_file = bool(r.get("file_id"))
+    if rtype == "bundle" and raw_url:
+        try:
+            parsed = json.loads(raw_url)
+            if isinstance(parsed, list):
+                for it in parsed:
+                    if not isinstance(it, dict):
+                        continue
+                    itype = str(it.get("type") or "").lower()
+                    if itype == "link" and it.get("url"):
+                        items.append({"type": "link", "url": str(it["url"]).strip(), "note": str(it.get("note") or "").strip()})
+                    elif itype in ("video", "document", "photo") and it.get("file_id"):
+                        has_file = True
+                        items.append({"type": itype, "has_file": True, "note": str(it.get("note") or "").strip()})
+        except Exception:
+            pass
+    elif rtype == "link" and raw_url:
+        for u in raw_url.splitlines():
+            u = u.strip()
+            if u:
+                items.append({"type": "link", "url": u, "note": ""})
+    elif rtype in ("video", "document", "photo") and r.get("file_id"):
+        items.append({"type": rtype, "has_file": True, "note": ""})
+    return {
+        "id": r["id"],
+        "title": r.get("title", ""),
+        "res_type": rtype,
+        "description": r.get("description", "") or "",
+        "has_file": has_file,
+        "items": items,
+    }
+
+
+def _send_tg_api_sync(method: str, payload: dict) -> bool:
+    if not BOT_TOKEN:
+        return False
+    import urllib.request
+
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
+    try:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=10):
+            return True
+    except Exception as exc:
+        logger.warning("Telegram API %s failed: %s", method, type(exc).__name__)
+        return False
+
+
+def _deliver_free_resource_sync(chat_id: int, r: dict) -> None:
+    """Deliver a free resource (file, links, or bundle) directly to user's Telegram chat."""
+    rtype = str(r.get("res_type") or "text").lower()
+    title = html.escape(str(r.get("title") or "Free Resource"))
+    caption = (r.get("description") or "").strip()
+    if rtype in ("video", "document", "photo") and r.get("file_id"):
+        method = {"video": "sendVideo", "document": "sendDocument", "photo": "sendPhoto"}[rtype]
+        payload = {"chat_id": int(chat_id), rtype: r["file_id"], "parse_mode": "HTML"}
+        payload["caption"] = f"📚 <b>{title}</b>" + (f"\n\n{caption}" if caption else "")
+        _send_tg_api_sync(method, payload)
+        return
+    if rtype == "bundle" and r.get("url"):
+        try:
+            attachments = json.loads(r["url"])
+        except Exception:
+            attachments = []
+        if caption:
+            _send_telegram_sync(chat_id, f"📚 <b>{title}</b>\n\n{caption}")
+        for idx, item in enumerate(attachments):
+            if not isinstance(item, dict):
+                continue
+            itype = str(item.get("type") or "").lower()
+            note = (item.get("note") or "").strip()
+            if itype == "link" and item.get("url"):
+                kb = {"inline_keyboard": [[{"text": f"🔗 បើក Link {idx + 1}", "url": item["url"]}]]}
+                _send_telegram_sync(chat_id, note or f"📚 <b>{title}</b>", reply_markup=kb)
+            elif itype in ("video", "document", "photo") and item.get("file_id"):
+                method = {"video": "sendVideo", "document": "sendDocument", "photo": "sendPhoto"}[itype]
+                payload = {"chat_id": int(chat_id), itype: item["file_id"], "parse_mode": "HTML"}
+                if note:
+                    payload["caption"] = note
+                _send_tg_api_sync(method, payload)
+        return
+    if rtype == "link" and r.get("url"):
+        urls = [u.strip() for u in str(r["url"]).splitlines() if u.strip()]
+        kb = {"inline_keyboard": [[{"text": "🔗 បើក Link / Download" if len(urls) == 1 else f"🔗 Link {i + 1}", "url": u}] for i, u in enumerate(urls)]}
+        _send_telegram_sync(chat_id, f"📚 <b>{title}</b>" + (f"\n\n{caption}" if caption else "\n\n👇 ចុចប៊ូតុងខាងក្រោម៖"), reply_markup=kb)
+        return
+    _send_telegram_sync(chat_id, f"📚 <b>{title}</b>\n\n{caption or '📭'}")
+
+
 def _extract_amount_currency(raw_text: str) -> tuple[float | None, str]:
     """Extract payment amount & currency (USD) from a Bakong notification string."""
     txt = raw_text or ""
@@ -7969,7 +8066,7 @@ def start_health_server() -> None:
                             ],
                             "promotions": aiodb.list_promotions(active_only=True),
                             "resources": [
-                                {"id": r["id"], "title": r["title"], "res_type": r["res_type"], "description": r.get("description", "")}
+                                _serialize_free_resource(r)
                                 for r in (db.get_free_resources() if hasattr(db, "get_free_resources") else [])
                             ],
                             "loyalty": aiodb.get_loyalty(uid),
@@ -8388,6 +8485,20 @@ def start_health_server() -> None:
                         _send_json(self, 200, {"ok": True, "paid": True, "new_balance": new_bal})
                         return
                     _send_json(self, 200, {"ok": True, "paid": False, "message": f"នៅ PENDING ({reason[:60]})"})
+                    return
+
+                if parsed.path == "/webapp/api/send_resource":
+                    res_id = int(data.get("res_id", 0) or 0)
+                    r = db.get_free_resource(res_id) if hasattr(db, "get_free_resource") else None
+                    if not r:
+                        _send_json(self, 404, {"ok": False, "error": "រកមិនឃើញឯកសារទេ"})
+                        return
+                    threading.Thread(
+                        target=_deliver_free_resource_sync,
+                        args=(uid, r),
+                        daemon=True,
+                    ).start()
+                    _send_json(self, 200, {"ok": True})
                     return
 
                 _send_json(self, 404, {"ok": False, "error": "Not found"})
