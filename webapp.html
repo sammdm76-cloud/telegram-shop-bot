@@ -684,7 +684,7 @@ async function loadData(showMsg = false) {
     }
     if (!res.ok) { toast("⚠️ " + (res.error || "Auth failed")); return; }
     state = res;
-    document.getElementById("shopName").textContent = "សូមស្វាគមន៍";
+    document.getElementById("shopName").textContent = t("សូមស្វាគមន៍", "Welcome");
     document.getElementById("userLabel").textContent = "👤 " + (res.user_name || "Customer");
     document.getElementById("creditVal").textContent = fmt(res.credit);
     const tc = document.getElementById("topupCreditInfo");
@@ -773,9 +773,28 @@ function applyLang() {
   if (topupCard) {
     const hdr = topupCard.querySelector("div > div");
     if (hdr) hdr.textContent = t("💳 ដាក់ប្រាក់ចូលគណនី (Bakong KHQR)", "💳 Deposit Funds (Bakong KHQR)");
+    const subTxt = topupCard.children[1];
+    if (subTxt) subTxt.textContent = t("ជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម ឬវាយចំនួនផ្សេងទៀត៖", "Select an amount below or enter a custom amount:");
     const qrBtn = topupCard.querySelector("button.btn");
     if (qrBtn) qrBtn.textContent = t("បង្កើត QR", "Create QR");
   }
+  const mShort = document.getElementById("mShortageBox");
+  if (mShort) mShort.innerHTML = t("⚠️ Credit មិនគ្រប់គ្រាន់ទេ!", "⚠️ Insufficient Credit!") + ` <button class="btn btn-gold" style="margin-top:8px;" onclick="closeModal();switchTab('topup');">${t("💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ", "💳 Deposit Now")}</button>`;
+  const tShort = document.getElementById("tShortageBox");
+  if (tShort) tShort.innerHTML = t("⚠️ Credit មិនគ្រប់គ្រាន់ទេ!", "⚠️ Insufficient Credit!") + ` <button class="btn btn-gold" style="margin-top:8px;" onclick="closeToolModal();switchTab('topup');">${t("💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ", "💳 Deposit Now")}</button>`;
+  const buyBtns = document.querySelectorAll("#buyModal > .modal > div:last-child button");
+  if (buyBtns[0]) buyBtns[0].textContent = t("← ត្រឡប់", "← Back");
+  if (buyBtns[1]) buyBtns[1].textContent = t("💬 សួរ Admin", "💬 Ask Admin");
+  const phoneBtns = document.querySelectorAll("#phoneModal > .modal > div:last-child button");
+  if (phoneBtns[0]) phoneBtns[0].textContent = t("← ត្រឡប់", "← Back");
+  const toolBtns = document.querySelectorAll("#toolModal > .modal > div:last-child button");
+  if (toolBtns[0]) toolBtns[0].textContent = t("← ត្រឡប់", "← Back");
+  if (toolBtns[1]) toolBtns[1].textContent = t("💬 សួរ Admin", "💬 Ask Admin");
+  const resSub = document.querySelector("#resultModal > .modal > div:nth-child(2)");
+  if (resSub) resSub.textContent = t("បានផ្ញើចូលឆាត Telegram របស់អ្នកផងដែរ", "Also sent to your Telegram chat");
+  const resBtns = document.querySelectorAll("#resultModal > .modal > div:last-child button");
+  if (resBtns[0]) resBtns[0].textContent = t("📋 ចម្លង (Copy)", "📋 Copy");
+  if (resBtns[1]) resBtns[1].textContent = t("បិទ", "Close");
 }
 function toggleLang() {
   curLang = curLang === "km" ? "en" : "km";
@@ -832,7 +851,7 @@ function renderPhones() {
     (!q || `${p.brand} ${p.model_name} ${p.storage} ${p.color} ${p.specs}`.toLowerCase().includes(q))
   );
   if (!list.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មានទូរស័ព្ទក្នុងបន្ទប់នេះទេ</div>`;
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មានទូរស័ព្ទក្នុងបន្ទប់នេះទេ", "No phones in this category yet")}</div>`;
     return;
   }
   grid.innerHTML = list.map(p => {
@@ -861,9 +880,9 @@ function openPhoneModal(pid) {
   if (!selectedPhone) return;
   curPhoneQty = 1;
   document.getElementById("pTitle").textContent = `${selectedPhone.brand} ${selectedPhone.model_name}`;
-  document.getElementById("pMeta").textContent = `${selectedPhone.condition} • ${selectedPhone.storage} • ${selectedPhone.color} • ស្តុក៖ ${selectedPhone.stock}`;
-  document.getElementById("pPrice").textContent = `តម្លៃ៖ ${fmt(selectedPhone.price)}`;
-  document.getElementById("pDesc").textContent = `${selectedPhone.specs || ""}\n${selectedPhone.condition_desc || ""}`.trim() || "ទូរស័ព្ទគុណភាពល្អ";
+  document.getElementById("pMeta").textContent = `${selectedPhone.condition} • ${selectedPhone.storage} • ${selectedPhone.color} • ${t("ស្តុក៖", "Stock:")} ${selectedPhone.stock}`;
+  document.getElementById("pPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedPhone.price)}`;
+  document.getElementById("pDesc").textContent = `${selectedPhone.specs || ""}\n${selectedPhone.condition_desc || ""}`.trim() || t("ទូរស័ព្ទគុណភាពល្អ", "Quality smartphone");
   document.getElementById("pNote").value = "";
   setPhoneQty(1);
   document.getElementById("phoneModal").classList.add("open");
@@ -875,22 +894,22 @@ function setPhoneQty(q) {
   const total = Number(selectedPhone.price || 0) * curPhoneQty;
   const cred = Number(state.credit || 0);
   const pCred = document.getElementById("pCredit");
-  pCred.textContent = `Credit៖ ${fmt(cred)}`;
+  pCred.textContent = `Credit: ${fmt(cred)}`;
   pCred.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
   document.getElementById("pQtyVal").textContent = "x" + curPhoneQty;
-  document.getElementById("pBuyBtn").textContent = `📱 ទិញឥឡូវ (${fmt(total)})`;
+  document.getElementById("pBuyBtn").textContent = `${t("📱 ទិញឥឡូវ", "📱 Buy Now")} (${fmt(total)})`;
 }
 function closePhoneModal() { document.getElementById("phoneModal").classList.remove("open"); syncBackButton(); }
 async function confirmPhoneBuy() {
   if (!selectedPhone) return;
   const note = (document.getElementById("pNote").value || "").trim();
-  if (!note) { toast("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!"); return; }
+  if (!note) { toast(t("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!", "⚠️ Please enter phone number and delivery address!")); return; }
   const btn = document.getElementById("pBuyBtn");
-  btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
+  btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
   try {
     const res = await api("/webapp/api/phone_buy", { phone_id: selectedPhone.id, qty: curPhoneQty, note });
-    if (!res.ok) { toast("⚠️ " + (res.error || "បរាជ័យ")); }
-    else { closePhoneModal(); await loadData(false); toast(`✅ បញ្ជាទិញទូរស័ព្ទ #${res.order_id} ជោគជ័យ!`); }
+    if (!res.ok) { toast("⚠️ " + (res.error || t("បរាជ័យ", "Failed"))); }
+    else { closePhoneModal(); await loadData(false); toast(t(`✅ បញ្ជាទិញទូរស័ព្ទ #${res.order_id} ជោគជ័យ!`, `✅ Phone order #${res.order_id} placed!`)); }
   } finally { btn.disabled = false; setPhoneQty(curPhoneQty); }
 }
 function openResLink(url) {
@@ -948,7 +967,7 @@ function renderPromos() {
   const el = document.getElementById("promosList");
   if (!el) return;
   const list = state.promotions || [];
-  if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">មិនទាន់មានប្រម៉ូសិនទេ</div>`; return; }
+  if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">${t("មិនទាន់មានប្រម៉ូសិនទេ", "No promotions yet")}</div>`; return; }
   el.innerHTML = list.map(p => `<div class="row-card"><b>🎁 ${esc(p.title)}</b>${p.coupon_code ? ` <span class="stock">${esc(p.coupon_code)}</span>` : ""}<div style="font-size:13px;color:var(--subtext);margin-top:4px;">${esc(p.description)}</div></div>`).join("");
 }
 function renderAccount() {
@@ -963,7 +982,7 @@ function renderAccount() {
       🏅 VIP Level: <b>${esc(loy.vip_level)}</b> (${loy.points} pts)
     </div>
     <div style="display:flex;gap:8px;margin-top:12px;">
-      <button class="btn" onclick="switchTab('topup')">💰 ដាក់ប្រាក់</button>
+      <button class="btn" onclick="switchTab('topup')">${t("💰 ដាក់ប្រាក់", "💰 Deposit")}</button>
       <button class="btn btn-gold" onclick="openContact()">🎧 Support</button>
     </div>`;
 }
@@ -1015,7 +1034,7 @@ function renderProducts() {
   });
   const grid = document.getElementById("prodGrid");
   if (!prods.length && !buyMatches.length && !rentMatches.length && !phoneMatches.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនមានទំនិញទេ</div>`;
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនមានទំនិញទេ", "No products found")}</div>`;
     return;
   }
   const prodCards = prods.map(p => `
@@ -1059,7 +1078,7 @@ function renderProducts() {
       <div>
         <div class="prod-foot">
           <span class="price">${fmt(item.price)}</span>
-          <span class="stock">${item.duration ? "⏳ " + esc(item.duration) : "⏳ ជួល"}</span>
+          <span class="stock">${item.duration ? "⏳ " + esc(item.duration) : t("⏳ ជួល", "⏳ Rent")}</span>
         </div>
         <button class="btn" style="margin-top:8px;" onclick="openToolModal(${item.id})">${t("⏳ មើល / ជួល", "⏳ View / Rent")}</button>
       </div>
@@ -1090,7 +1109,7 @@ function renderBuyTools() {
   const q = ((document.getElementById("buyToolSearchBox") || {}).value || "").toLowerCase().trim();
   const list = (state.buy_tools || []).filter(t => _matchQuery(t, q));
   if (!list.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មាន Buy Tool ទេ</div>`;
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មាន Buy Tool ទេ", "No Buy Tools yet")}</div>`;
     return;
   }
   grid.innerHTML = list.map(item => `
@@ -1117,9 +1136,9 @@ function openBrBuy(tid) {
   curQty = 1;
   document.getElementById("mTitle").textContent = selectedBrBuy.name;
   document.getElementById("mCat").textContent = `${selectedBrBuy.category || "Tool"} • ${selectedBrBuy.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}`;
-  document.getElementById("mUnitPrice").textContent = `តម្លៃ៖ ${fmt(selectedBrBuy.price)}`;
-  document.getElementById("mCreditInfo").textContent = `Credit៖ ${fmt(state.credit)}`;
-  document.getElementById("mDesc").textContent = selectedBrBuy.description || "មិនមានការពិពណ៌នាបន្ថែមទេ";
+  document.getElementById("mUnitPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedBrBuy.price)}`;
+  document.getElementById("mCreditInfo").textContent = `Credit: ${fmt(state.credit)}`;
+  document.getElementById("mDesc").textContent = selectedBrBuy.description || t("មិនមានការពិពណ៌នាបន្ថែមទេ", "No additional description");
   setQty(1);
   document.getElementById("buyModal").classList.add("open");
   syncBackButton();
@@ -1129,7 +1148,7 @@ function renderTools() {
   const q = ((document.getElementById("toolSearchBox") || {}).value || "").toLowerCase().trim();
   const list = (state.tools || []).filter(t => _matchQuery(t, q));
   if (!list.length) {
-    el.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មាន Tool/Box ទេ</div>`;
+    el.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មាន Tool/Box ទេ", "No Rent Tools yet")}</div>`;
     return;
   }
   el.innerHTML = list.map(item => {
@@ -1153,20 +1172,20 @@ function renderTools() {
 function renderOrders() {
   const el = document.getElementById("ordersList");
   if (!(state.orders || []).length) {
-    el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">មិនទាន់មានការកម្ម៉ង់ទេ</div>`;
+    el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">${t("មិនទាន់មានការកម្ម៉ង់ទេ", "No orders yet")}</div>`;
     return;
   }
   const stMap = {
-    completed: "✅ រួចរាល់",
-    paid: "✅ បង់ប្រាក់រួច",
-    pending: "⏳ កំពុងរង់ចាំ",
-    cancelled: "❌ បានបោះបង់",
+    completed: t("✅ រួចរាល់", "✅ Completed"),
+    paid: t("✅ បង់ប្រាក់រួច", "✅ Paid"),
+    pending: t("⏳ កំពុងរង់ចាំ", "⏳ Pending"),
+    cancelled: t("❌ បានបោះបង់", "❌ Cancelled"),
   };
   el.innerHTML = state.orders.map(o => {
     const stLbl = stMap[(o.status || "").toLowerCase()] || esc(o.status);
     const itemsHtml = (o.items && o.items.length)
       ? o.items.map(it => `<div style="font-size:13.5px;color:#0f172a;font-weight:600;margin-top:4px;">📦 ${esc(it.name)} <b>x${it.qty}</b> (${fmt(it.price)})</div>`).join("")
-      : `<div style="font-size:13px;color:var(--subtext);margin-top:4px;">📦 ទំនិញកម្ម៉ង់ #${o.id}</div>`;
+      : `<div style="font-size:13px;color:var(--subtext);margin-top:4px;">📦 ${t("ទំនិញកម្ម៉ង់", "Order")} #${o.id}</div>`;
     return `
     <div class="row-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
@@ -1176,7 +1195,7 @@ function renderOrders() {
       ${itemsHtml}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12.5px;color:var(--muted-ink);">
         <span>🕒 ${esc(o.created_at)}</span>
-        <button class="chip" style="padding:4px 10px;font-size:12px;" onclick="openContact('សួស្តី Admin! ខ្ញុំចង់សួរអំពីការកម្ម៉ង់ #${o.id}')">💬 សួរ Admin</button>
+        <button class="chip" style="padding:4px 10px;font-size:12px;" onclick="openContact('សួស្តី Admin! ខ្ញុំចង់សួរអំពីការកម្ម៉ង់ #${o.id}')">${t("💬 សួរ Admin", "💬 Ask Admin")}</button>
       </div>
     </div>`;
   }).join("");
@@ -1186,10 +1205,10 @@ function openBuy(pid) {
   if (!selectedProd) return;
   curQty = 1;
   document.getElementById("mTitle").textContent = selectedProd.name;
-  document.getElementById("mCat").textContent = `${selectedProd.category} • ស្តុកនៅសល់៖ ${selectedProd.stock}`;
-  document.getElementById("mUnitPrice").textContent = `តម្លៃ៖ ${fmt(selectedProd.price)}`;
-  document.getElementById("mCreditInfo").textContent = `Credit៖ ${fmt(state.credit)}`;
-  document.getElementById("mDesc").textContent = selectedProd.description || "មិនមានការពិពណ៌នាបន្ថែមទេ";
+  document.getElementById("mCat").textContent = `${selectedProd.category} • ${t("ស្តុកនៅសល់៖", "Stock:")} ${selectedProd.stock}`;
+  document.getElementById("mUnitPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedProd.price)}`;
+  document.getElementById("mCreditInfo").textContent = `Credit: ${fmt(state.credit)}`;
+  document.getElementById("mDesc").textContent = selectedProd.description || t("មិនមានការពិពណ៌នាបន្ថែមទេ", "No additional description");
   const needShip = !selectedProd._isBrTool && (selectedProd.category || "").toLowerCase() !== "digital tools";
   const shipBox = document.getElementById("mShipBox");
   if (shipBox) {
@@ -1210,7 +1229,7 @@ function setQty(q) {
   const credEl = document.getElementById("mCreditInfo");
   if (credEl) credEl.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
   document.getElementById("mQtyVal").textContent = "x" + curQty;
-  document.getElementById("mBuyBtn").textContent = `⚡ ទិញភ្លាមៗ (${fmt(total)})`;
+  document.getElementById("mBuyBtn").textContent = `${t("⚡ ទិញភ្លាមៗ", "⚡ Buy Now")} (${fmt(total)})`;
   document.getElementById("mShortageBox").style.display = total > cred ? "block" : "none";
 }
 let selectedToolDur = "HOURLY";
@@ -1226,8 +1245,8 @@ function openToolModal(tid) {
   ].filter(x => x[2] > 0);
   selectedToolDur = durs.length ? durs[0][0] : "HOURLY";
   document.getElementById("tTitle").textContent = selectedTool.name;
-  document.getElementById("tMeta").textContent = `⏳ ជួល Tool${selectedTool.category ? " • " + selectedTool.category : ""}`;
-  document.getElementById("tDesc").textContent = selectedTool.description || "សូមជ្រើសរើសរយៈពេលជួលខាងក្រោម៖";
+  document.getElementById("tMeta").textContent = `${t("⏳ ជួល Tool", "⏳ Rent Tool")}${selectedTool.category ? " • " + selectedTool.category : ""}`;
+  document.getElementById("tDesc").textContent = selectedTool.description || t("សូមជ្រើសរើសរយៈពេលជួលខាងក្រោម៖", "Please select a rental duration below:");
   document.getElementById("tNote").value = "";
   const durRow = document.getElementById("tDurRow");
   if (durRow) {
@@ -1242,8 +1261,8 @@ function openToolModal(tid) {
 function pickToolDur(dur, price) {
   selectedToolDur = dur;
   if (selectedTool) selectedTool.price = price;
-  document.getElementById("tUnitPrice").textContent = `តម្លៃ៖ ${fmt(price)}`;
-  document.getElementById("tCreditInfo").textContent = `Credit៖ ${fmt(state.credit)}`;
+  document.getElementById("tUnitPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(price)}`;
+  document.getElementById("tCreditInfo").textContent = `Credit: ${fmt(state.credit)}`;
   const durRow = document.getElementById("tDurRow");
   if (durRow) {
     Array.from(durRow.children).forEach(btn => btn.classList.toggle("active", (btn.getAttribute("onclick") || "").includes(`'${dur}'`)));
@@ -1259,23 +1278,23 @@ function setToolQty(q) {
   const credEl = document.getElementById("tCreditInfo");
   if (credEl) credEl.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
   document.getElementById("tQtyVal").textContent = "x" + curToolQty;
-  document.getElementById("tBuyBtn").textContent = `💳 កក់ / ទិញ (${fmt(total)})`;
+  document.getElementById("tBuyBtn").textContent = `${t("💳 កក់ / ទិញ", "💳 Rent / Buy")} (${fmt(total)})`;
   document.getElementById("tShortageBox").style.display = total > cred ? "block" : "none";
 }
 async function confirmToolOrder() {
   if (!selectedTool) return;
   const btn = document.getElementById("tBuyBtn");
   const note = (document.getElementById("tNote").value || "").trim();
-  btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
+  btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
   try {
     const res = await api("/webapp/api/rent", { tool_id: selectedTool.id, qty: curToolQty, duration: selectedToolDur, note });
     if (!res.ok) {
-      toast("⚠️ " + (res.error || "បរាជ័យ"));
+      toast("⚠️ " + (res.error || t("បរាជ័យ", "Failed")));
       await loadData(false);
     } else {
       closeToolModal();
       await loadData(false);
-      toast(`✅ កក់/ទិញ ${res.tool_name} x${res.qty} ជោគជ័យ! សូមពិនិត្យឆាត Telegram`);
+      toast(t(`✅ កក់/ទិញ ${res.tool_name} x${res.qty} ជោគជ័យ! សូមពិនិត្យឆាត Telegram`, `✅ Ordered ${res.tool_name} x${res.qty}! Check Telegram chat`));
     }
   } finally {
     btn.disabled = false;
@@ -1288,28 +1307,28 @@ async function confirmBuy() {
   const phone = needShip ? (document.getElementById("mPhone").value || "").trim() : "";
   const address = needShip ? (document.getElementById("mAddress").value || "").trim() : "";
   if (needShip && (!phone || !address)) {
-    toast("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!");
+    toast(t("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!", "⚠️ Please enter phone number and delivery address!"));
     return;
   }
   const btn = document.getElementById("mBuyBtn");
-  btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
+  btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
   try {
     const res = selectedProd._isBrTool
       ? await api("/webapp/api/br_buy", { tool_id: selectedProd.id })
       : await api("/webapp/api/buy", { product_id: selectedProd.id, qty: curQty, phone, address });
     if (!res.ok) {
-      toast("⚠️ " + (res.error || "ទិញមិនបាន"));
+      toast("⚠️ " + (res.error || t("ទិញមិនបាន", "Purchase failed")));
       await loadData(false);
     } else {
       closeModal();
       await loadData(false);
       if (res.delivered_data) {
-        document.getElementById("rTitle").textContent = `🎁 ទទួលបានទំនិញ (#${res.order_id})`;
+        document.getElementById("rTitle").textContent = `${t("🎁 ទទួលបានទំនិញ", "🎁 Order Delivered")} (#${res.order_id})`;
         document.getElementById("rBody").textContent = res.delivered_data;
         document.getElementById("resultModal").classList.add("open");
         syncBackButton();
       } else {
-        toast(`✅ ទិញជោគជ័យ #${res.order_id}! សូមពិនិត្យឆាត Telegram`);
+        toast(t(`✅ ទិញជោគជ័យ #${res.order_id}! សូមពិនិត្យឆាត Telegram`, `✅ Order #${res.order_id} placed! Check Telegram chat`));
       }
     }
   } finally {
@@ -1321,7 +1340,7 @@ function closeResult() { document.getElementById("resultModal").classList.remove
 function copyResult() {
   const txt = document.getElementById("rBody").textContent || "";
   if (navigator.clipboard) navigator.clipboard.writeText(txt);
-  toast("📋 បានចម្លងទុករួចរាល់!");
+  toast(t("📋 បានចម្លងទុករួចរាល់!", "📋 Copied to clipboard!"));
 }
 function createCustomTopup() {
   const v = parseFloat(document.getElementById("customAmt").value || "0");
@@ -1329,18 +1348,18 @@ function createCustomTopup() {
 }
 async function createTopup(amt) {
   const box = document.getElementById("qrResult");
-  box.innerHTML = "⏳ កំពុងបង្កើត Bakong KHQR...";
+  box.innerHTML = t("⏳ កំពុងបង្កើត Bakong KHQR...", "⏳ Generating Bakong KHQR...");
   const res = await api("/webapp/api/topup", { amount: amt });
   if (!res.ok) { box.innerHTML = `<div style="color:var(--danger);font-weight:700;">⚠️ ${esc(res.error || "Failed")}</div>`; return; }
   box.innerHTML = `
-    <div style="font-weight:800;margin-bottom:8px;">ស្កេនបង់ប្រាក់ ${fmt(amt)}</div>
+    <div style="font-weight:800;margin-bottom:8px;">${t("ស្កេនបង់ប្រាក់", "Scan to pay")} ${fmt(amt)}</div>
     <img src="data:image/png;base64,${res.qr_base64}" alt="KHQR" />
-    <div style="font-size:12px;color:var(--muted-ink);margin-top:8px;font-weight:600;">⏳ សូមស្កេនបង់ប្រាក់ភ្លាមៗ (កុំប្រើ QR ចាស់ដែលផុតកំណត់)</div>
+    <div style="font-size:12px;color:var(--muted-ink);margin-top:8px;font-weight:600;">${t("⏳ សូមស្កេនបង់ប្រាក់ភ្លាមៗ (កុំប្រើ QR ចាស់ដែលផុតកំណត់)", "⏳ Please scan & pay immediately (do not reuse expired QR)")}</div>
     <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
-      <button class="btn" onclick="checkTopup('${res.md5}')">🔄 ពិនិត្យការទូទាត់ (Check Paid)</button>
+      <button class="btn" onclick="checkTopup('${res.md5}')">${t("🔄 ពិនិត្យការទូទាត់ (Check Paid)", "🔄 Check Payment")}</button>
       <div style="display:flex;gap:8px;">
-        <button class="btn btn-gold" onclick="openContact('សួស្តី Admin! ខ្ញុំបានស្កេនដាក់ប្រាក់ ${fmt(amt)} (MD5: ${res.md5}) សូមជួយពិនិត្យ!')">💬 ផ្ញើវិក្កយបត្រទៅ Admin</button>
-        <button class="btn btn-sec" style="width:auto;padding:10px 14px;" onclick="document.getElementById('qrResult').innerHTML=''">🗑️ បោះបង់</button>
+        <button class="btn btn-gold" onclick="openContact('សួស្តី Admin! ខ្ញុំបានស្កេនដាក់ប្រាក់ ${fmt(amt)} (MD5: ${res.md5}) សូមជួយពិនិត្យ!')">${t("💬 ផ្ញើវិក្កយបត្រទៅ Admin", "💬 Send Receipt to Admin")}</button>
+        <button class="btn btn-sec" style="width:auto;padding:10px 14px;" onclick="document.getElementById('qrResult').innerHTML=''">${t("🗑️ បោះបង់", "🗑️ Cancel")}</button>
       </div>
     </div>
   `;
@@ -1348,11 +1367,11 @@ async function createTopup(amt) {
 async function checkTopup(md5) {
   const res = await api("/webapp/api/topup_check", { md5 });
   if (res.paid) {
-    toast("✅ ទទួលប្រាក់ជោគជ័យ! Credit ថ្មី៖ " + fmt(res.new_balance));
+    toast(t("✅ ទទួលប្រាក់ជោគជ័យ! Credit ថ្មី៖ ", "✅ Payment received! New Credit: ") + fmt(res.new_balance));
     document.getElementById("qrResult").innerHTML = "";
     await loadData(false);
   } else {
-    toast("⏳ " + (res.message || "នៅ PENDING នៅឡើយទេ"));
+    toast("⏳ " + (res.message || t("នៅ PENDING នៅឡើយទេ", "Still PENDING")));
   }
 }
 function handleDeepLink() {
