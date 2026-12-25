@@ -21,6 +21,7 @@ from telegram.ext import (
 
 import buy_rent_db as brdb
 import db
+import order_notifier
 
 logger = logging.getLogger(__name__)
 
@@ -352,6 +353,9 @@ def register_buy_rent_handlers(
                     f"🛠️ {html.escape(t['name'])}\n💵 {_fmt(price, currency)} • ⏳ PENDING",
                     InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{order['id']}", style="primary")]]),
                 )
+                await order_notifier.notify_customer_order_async(
+                    context.bot, user.id, order["order_code"], t["name"], price, "TOOL_BUY", "MANUAL", "PENDING", currency=currency
+                )
         finally:
             _IN_FLIGHT.discard(lock_key)
 
@@ -514,6 +518,9 @@ def register_buy_rent_handlers(
                     f"👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n"
                     f"🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • ⏳ PENDING",
                     InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{order['id']}", style="primary")]]),
+                )
+                await order_notifier.notify_customer_order_async(
+                    context.bot, user.id, order["order_code"], t["name"], price, "TOOL_RENT", "MANUAL", "PENDING", duration=dur, currency=currency
                 )
         finally:
             _IN_FLIGHT.discard(lock_key)
