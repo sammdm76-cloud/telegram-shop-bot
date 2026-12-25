@@ -382,8 +382,9 @@
         <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
         <div class="sub-title">📱 Mobile Phones</div>
       </div>
-      <input class="search-input" id="phoneSearchBox" placeholder="🔍 ស្វែងរកម៉ាក ឬម៉ូដែលទូរស័ព្ទ..." oninput="renderPhones()" style="margin-top:8px;" />
-      <div class="cats" style="padding:8px 0 0;">
+      <input class="search-input" id="phoneSearchBox" placeholder="🔍 ស្វែងរកតាម Brand ឬ Model..." oninput="renderPhones()" style="margin-top:8px;" />
+      <div class="cats" id="phoneBrandList" style="padding:8px 0 0;"></div>
+      <div class="cats" style="padding:6px 0 0;">
         <button class="chip active" id="phf-ALL" onclick="setPhoneCond('ALL')">ទាំងអស់</button>
         <button class="chip" id="phf-NEW" onclick="setPhoneCond('NEW')">✨ New</button>
         <button class="chip" id="phf-USED" onclick="setPhoneCond('USED')">♻️ Used</button>
@@ -725,6 +726,7 @@ function switchTab(name) {
   syncBackButton();
 }
 let phoneCondFilter = "ALL";
+let phoneBrandFilter = "ALL";
 function setPhoneCond(c) {
   phoneCondFilter = c;
   ["ALL", "NEW", "USED"].forEach(k => {
@@ -733,33 +735,46 @@ function setPhoneCond(c) {
   });
   renderPhones();
 }
+function renderPhoneBrands() {
+  const wrap = document.getElementById("phoneBrandList");
+  if (!wrap) return;
+  const brands = ["ALL", ...(state.phone_brands || ["OPPO","SAMSUNG","VIVO","XIAOMI / REDMI","IPHONE","HUAWEI","REALME","TECNO","INFINIX","OTHER BRANDS"])];
+  wrap.innerHTML = brands.map(b =>
+    `<button class="chip ${phoneBrandFilter === b ? "active" : ""}" onclick="phoneBrandFilter='${esc(b).replace(/'/g,"\\'")}';renderPhoneBrands();renderPhones();">${b === "ALL" ? "គ្រប់ម៉ាក" : esc(b)}</button>`
+  ).join("");
+}
 function renderPhones() {
+  renderPhoneBrands();
   const grid = document.getElementById("phonesGrid");
   if (!grid) return;
   const q = ((document.getElementById("phoneSearchBox") || {}).value || "").toLowerCase().trim();
   const list = (state.phones || []).filter(p =>
+    (phoneBrandFilter === "ALL" || p.brand === phoneBrandFilter) &&
     (phoneCondFilter === "ALL" || p.condition === phoneCondFilter) &&
-    (!q || `${p.brand} ${p.model_name} ${p.specs}`.toLowerCase().includes(q))
+    (!q || `${p.brand} ${p.model_name} ${p.storage} ${p.color} ${p.specs}`.toLowerCase().includes(q))
   );
   if (!list.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មានទូរស័ព្ទទេ</div>`;
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនទាន់មានទូរស័ព្ទក្នុងបន្ទប់នេះទេ</div>`;
     return;
   }
-  grid.innerHTML = list.map(p => `
+  grid.innerHTML = list.map(p => {
+    const avail = Number(p.stock || 0) > 0 && p.status === "AVAILABLE";
+    return `
     <div class="card">
       <div>
         <div class="prod-cat">${p.condition === "NEW" ? "✨ NEW" : "♻️ USED"} • ${esc(p.brand)}</div>
-        <div class="prod-name">${esc(p.model_name)} (${esc(p.storage || "-")})</div>
+        <div class="prod-name">${esc(p.model_name)}</div>
+        <div style="font-size:11.5px;color:var(--muted-ink);margin-top:3px;">${esc(p.storage || "-")}${p.color ? " • " + esc(p.color) : ""}</div>
       </div>
       <div>
         <div class="prod-foot">
           <span class="price">${fmt(p.price)}</span>
-          <span class="stock">ស្តុក ${p.stock}</span>
+          <span class="stock ${avail ? "" : "out"}">${avail ? "Available (" + p.stock + ")" : "Sold Out"}</span>
         </div>
         <button class="btn" style="margin-top:8px;" onclick="openPhoneModal(${p.id})">📱 មើល / ទិញ</button>
       </div>
-    </div>
-  `).join("");
+    </div>`;
+  }).join("");
 }
 let selectedPhone = null;
 let curPhoneQty = 1;

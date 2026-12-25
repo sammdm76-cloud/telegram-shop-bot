@@ -45,6 +45,8 @@ PH_ORDER_QTY = 316
 PH_ORDER_NOTE = 310
 PH_EDIT_VAL = 311
 PR_TITLE, PR_DESC, PR_CODE, PR_DISC = range(312, 316)
+PH_SEARCH_Q = 317
+PH_ADM_SEARCH_Q = 318
 
 
 def _fmt(amount: float, currency: str = "$") -> str:
@@ -91,34 +93,64 @@ def register_all_in_one_handlers(
             except Exception:
                 pass
 
-    # ---------------- CUSTOMER: MOBILE PHONES ----------------
+    # ---------------- CUSTOMER: MOBILE PHONES (BRAND ROOMS) ----------------
     async def show_phones(update: Update, context: ContextTypes.DEFAULT_TYPE, filt: str = "ALL", page: int = 0) -> None:
+        all_avail = aiodb.list_mobile_phones(available_only=True)
+        counts: dict[str, int] = {b: 0 for b in aiodb.PHONE_BRANDS}
+        for p in all_avail:
+            b = aiodb.normalize_phone_brand(p.get("brand", ""), p.get("model_name", ""))
+            counts[b] = counts.get(b, 0) + 1
+        rows = [[InlineKeyboardButton("🔎 Search Phone (តាម Brand / Model)", callback_data="aio:ph_search", style="success")]]
+        brands = aiodb.PHONE_BRANDS
+        for i in range(0, len(brands), 2):
+            pair = brands[i : i + 2]
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"📱 {b} ({counts.get(b, 0)})",
+                        callback_data=f"aio:ph_brand:{brands.index(b)}:ALL:0",
+                        style="primary",
+                    )
+                    for b in pair
+                ]
+            )
+        rows.append([InlineKeyboardButton("🔙 ម៉ឺនុយដើម", callback_data="menu:home", style="danger")])
+        await _edit_or_send(
+            update,
+            f"📱 <b>Mobile Phone Shop — ជ្រើសរើសម៉ាក ({len(all_avail)})</b>\n\n"
+            "សូមជ្រើសរើសបន្ទប់ Brand ខាងក្រោម៖",
+            InlineKeyboardMarkup(rows),
+        )
+
+    async def show_brand_phones(update: Update, context: ContextTypes.DEFAULT_TYPE, b_idx: int, filt: str = "ALL", page: int = 0) -> None:
+        brand = aiodb.PHONE_BRANDS[b_idx] if 0 <= b_idx < len(aiodb.PHONE_BRANDS) else "OTHER BRANDS"
         cond = None if filt == "ALL" else filt
-        phones = aiodb.list_mobile_phones(condition=cond, available_only=True)
+        phones = aiodb.list_mobile_phones(condition=cond, brand=brand, available_only=False)
         per_page = 6
         max_page = max(0, (len(phones) - 1) // per_page)
         page = max(0, min(page, max_page))
         chunk = phones[page * per_page : (page + 1) * per_page]
-
         rows = [
             [
-                InlineKeyboardButton(("• " if filt == "ALL" else "") + "📱 All", callback_data="aio:phones:ALL:0", style="primary" if filt == "ALL" else None),
-                InlineKeyboardButton(("• " if filt == "NEW" else "") + "✨ New", callback_data="aio:phones:NEW:0", style="primary" if filt == "NEW" else None),
-                InlineKeyboardButton(("• " if filt == "USED" else "") + "♻️ Used", callback_data="aio:phones:USED:0", style="primary" if filt == "USED" else None),
+                InlineKeyboardButton(("• " if filt == "ALL" else "") + "All", callback_data=f"aio:ph_brand:{b_idx}:ALL:0", style="primary" if filt == "ALL" else None),
+                InlineKeyboardButton(("• " if filt == "NEW" else "") + "✨ New", callback_data=f"aio:ph_brand:{b_idx}:NEW:0", style="primary" if filt == "NEW" else None),
+                InlineKeyboardButton(("• " if filt == "USED" else "") + "♻️ Used", callback_data=f"aio:ph_brand:{b_idx}:USED:0", style="primary" if filt == "USED" else None),
             ]
         ]
         for p in chunk:
-            tag = "✨" if p["condition"] == "NEW" else "♻️"
-            rows.append([InlineKeyboardButton(f"{tag} {p['brand']} {p['model_name']} ({p['storage']}) • {_fmt(p['price'], currency)}", callback_data=f"aio:ph_view:{p['id']}")])
+            avail = int(p["stock"]) > 0 and p["status"] == "AVAILABLE"
+            st_lbl = f"x{p['stock']}" if avail else "Sold Out"
+            meta = " ".join([x for x in [p.get("storage"), p.get("color")] if x])
+            rows.append([InlineKeyboardButton(f"{'🟢' if avail else '🔴'} {p['model_name']} ({meta or '-'}) • {_fmt(p['price'], currency)} [{st_lbl}]", callback_data=f"aio:ph_view:{p['id']}")])
         nav = []
         if page > 0:
-            nav.append(InlineKeyboardButton("⬅️", callback_data=f"aio:phones:{filt}:{page - 1}"))
+            nav.append(InlineKeyboardButton("⬅️", callback_data=f"aio:ph_brand:{b_idx}:{filt}:{page - 1}"))
         if page < max_page:
-            nav.append(InlineKeyboardButton("➡️", callback_data=f"aio:phones:{filt}:{page + 1}"))
+            nav.append(InlineKeyboardButton("➡️", callback_data=f"aio:ph_brand:{b_idx}:{filt}:{page + 1}"))
         if nav:
             rows.append(nav)
-        rows.append([InlineKeyboardButton("🔙 ម៉ឺនុយដើម", callback_data="menu:home", style="danger")])
-        body = f"📱 <b>Mobile Phone Shop ({len(phones)})</b>\n\n" + ("សូមជ្រើសរើសទូរស័ព្ទខាងក្រោម៖" if chunk else "😔 មិនទាន់មានទូរស័ព្ទក្នុងប្រភេទនេះទេ។")
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់ Brand Rooms", callback_data="aio:phones:ALL:0", style="danger")])
+        body = f"📱 <b>{html.escape(brand)} Room ({len(phones)})</b>\n\n" + ("សូមជ្រើសរើសទូរស័ព្ទខាងក្រោម៖" if chunk else "😔 មិនទាន់មានទូរស័ព្ទក្នុងបន្ទប់នេះទេ។")
         await _edit_or_send(update, body, InlineKeyboardMarkup(rows))
 
     async def show_phone_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, pid: int) -> None:
@@ -375,13 +407,56 @@ def register_all_in_one_handlers(
     async def show_admin_phones(update: Update, context: ContextTypes.DEFAULT_TYPE, page: int = 0) -> None:
         if not is_admin_fn(update.effective_user.id):
             return
-        phones = aiodb.list_mobile_phones()
-        rows = [[InlineKeyboardButton("➕ Add Mobile Phone", callback_data="aio_adm:ph_add", style="success")]]
-        for p in phones[page * 8 : (page + 1) * 8]:
-            ico = "🟢" if int(p["stock"]) > 0 and p["status"] == "AVAILABLE" else "🔴"
-            rows.append([InlineKeyboardButton(f"{ico} {p['brand']} {p['model_name']} • {_fmt(p['price'], currency)} (x{p['stock']})", callback_data=f"aio_adm:ph_view:{p['id']}")])
+        all_ph = aiodb.list_mobile_phones()
+        counts: dict[str, int] = {b: 0 for b in aiodb.PHONE_BRANDS}
+        for p in all_ph:
+            b = aiodb.normalize_phone_brand(p.get("brand", ""), p.get("model_name", ""))
+            counts[b] = counts.get(b, 0) + 1
+        rows = [
+            [
+                InlineKeyboardButton("➕ Add Mobile Phone", callback_data="aio_adm:ph_add", style="success"),
+                InlineKeyboardButton("🔎 Search Phone", callback_data="aio_adm:ph_search", style="primary"),
+            ]
+        ]
+        brands = aiodb.PHONE_BRANDS
+        for i in range(0, len(brands), 2):
+            pair = brands[i : i + 2]
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"📱 {b} ({counts.get(b, 0)})",
+                        callback_data=f"aio_adm:ph_brand:{brands.index(b)}:0",
+                        style="primary",
+                    )
+                    for b in pair
+                ]
+            )
         rows.append([InlineKeyboardButton("🔙 Dashboard", callback_data="aio_adm:dashboard", style="danger")])
-        await _edit_or_send(update, f"📱 <b>Mobile Inventory ({len(phones)})</b>", InlineKeyboardMarkup(rows))
+        await _edit_or_send(update, f"📱 <b>Mobile Brand Rooms ({len(all_ph)})</b>", InlineKeyboardMarkup(rows))
+
+    async def show_admin_brand_phones(update: Update, context: ContextTypes.DEFAULT_TYPE, b_idx: int, page: int = 0) -> None:
+        if not is_admin_fn(update.effective_user.id):
+            return
+        brand = aiodb.PHONE_BRANDS[b_idx] if 0 <= b_idx < len(aiodb.PHONE_BRANDS) else "OTHER BRANDS"
+        phones = aiodb.list_mobile_phones(brand=brand)
+        per_page = 8
+        max_page = max(0, (len(phones) - 1) // per_page)
+        page = max(0, min(page, max_page))
+        rows = [[InlineKeyboardButton(f"➕ Add {brand}", callback_data=f"aio_adm:ph_add_b:{b_idx}", style="success")]]
+        for p in phones[page * per_page : (page + 1) * per_page]:
+            avail = int(p["stock"]) > 0 and p["status"] == "AVAILABLE"
+            ico = "🟢" if avail else "🔴"
+            st_lbl = f"x{p['stock']}" if avail else "Sold Out"
+            rows.append([InlineKeyboardButton(f"{ico} {p['model_name']} ({p['storage'] or '-'}) • {_fmt(p['price'], currency)} [{st_lbl}]", callback_data=f"aio_adm:ph_view:{p['id']}")])
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️", callback_data=f"aio_adm:ph_brand:{b_idx}:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("➡️", callback_data=f"aio_adm:ph_brand:{b_idx}:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton("🔙 Brand Rooms", callback_data="aio_adm:phones:0", style="danger")])
+        await _edit_or_send(update, f"📱 <b>{html.escape(brand)} Room ({len(phones)})</b>", InlineKeyboardMarkup(rows))
 
     async def show_admin_phone_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, pid: int) -> None:
         if not is_admin_fn(update.effective_user.id):
@@ -390,17 +465,20 @@ def register_all_in_one_handlers(
         if not p:
             await _edit_or_send(update, "⚠️ Not found", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data="aio_adm:phones:0")]]))
             return
+        b_idx = aiodb.PHONE_BRANDS.index(p["brand"]) if p["brand"] in aiodb.PHONE_BRANDS else len(aiodb.PHONE_BRANDS) - 1
+        avail = int(p["stock"]) > 0 and p["status"] == "AVAILABLE"
         txt = (
-            f"📱 <b>{html.escape(p['brand'])} {html.escape(p['model_name'])}</b> (ID: {pid})\n"
-            f"Condition: <b>{p['condition']}</b> | Storage: <b>{html.escape(p['storage'])}</b> | Color: <b>{html.escape(p['color'])}</b>\n"
-            f"Price: <b>{_fmt(p['price'], currency)}</b> | Stock: <b>{p['stock']}</b> | Status: <b>{p['status']}</b>\n"
+            f"📱 <b>{html.escape(p['brand'])} — {html.escape(p['model_name'])}</b> (ID: {pid})\n"
+            f"Condition: <b>{p['condition']}</b> | RAM/ROM: <b>{html.escape(p['storage'] or '-')}</b> | Color: <b>{html.escape(p['color'] or '-')}</b>\n"
+            f"Price: <b>{_fmt(p['price'], currency)}</b> | Stock: <b>{p['stock']}</b> | Status: <b>{'🟢 Available' if avail else '🔴 Sold Out'}</b>\n"
             f"Photos: <b>{len(p.get('photos') or [])}</b>"
         )
         kb = InlineKeyboardMarkup(
             [
-                [InlineKeyboardButton("💵 Edit Price", callback_data=f"aio_adm:ph_ef:{pid}:price"), InlineKeyboardButton("📦 Edit Stock", callback_data=f"aio_adm:ph_ef:{pid}:stock")],
-                [InlineKeyboardButton("🔴 Mark Sold Out", callback_data=f"aio_adm:ph_sold:{pid}", style="danger"), InlineKeyboardButton("🗑️ Delete", callback_data=f"aio_adm:ph_del:{pid}", style="danger")],
-                [InlineKeyboardButton("🔙 Back", callback_data="aio_adm:phones:0")],
+                [InlineKeyboardButton("✏️ Model Name", callback_data=f"aio_adm:ph_ef:{pid}:model_name"), InlineKeyboardButton("💾 RAM/ROM", callback_data=f"aio_adm:ph_ef:{pid}:storage")],
+                [InlineKeyboardButton("🎨 Color", callback_data=f"aio_adm:ph_ef:{pid}:color"), InlineKeyboardButton("💵 Edit Price", callback_data=f"aio_adm:ph_ef:{pid}:price")],
+                [InlineKeyboardButton("📦 Edit Stock", callback_data=f"aio_adm:ph_ef:{pid}:stock"), InlineKeyboardButton("🔴 Mark Sold Out", callback_data=f"aio_adm:ph_sold:{pid}", style="danger")],
+                [InlineKeyboardButton("🗑️ Delete", callback_data=f"aio_adm:ph_del:{pid}", style="danger"), InlineKeyboardButton("🔙 Brand Room", callback_data=f"aio_adm:ph_brand:{b_idx}:0")],
             ]
         )
         await _edit_or_send(update, txt, kb)
@@ -411,11 +489,32 @@ def register_all_in_one_handlers(
             return ConversationHandler.END
         await update.callback_query.answer()
         context.user_data["new_ph"] = {"photos": []}
-        await _edit_or_send(update, "📱 <b>Add Phone (1/10)</b>\n\nសូមវាយ <b>Brand</b> (ឧ. Apple / Samsung)៖")
+        cb_data = update.callback_query.data or ""
+        if cb_data.startswith("aio_adm:ph_add_b:"):
+            b_idx = int(cb_data.rsplit(":", 1)[1])
+            brand = aiodb.PHONE_BRANDS[b_idx] if 0 <= b_idx < len(aiodb.PHONE_BRANDS) else "OTHER BRANDS"
+            context.user_data["new_ph"]["brand"] = brand
+            await _edit_or_send(update, f"📱 <b>Add Phone to {html.escape(brand)} Room (2/10)</b>\n\nវាយ <b>Model Name</b> (ឧ. A5s / Redmi 6A)៖")
+            return PH_MODEL
+        brands = aiodb.PHONE_BRANDS
+        rows = [
+            [InlineKeyboardButton(f"📱 {b}", callback_data=f"aio_adm:ph_set_b:{brands.index(b)}", style="primary") for b in brands[i : i + 2]]
+            for i in range(0, len(brands), 2)
+        ]
+        rows.append([InlineKeyboardButton("❌ Cancel", callback_data="aio_adm:phones:0", style="danger")])
+        await _edit_or_send(update, "📱 <b>Add Phone (1/10)</b>\n\nសូមជ្រើសរើស <b>Brand Category</b>៖", InlineKeyboardMarkup(rows))
         return PH_BRAND
 
+    async def ph_brand_pick(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        b_idx = int(update.callback_query.data.rsplit(":", 1)[1])
+        brand = aiodb.PHONE_BRANDS[b_idx] if 0 <= b_idx < len(aiodb.PHONE_BRANDS) else "OTHER BRANDS"
+        context.user_data["new_ph"]["brand"] = brand
+        await _edit_or_send(update, f"📱 Brand: <b>{html.escape(brand)}</b>\n\n2/10៖ វាយ <b>Model Name</b> (ឧ. OPPO A5s / XIAOMI REDMI 6A)៖")
+        return PH_MODEL
+
     async def ph_brand(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-        context.user_data["new_ph"]["brand"] = update.message.text.strip()
+        context.user_data["new_ph"]["brand"] = aiodb.normalize_phone_brand(update.message.text.strip())
         await update.message.reply_text("2/10៖ វាយ <b>Model Name</b> (ឧ. iPhone 15 Pro Max)៖", parse_mode="HTML")
         return PH_MODEL
 
@@ -513,9 +612,11 @@ def register_all_in_one_handlers(
             if field == "price":
                 val: object = round(float(raw), 2)
                 aiodb.update_mobile_phone(pid, price=val)
-            else:
+            elif field == "stock":
                 st = max(0, int(raw))
                 aiodb.update_mobile_phone(pid, stock=st, status="AVAILABLE" if st > 0 else "SOLD_OUT")
+            else:
+                aiodb.update_mobile_phone(pid, **{field: update.message.text.strip()})
         except ValueError:
             await update.message.reply_text("⚠️ តម្លៃមិនត្រឹមត្រូវ!")
             return PH_EDIT_VAL
@@ -562,6 +663,10 @@ def register_all_in_one_handlers(
             await q.answer()
             _, _, filt, pg = data.split(":", 3)
             await show_phones(update, context, filt, int(pg))
+        elif data.startswith("aio:ph_brand:"):
+            await q.answer()
+            _, _, b_idx_s, filt, pg = data.split(":", 4)
+            await show_brand_phones(update, context, int(b_idx_s), filt, int(pg))
         elif data.startswith("aio:ph_view:"):
             await q.answer()
             await show_phone_detail(update, context, int(data.rsplit(":", 1)[1]))
@@ -580,6 +685,10 @@ def register_all_in_one_handlers(
         elif data.startswith("aio_adm:phones:"):
             await q.answer()
             await show_admin_phones(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("aio_adm:ph_brand:"):
+            await q.answer()
+            _, _, b_idx_s, pg = data.split(":", 3)
+            await show_admin_brand_phones(update, context, int(b_idx_s), int(pg))
         elif data.startswith("aio_adm:ph_view:"):
             await q.answer()
             await show_admin_phone_detail(update, context, int(data.rsplit(":", 1)[1]))
@@ -716,6 +825,48 @@ def register_all_in_one_handlers(
             lines = ["📜 <b>Audit Logs (Latest 15)</b>\n"] + [f"• <code>{l['created_at']}</code> | {l['actor_id']} | <b>{html.escape(l['action'])}</b> {html.escape(l['target'])}" for l in logs]
             await _edit_or_send(update, "\n".join(lines), InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Dashboard", callback_data="aio_adm:dashboard")]]))
 
+    async def ph_search_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        await _edit_or_send(update, "🔎 សូមវាយ <b>Brand ឬ Model Name</b> ដែលអ្នកចង់រក (ឧ. OPPO A5s ឬ Redmi)៖")
+        return PH_SEARCH_Q
+
+    async def ph_search_run(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        res = aiodb.list_mobile_phones(search=update.message.text.strip())
+        rows = [[InlineKeyboardButton(f"{'🟢' if int(p['stock'])>0 else '🔴'} {p['brand']} {p['model_name']} • {_fmt(p['price'], currency)}", callback_data=f"aio:ph_view:{p['id']}")] for p in res[:15]]
+        rows.append([InlineKeyboardButton("🔙 Brand Rooms", callback_data="aio:phones:ALL:0")])
+        await update.message.reply_text(f"🔎 រកឃើញ {len(res)} គ្រឿង៖", reply_markup=InlineKeyboardMarkup(rows))
+        return ConversationHandler.END
+
+    async def ph_adm_search_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        if not is_admin_fn(update.effective_user.id):
+            return ConversationHandler.END
+        await update.callback_query.answer()
+        await _edit_or_send(update, "🔎 Admin Search — វាយ <b>Brand ឬ Model Name</b>៖")
+        return PH_ADM_SEARCH_Q
+
+    async def ph_adm_search_run(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        res = aiodb.list_mobile_phones(search=update.message.text.strip())
+        rows = [[InlineKeyboardButton(f"{'🟢' if int(p['stock'])>0 else '🔴'} {p['brand']} {p['model_name']} (x{p['stock']})", callback_data=f"aio_adm:ph_view:{p['id']}")] for p in res[:15]]
+        rows.append([InlineKeyboardButton("🔙 Brand Rooms", callback_data="aio_adm:phones:0")])
+        await update.message.reply_text(f"🔎 រកឃើញ {len(res)} គ្រឿង៖", reply_markup=InlineKeyboardMarkup(rows))
+        return ConversationHandler.END
+
+    app.add_handler(
+        ConversationHandler(
+            entry_points=[CallbackQueryHandler(ph_search_start, pattern="^aio:ph_search$")],
+            states={PH_SEARCH_Q: [MessageHandler(filters.TEXT & ~filters.COMMAND, ph_search_run)]},
+            fallbacks=[CallbackQueryHandler(aio_router, pattern="^aio:")],
+            allow_reentry=True,
+        )
+    )
+    app.add_handler(
+        ConversationHandler(
+            entry_points=[CallbackQueryHandler(ph_adm_search_start, pattern="^aio_adm:ph_search$")],
+            states={PH_ADM_SEARCH_Q: [MessageHandler(filters.TEXT & ~filters.COMMAND, ph_adm_search_run)]},
+            fallbacks=[CallbackQueryHandler(aio_router, pattern="^aio_adm:")],
+            allow_reentry=True,
+        )
+    )
     app.add_handler(
         ConversationHandler(
             entry_points=[CallbackQueryHandler(ph_buy_start, pattern="^aio:ph_buy:\\d+$")],
@@ -729,9 +880,15 @@ def register_all_in_one_handlers(
     )
     app.add_handler(
         ConversationHandler(
-            entry_points=[CallbackQueryHandler(ph_add_start, pattern="^aio_adm:ph_add$")],
+            entry_points=[
+                CallbackQueryHandler(ph_add_start, pattern="^aio_adm:ph_add$"),
+                CallbackQueryHandler(ph_add_start, pattern="^aio_adm:ph_add_b:\\d+$"),
+            ],
             states={
-                PH_BRAND: [MessageHandler(filters.TEXT & ~filters.COMMAND, ph_brand)],
+                PH_BRAND: [
+                    CallbackQueryHandler(ph_brand_pick, pattern="^aio_adm:ph_set_b:\\d+$"),
+                    MessageHandler(filters.TEXT & ~filters.COMMAND, ph_brand),
+                ],
                 PH_MODEL: [MessageHandler(filters.TEXT & ~filters.COMMAND, ph_model)],
                 PH_COND: [CallbackQueryHandler(ph_cond, pattern="^aio_adm:ph_c:(NEW|USED)$")],
                 PH_STORAGE: [MessageHandler(filters.TEXT & ~filters.COMMAND, ph_storage)],

@@ -13,6 +13,47 @@ from typing import Any
 import db
 
 
+PHONE_BRANDS = [
+    "OPPO",
+    "SAMSUNG",
+    "VIVO",
+    "XIAOMI / REDMI",
+    "IPHONE",
+    "HUAWEI",
+    "REALME",
+    "TECNO",
+    "INFINIX",
+    "OTHER BRANDS",
+]
+
+
+def normalize_phone_brand(raw_brand: str, model_name: str = "") -> str:
+    """Map any brand/model string into one of the 10 canonical Brand Rooms."""
+    rb = str(raw_brand or "").strip().upper()
+    if rb in PHONE_BRANDS:
+        return rb
+    probe = f"{rb} {str(model_name or '').strip().upper()}"
+    if "OPPO" in probe:
+        return "OPPO"
+    if "SAMSUNG" in probe or "GALAXY" in probe:
+        return "SAMSUNG"
+    if "VIVO" in probe or "IQOO" in probe:
+        return "VIVO"
+    if any(k in probe for k in ("XIAOMI", "REDMI", "POCO")):
+        return "XIAOMI / REDMI"
+    if "IPHONE" in probe or "APPLE" in probe:
+        return "IPHONE"
+    if "HUAWEI" in probe:
+        return "HUAWEI"
+    if "REALME" in probe:
+        return "REALME"
+    if "TECNO" in probe:
+        return "TECNO"
+    if "INFINIX" in probe:
+        return "INFINIX"
+    return "OTHER BRANDS"
+
+
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -173,6 +214,21 @@ def init_aio_db() -> None:
                 """
             )
     migrate_phones_to_used()
+    migrate_phone_brands()
+
+
+def migrate_phone_brands() -> int:
+    """Safely normalize legacy phone brands into the 10 Brand Rooms without losing data."""
+    updated = 0
+    with db.get_conn() as conn:
+        rows = conn.execute("SELECT id, brand, model_name FROM mobile_phones WHERE is_deleted = 0").fetchall()
+        for r in rows:
+            cur_b = str(r["brand"] or "").strip()
+            norm_b = normalize_phone_brand(cur_b, str(r["model_name"] or ""))
+            if cur_b != norm_b:
+                conn.execute("UPDATE mobile_phones SET brand = ? WHERE id = ?", (norm_b, r["id"]))
+                updated += 1
+    return updated
 
 
 def migrate_phones_to_used() -> int:
@@ -244,8 +300,9 @@ def add_mobile_phone(data: dict[str, Any]) -> int:
     photos = json.dumps(list(data.get("photos") or []))
     stock = max(0, int(data.get("stock", 1)))
     status = "AVAILABLE" if stock > 0 else "SOLD_OUT"
+    brand_val = normalize_phone_brand(str(data.get("brand") or ""), str(data.get("model_name") or ""))
     params = (
-        str(data.get("brand") or "Other").strip(),
+        brand_val,
         str(data["model_name"]).strip(),
         str(data.get("condition") or "USED").upper(),
         str(data.get("storage") or "").strip(),
@@ -290,6 +347,7 @@ def add_mobile_phone(data: dict[str, Any]) -> int:
 
 def list_mobile_phones(
     condition: str | None = None,
+    brand: str | None = None,
     available_only: bool = False,
     search: str = "",
 ) -> list[dict[str, Any]]:
@@ -298,6 +356,9 @@ def list_mobile_phones(
     if condition and condition.upper() in ("NEW", "USED"):
         clauses.append("condition = ?")
         args.append(condition.upper())
+    if brand and brand.upper() != "ALL":
+        clauses.append("UPPER(brand) = UPPER(?)")
+        args.append(brand.strip())
     if available_only:
         clauses.append("stock > 0 AND status = 'AVAILABLE'")
     if search.strip():

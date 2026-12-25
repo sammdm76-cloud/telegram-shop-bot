@@ -7946,10 +7946,11 @@ def start_health_server() -> None:
                             for t in tools
                         ],
                         "orders": rich_orders,
+                        "phone_brands": aiodb.PHONE_BRANDS,
                         "phones": [
                             {
                                 "id": ph["id"],
-                                "brand": ph["brand"],
+                                "brand": aiodb.normalize_phone_brand(ph["brand"], ph["model_name"]),
                                 "model_name": ph["model_name"],
                                 "condition": ph["condition"],
                                 "storage": ph["storage"],
