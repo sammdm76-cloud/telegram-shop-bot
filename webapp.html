@@ -990,13 +990,20 @@ function renderTicker() {
   const wrap = document.getElementById("tickerWrap");
   const track = document.getElementById("tickerTrack");
   if (!wrap || !track) return;
-  const items = (state.products || []).filter(p => Number(p.stock || 0) > 0).slice(0, 15);
-  const src = items.length ? items : (state.products || []).slice(0, 10);
-  if (!src.length) { wrap.style.display = "none"; return; }
-  track.innerHTML = src.map(p =>
-    `<button class="ticker-item" onclick="openBuy(${p.id})">✨ ${esc(p.name)} <span class="ticker-price">${fmt(p.price)}</span></button>`
-  ).join("");
-  track.style.animationDuration = Math.max(28, src.length * 3.2) + "s";
+  const prods = (state.products || []).filter(p => Number(p.stock || 0) > 0);
+  const prodSrc = prods.length ? prods : (state.products || []);
+  const phoneSrc = (state.phones || []).filter(p => Number(p.stock || 0) > 0 && p.status === "AVAILABLE");
+  const buySrc = state.buy_tools || [];
+  const rentSrc = (state.tools || []).filter(item => Number(item.stock || 0) > 0);
+  const htmlItems = [
+    ...prodSrc.map(p => `<button class="ticker-item" onclick="openBuy(${p.id})">✨ ${esc(p.name)} <span class="ticker-price">${fmt(p.price)}</span></button>`),
+    ...phoneSrc.map(p => `<button class="ticker-item" onclick="openPhoneModal(${p.id})">📱 ${esc(p.brand)} ${esc(p.model_name)} <span class="ticker-price">${fmt(p.price)}</span></button>`),
+    ...buySrc.map(item => `<button class="ticker-item" onclick="openBrBuy(${item.id})">🛒 ${esc(item.name)} <span class="ticker-price">${fmt(item.price)}</span></button>`),
+    ...rentSrc.map(item => `<button class="ticker-item" onclick="openToolModal(${item.id})">⏳ ${esc(item.name)} <span class="ticker-price">${fmt(item.price)}</span></button>`),
+  ];
+  if (!htmlItems.length) { wrap.style.display = "none"; return; }
+  track.innerHTML = htmlItems.join("");
+  track.style.animationDuration = Math.max(28, htmlItems.length * 2.8) + "s";
   wrap.style.display = "block";
 }
 function renderCats() {
