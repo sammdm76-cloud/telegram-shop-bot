@@ -7844,6 +7844,7 @@ def start_health_server() -> None:
                 force_sync = (qs_wa.get("refresh", ["0"])[0] == "1")
                 if force_sync and hasattr(db, "_READ_CACHE"):
                     db._READ_CACHE.clear()
+                aiodb.migrate_phones_to_used()
                 prods = db.get_all_products(active_only=True)
                 _sync_camstore_stock_sync(prods, force=force_sync)
                 buy_tools = brdb.list_tools(buy_only=True, available_only=True)
@@ -7961,7 +7962,7 @@ def start_health_server() -> None:
                                 "stock": int(ph["stock"]),
                                 "status": ph["status"],
                             }
-                            for ph in aiodb.list_mobile_phones(available_only=True)
+                            for ph in aiodb.list_mobile_phones(available_only=False)
                         ],
                         "promotions": aiodb.list_promotions(active_only=True),
                         "resources": [

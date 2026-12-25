@@ -357,10 +357,10 @@
         </div>
         <div class="promo-banner" id="promoBanner"></div>
         <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px;">
-          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('phones')">📱 Phones</button>
-          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('resources')">📚 Free</button>
-          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('promos')">🎁 Promos</button>
-          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('account')">👤 Account</button>
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('phones')">📱 ទូរស័ព្ទ</button>
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('resources')">📚 ឯកសារ</button>
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('promos')">🎁 ប្រម៉ូសិន</button>
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;" onclick="switchTab('account')">👤 គណនី</button>
         </div>
       </div>
     </div>
@@ -485,11 +485,11 @@
   </div>
 
   <div class="tabbar">
-    <button class="tab-btn active" id="tab-shop" onclick="switchTab('shop')"><span class="tab-icon">⚡</span>All</button>
-    <button class="tab-btn" id="tab-buytools" onclick="switchTab('buytools')"><span class="tab-icon">🛒</span>Buy Tool</button>
-    <button class="tab-btn" id="tab-tools" onclick="switchTab('tools')"><span class="tab-icon">⏳</span>Rent Tool</button>
-    <button class="tab-btn" id="tab-topup" onclick="switchTab('topup')"><span class="tab-icon">💰</span>Deposit</button>
-    <button class="tab-btn" id="tab-orders" onclick="switchTab('orders')"><span class="tab-icon">📦</span>Orders</button>
+    <button class="tab-btn active" id="tab-shop" onclick="switchTab('shop')"><span class="tab-icon">⚡</span>ទាំងអស់</button>
+    <button class="tab-btn" id="tab-buytools" onclick="switchTab('buytools')"><span class="tab-icon">🛒</span>ទិញ Tool</button>
+    <button class="tab-btn" id="tab-tools" onclick="switchTab('tools')"><span class="tab-icon">⏳</span>ជួល Tool</button>
+    <button class="tab-btn" id="tab-topup" onclick="switchTab('topup')"><span class="tab-icon">💰</span>ដាក់ប្រាក់</button>
+    <button class="tab-btn" id="tab-orders" onclick="switchTab('orders')"><span class="tab-icon">📦</span>ការកម្ម៉ង់</button>
   </div>
 
   <div class="modal-bg" id="buyModal" onclick="if(event.target===this)closeModal()">
@@ -762,16 +762,16 @@ function renderPhones() {
     return `
     <div class="card">
       <div>
-        <div class="prod-cat">${p.condition === "NEW" ? "✨ NEW" : "♻️ USED"} • ${esc(p.brand)}</div>
+        <div class="prod-cat">${p.condition === "NEW" ? "✨ ថ្មី" : "♻️ មួយទឹក"} • ${esc(p.brand)}</div>
         <div class="prod-name">${esc(p.model_name)}</div>
         <div style="font-size:11.5px;color:var(--muted-ink);margin-top:3px;">${esc(p.storage || "-")}${p.color ? " • " + esc(p.color) : ""}</div>
       </div>
       <div>
         <div class="prod-foot">
           <span class="price">${fmt(p.price)}</span>
-          <span class="stock ${avail ? "" : "out"}">${avail ? "Available (" + p.stock + ")" : "Sold Out"}</span>
+          <span class="stock ${avail ? "" : "out"}">${avail ? "ស្តុក " + p.stock : "អស់ស្តុក"}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" onclick="openPhoneModal(${p.id})">📱 មើល / ទិញ</button>
+        <button class="btn" style="margin-top:8px;" ${avail ? "" : "disabled"} onclick="openPhoneModal(${p.id})">${avail ? "📱 មើល / ទិញ" : "អស់ស្តុក"}</button>
       </div>
     </div>`;
   }).join("");
@@ -880,8 +880,9 @@ function renderProducts() {
   });
   const buyMatches = q ? (state.buy_tools || []).filter(t => _matchQuery(t, q)) : [];
   const rentMatches = q ? (state.tools || []).filter(t => _matchQuery(t, q)) : [];
+  const phoneMatches = q ? (state.phones || []).filter(p => _matchQuery({ name: `${p.brand} ${p.model_name}`, category: p.brand, description: `${p.storage} ${p.color} ${p.specs}` }, q)) : [];
   const grid = document.getElementById("prodGrid");
-  if (!prods.length && !buyMatches.length && !rentMatches.length) {
+  if (!prods.length && !buyMatches.length && !rentMatches.length && !phoneMatches.length) {
     grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">មិនមានទំនិញទេ</div>`;
     return;
   }
@@ -932,7 +933,24 @@ function renderProducts() {
       </div>
     </div>
   `);
-  grid.innerHTML = [...prodCards, ...buyCards, ...rentCards].join("");
+  const phoneCards = phoneMatches.map(p => {
+    const avail = Number(p.stock || 0) > 0 && p.status === "AVAILABLE";
+    return `
+    <div class="card">
+      <div>
+        <div class="prod-cat">📱 ${esc(p.brand)}</div>
+        <div class="prod-name">${esc(p.model_name)}</div>
+      </div>
+      <div>
+        <div class="prod-foot">
+          <span class="price">${fmt(p.price)}</span>
+          <span class="stock ${avail ? "" : "out"}">${avail ? "ស្តុក " + p.stock : "អស់ស្តុក"}</span>
+        </div>
+        <button class="btn" style="margin-top:8px;" ${avail ? "" : "disabled"} onclick="openPhoneModal(${p.id})">${avail ? "📱 មើល / ទិញ" : "អស់ស្តុក"}</button>
+      </div>
+    </div>`;
+  });
+  grid.innerHTML = [...prodCards, ...phoneCards, ...buyCards, ...rentCards].join("");
 }
 function renderBuyTools() {
   const grid = document.getElementById("buyToolsGrid");
