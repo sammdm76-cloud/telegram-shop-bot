@@ -8075,12 +8075,13 @@ def start_health_server() -> None:
                 if parsed.path == "/webapp/api/phone_buy":
                     import all_in_one_db as aiodb
                     pid = int(data.get("phone_id", 0) or 0)
+                    qty = max(1, int(data.get("qty", 1) or 1))
                     note = str(data.get("note", "") or "").strip()[:250] or "-"
                     ph = aiodb.get_mobile_phone(pid)
-                    if not ph or int(ph["stock"]) <= 0:
-                        _send_json(self, 404, {"ok": False, "error": "ទូរស័ព្ទនេះអស់ស្តុកហើយ"})
+                    if not ph or int(ph["stock"]) < qty:
+                        _send_json(self, 400, {"ok": False, "error": f"ស្តុកនៅសល់តែ {int(ph['stock']) if ph else 0} ប៉ុណ្ណោះ"})
                         return
-                    price = round(float(ph["price"]), 2)
+                    price = round(float(ph["price"]) * qty, 2)
                     if not db.deduct_user_credit(uid, price):
                         _send_json(self, 402, {"ok": False, "error": "Credit មិនគ្រប់គ្រាន់ទេ!"})
                         return
@@ -8089,7 +8090,7 @@ def start_health_server() -> None:
                         username=tg_user.get("username"),
                         customer_name=tg_user.get("first_name") or "Customer",
                         phone_id=pid,
-                        quantity=1,
+                        quantity=qty,
                         delivery_note=note,
                         tx_ref=f"wa_mob:{uid}:{pid}:{int(time.time() * 1000)}",
                     )

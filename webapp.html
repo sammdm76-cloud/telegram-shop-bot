@@ -538,6 +538,11 @@
         <span style="font-weight:700;" id="pCredit">Credit៖ $0</span>
       </div>
       <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="pDesc"></div>
+      <div class="qty-row">
+        <button class="qty-btn" onclick="setPhoneQty(curPhoneQty-1)">➖</button>
+        <span style="font-weight:800;min-width:52px;text-align:center;" id="pQtyVal">x1</span>
+        <button class="qty-btn" onclick="setPhoneQty(curPhoneQty+1)">➕</button>
+      </div>
       <input id="pNote" class="search-input" style="margin:12px 0;" placeholder="📍 លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន..." />
       <div style="display:flex;gap:8px;">
         <button class="btn btn-sec" style="width:auto;padding:10px 14px;" onclick="closePhoneModal()">← ត្រឡប់</button>
@@ -757,20 +762,30 @@ function renderPhones() {
   `).join("");
 }
 let selectedPhone = null;
+let curPhoneQty = 1;
 function openPhoneModal(pid) {
   selectedPhone = (state.phones || []).find(x => x.id === pid);
   if (!selectedPhone) return;
+  curPhoneQty = 1;
   document.getElementById("pTitle").textContent = `${selectedPhone.brand} ${selectedPhone.model_name}`;
-  document.getElementById("pMeta").textContent = `${selectedPhone.condition} • ${selectedPhone.storage} • ${selectedPhone.color} • Stock: ${selectedPhone.stock}`;
+  document.getElementById("pMeta").textContent = `${selectedPhone.condition} • ${selectedPhone.storage} • ${selectedPhone.color} • ស្តុក៖ ${selectedPhone.stock}`;
   document.getElementById("pPrice").textContent = `តម្លៃ៖ ${fmt(selectedPhone.price)}`;
+  document.getElementById("pDesc").textContent = `${selectedPhone.specs || ""}\n${selectedPhone.condition_desc || ""}`.trim() || "ទូរស័ព្ទគុណភាពល្អ";
+  document.getElementById("pNote").value = "";
+  setPhoneQty(1);
+  document.getElementById("phoneModal").classList.add("open");
+  syncBackButton();
+}
+function setPhoneQty(q) {
+  if (!selectedPhone) return;
+  curPhoneQty = Math.max(1, Math.min(Math.max(1, Number(selectedPhone.stock || 1)), q));
+  const total = Number(selectedPhone.price || 0) * curPhoneQty;
   const cred = Number(state.credit || 0);
   const pCred = document.getElementById("pCredit");
   pCred.textContent = `Credit៖ ${fmt(cred)}`;
-  pCred.style.color = (cred > 0 && cred >= Number(selectedPhone.price)) ? "#2563eb" : "#dc2626";
-  document.getElementById("pDesc").textContent = `${selectedPhone.specs || ""}\n${selectedPhone.condition_desc || ""}`.trim() || "ទូរស័ព្ទគុណភាពល្អ";
-  document.getElementById("pNote").value = "";
-  document.getElementById("phoneModal").classList.add("open");
-  syncBackButton();
+  pCred.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
+  document.getElementById("pQtyVal").textContent = "x" + curPhoneQty;
+  document.getElementById("pBuyBtn").textContent = `📱 ទិញឥឡូវ (${fmt(total)})`;
 }
 function closePhoneModal() { document.getElementById("phoneModal").classList.remove("open"); syncBackButton(); }
 async function confirmPhoneBuy() {
@@ -780,10 +795,10 @@ async function confirmPhoneBuy() {
   const btn = document.getElementById("pBuyBtn");
   btn.disabled = true; btn.textContent = "⏳ កំពុងដំណើរការ...";
   try {
-    const res = await api("/webapp/api/phone_buy", { phone_id: selectedPhone.id, note });
+    const res = await api("/webapp/api/phone_buy", { phone_id: selectedPhone.id, qty: curPhoneQty, note });
     if (!res.ok) { toast("⚠️ " + (res.error || "បរាជ័យ")); }
     else { closePhoneModal(); await loadData(false); toast(`✅ បញ្ជាទិញទូរស័ព្ទ #${res.order_id} ជោគជ័យ!`); }
-  } finally { btn.disabled = false; btn.textContent = "📱 ទិញឥឡូវ"; }
+  } finally { btn.disabled = false; setPhoneQty(curPhoneQty); }
 }
 function renderResources() {
   const el = document.getElementById("resourcesList");
