@@ -7844,9 +7844,11 @@ def start_health_server() -> None:
                 force_sync = (qs_wa.get("refresh", ["0"])[0] == "1")
                 if force_sync and hasattr(db, "_READ_CACHE"):
                     db._READ_CACHE.clear()
-                aiodb.migrate_phones_to_used()
                 prods = db.get_all_products(active_only=True)
-                _sync_camstore_stock_sync(prods, force=force_sync)
+                try:
+                    _sync_camstore_stock_sync(prods, force=force_sync)
+                except Exception:
+                    pass
                 buy_tools = brdb.list_tools(buy_only=True, available_only=True)
                 tools = brdb.list_tools(rent_only=True, available_only=True)
                 orders = db.get_user_orders(uid, limit=15)

@@ -676,7 +676,12 @@ async function api(path, body = null) {
 }
 async function loadData(showMsg = false) {
   try {
-    const res = await api(showMsg ? "/webapp/api/init?refresh=1" : "/webapp/api/init");
+    let res;
+    try {
+      res = await api(showMsg ? "/webapp/api/init?refresh=1" : "/webapp/api/init");
+    } catch (firstErr) {
+      res = await api("/webapp/api/init");
+    }
     if (!res.ok) { toast("⚠️ " + (res.error || "Auth failed")); return; }
     state = res;
     document.getElementById("shopName").textContent = "សូមស្វាគមន៍";
