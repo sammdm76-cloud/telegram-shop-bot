@@ -755,6 +755,15 @@ function applyLang() {
     const el = document.querySelector(`#${vid} .sub-title`);
     if (el) el.textContent = title;
   });
+  const phCondMap = {
+    "phf-ALL": t("ទាំងអស់", "All"),
+    "phf-NEW": t("✨ ថ្មី", "✨ New"),
+    "phf-USED": t("♻️ មួយទឹក", "♻️ Used"),
+  };
+  Object.entries(phCondMap).forEach(([id, txt]) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = txt;
+  });
   const topupCard = document.querySelector("#view-topup .row-card");
   if (topupCard) {
     const hdr = topupCard.querySelector("div > div");
@@ -804,7 +813,7 @@ function renderPhoneBrands() {
   if (!wrap) return;
   const brands = ["ALL", ...(state.phone_brands || ["OPPO","SAMSUNG","VIVO","XIAOMI / REDMI","IPHONE","HUAWEI","REALME","TECNO","INFINIX","OTHER BRANDS"])];
   wrap.innerHTML = brands.map(b =>
-    `<button class="chip ${phoneBrandFilter === b ? "active" : ""}" onclick="phoneBrandFilter='${esc(b).replace(/'/g,"\\'")}';renderPhoneBrands();renderPhones();">${b === "ALL" ? "គ្រប់ម៉ាក" : esc(b)}</button>`
+    `<button class="chip ${phoneBrandFilter === b ? "active" : ""}" onclick="phoneBrandFilter='${esc(b).replace(/'/g,"\\'")}';renderPhoneBrands();renderPhones();">${b === "ALL" ? t("គ្រប់ម៉ាក", "All Brands") : esc(b)}</button>`
   ).join("");
 }
 function renderPhones() {
@@ -826,16 +835,16 @@ function renderPhones() {
     return `
     <div class="card">
       <div>
-        <div class="prod-cat">${p.condition === "NEW" ? "✨ ថ្មី" : "♻️ មួយទឹក"} • ${esc(p.brand)}</div>
+        <div class="prod-cat">${p.condition === "NEW" ? t("✨ ថ្មី", "✨ New") : t("♻️ មួយទឹក", "♻️ Used")} • ${esc(p.brand)}</div>
         <div class="prod-name">${esc(p.model_name)}</div>
         <div style="font-size:11.5px;color:var(--muted-ink);margin-top:3px;">${esc(p.storage || "-")}${p.color ? " • " + esc(p.color) : ""}</div>
       </div>
       <div>
         <div class="prod-foot">
           <span class="price">${fmt(p.price)}</span>
-          <span class="stock ${avail ? "" : "out"}">${avail ? "ស្តុក " + p.stock : "អស់ស្តុក"}</span>
+          <span class="stock ${avail ? "" : "out"}">${avail ? t("ស្តុក ", "Stock ") + p.stock : t("អស់ស្តុក", "Out")}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" ${avail ? "" : "disabled"} onclick="openPhoneModal(${p.id})">${avail ? "📱 មើល / ទិញ" : "អស់ស្តុក"}</button>
+        <button class="btn" style="margin-top:8px;" ${avail ? "" : "disabled"} onclick="openPhoneModal(${p.id})">${avail ? t("📱 មើល / ទិញ", "📱 View / Buy") : t("អស់ស្តុក", "Out of Stock")}</button>
       </div>
     </div>`;
   }).join("");
@@ -928,7 +937,7 @@ function renderCats() {
   );
   const cats = ["ALL", ...sorted];
   wrap.innerHTML = cats.map(c =>
-    `<button class="chip ${activeCat === c ? "active" : ""}" onclick="activeCat='${esc(c).replace(/'/g,"\\'")}';renderCats();renderProducts();">${c === "ALL" ? "ទាំងអស់" : esc(c)}</button>`
+    `<button class="chip ${activeCat === c ? "active" : ""}" onclick="activeCat='${esc(c).replace(/'/g,"\\'")}';renderCats();renderProducts();">${c === "ALL" ? t("ទាំងអស់", "All") : esc(c)}</button>`
   ).join("");
 }
 function _matchQuery(item, q) {
@@ -959,10 +968,10 @@ function renderProducts() {
       <div>
         <div class="prod-foot">
           <span class="price">${fmt(p.price)}</span>
-          <span class="stock ${p.stock <= 0 ? "out" : ""}">${p.stock > 0 ? "ស្តុក " + p.stock : "អស់"}</span>
+          <span class="stock ${p.stock <= 0 ? "out" : ""}">${p.stock > 0 ? t("ស្តុក ", "Stock ") + p.stock : t("អស់", "Out")}</span>
         </div>
         <button class="btn" style="margin-top:8px;" ${p.stock <= 0 ? "disabled" : ""} onclick="openBuy(${p.id})">
-          ${p.stock > 0 ? "⚡ មើល / ទិញ" : "អស់ស្តុក"}
+          ${p.stock > 0 ? t("⚡ មើល / ទិញ", "⚡ View / Buy") : t("អស់ស្តុក", "Out of Stock")}
         </button>
       </div>
     </div>
@@ -978,7 +987,7 @@ function renderProducts() {
           <span class="price">${fmt(t.price)}</span>
           <span class="stock">${t.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${t.id})">🛒 មើល / ទិញ</button>
+        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${t.id})">${t("🛒 មើល / ទិញ", "🛒 View / Buy")}</button>
       </div>
     </div>
   `);
@@ -993,7 +1002,7 @@ function renderProducts() {
           <span class="price">${fmt(t.price)}</span>
           <span class="stock">${t.duration ? "⏳ " + esc(t.duration) : "⏳ ជួល"}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" onclick="openToolModal(${t.id})">⏳ មើល / ជួល</button>
+        <button class="btn" style="margin-top:8px;" onclick="openToolModal(${t.id})">${t("⏳ មើល / ជួល", "⏳ View / Rent")}</button>
       </div>
     </div>
   `);
@@ -1036,7 +1045,7 @@ function renderBuyTools() {
           <span class="price">${fmt(t.price)}</span>
           <span class="stock">${t.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${t.id})">🛒 មើល / ទិញ</button>
+        <button class="btn" style="margin-top:8px;" onclick="openBrBuy(${t.id})">${t("🛒 មើល / ទិញ", "🛒 View / Buy")}</button>
       </div>
     </div>
   `).join("");
@@ -1075,9 +1084,9 @@ function renderTools() {
       <div>
         <div class="prod-foot">
           <span class="price">${fmt(t.price)}</span>
-          <span class="stock ${out ? "out" : ""}">${out ? "អស់" : (t.duration ? "⏳ " + esc(t.duration) : "⏳ ជួល")}</span>
+          <span class="stock ${out ? "out" : ""}">${out ? t("អស់", "Out") : (t.duration ? "⏳ " + esc(t.duration) : t("⏳ ជួល", "⏳ Rent"))}</span>
         </div>
-        <button class="btn" style="margin-top:8px;" ${out ? "disabled" : ""} onclick="openToolModal(${t.id})">${out ? "អស់ស្តុក" : "⏳ មើល / ជួល"}</button>
+        <button class="btn" style="margin-top:8px;" ${out ? "disabled" : ""} onclick="openToolModal(${t.id})">${out ? t("អស់ស្តុក", "Out of Stock") : t("⏳ មើល / ជួល", "⏳ View / Rent")}</button>
       </div>
     </div>`;
   }).join("");
