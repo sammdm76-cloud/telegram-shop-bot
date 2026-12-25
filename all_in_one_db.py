@@ -416,6 +416,12 @@ def list_mobile_orders(limit: int = 20) -> list[dict[str, Any]]:
         return [dict(r) for r in conn.execute("SELECT * FROM mobile_orders ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]
 
 
+def get_mobile_order(order_id: int) -> dict[str, Any] | None:
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT * FROM mobile_orders WHERE id = ?", (int(order_id),)).fetchone()
+        return dict(row) if row else None
+
+
 def update_mobile_order_status(order_id: int, status: str) -> bool:
     with db.get_conn() as conn:
         cur = conn.execute("UPDATE mobile_orders SET status = ?, updated_at = ? WHERE id = ?", (status.upper(), _now(), order_id))

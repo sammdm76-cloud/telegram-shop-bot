@@ -286,8 +286,13 @@ def register_all_in_one_handlers(
             context.bot,
             f"📱 <b>New Mobile Order #{order['order_code']}</b>\n"
             f"👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n"
-            f"📱 {html.escape(order['phone_title'])}\n💵 {_fmt(price, currency)}\n📍 <code>{html.escape(note)}</code>",
-            InlineKeyboardMarkup([[InlineKeyboardButton("📱 Manage Mobile Orders", callback_data="aio_adm:m_orders")]]),
+            f"📱 {html.escape(order['phone_title'])} x{qty}\n💵 {_fmt(price, currency)}\n📍 <code>{html.escape(note)}</code>",
+            InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("📦 Open Mobile Order", callback_data=f"aio_adm:m_view:{order['id']}", style="primary")],
+                    [InlineKeyboardButton("📱 Manage Mobile Orders", callback_data="aio_adm:m_orders", style="success")],
+                ]
+            ),
         )
         return ConversationHandler.END
 
@@ -592,33 +597,113 @@ def register_all_in_one_handlers(
             await show_admin_phones(update, context, 0)
         elif data == "aio_adm:m_orders":
             await q.answer()
-            mos = aiodb.list_mobile_orders(12)
-            lines = ["📱 <b>Mobile Phone Orders</b>\n"] + [
+            mos = aiodb.list_mobile_orders(15)
+            lines = ["📱 <b>Manage Mobile Orders</b>\n"] + [
                 f"• <b>#{m['order_code']}</b> | User <code>{m['user_id']}</code> | {html.escape(m['phone_title'])} | {_fmt(m['total_amount'], currency)} | <b>{m['status']}</b>"
                 for m in mos
             ]
-            rows = [[InlineKeyboardButton(f"✅ Complete #{m['order_code']}", callback_data=f"aio_adm:m_done:{m['id']}", style="success")] for m in mos if m["status"] == "PENDING"]
+            rows = [
+                [InlineKeyboardButton(f"👁️ #{m['order_code']} ({m['status']})", callback_data=f"aio_adm:m_view:{m['id']}", style="primary")]
+                for m in mos
+            ]
             rows.append([InlineKeyboardButton("🔙 Dashboard", callback_data="aio_adm:dashboard")])
             await _edit_or_send(update, "\n".join(lines), InlineKeyboardMarkup(rows))
-        elif data.startswith("aio_adm:m_done:"):
+        elif data.startswith("aio_adm:m_view:"):
+            await q.answer()
             oid = int(data.rsplit(":", 1)[1])
-            aiodb.update_mobile_order_status(oid, "COMPLETED")
-            aiodb.log_audit(uid, "MOBILE_ORDER_DONE", str(oid))
-            mos_row = next((m for m in aiodb.list_mobile_orders(50) if int(m["id"]) == oid), None)
-            if mos_row:
-                await order_notifier.notify_customer_order_async(
-                    context.bot,
-                    int(mos_row["user_id"]),
-                    mos_row["order_code"],
-                    mos_row["phone_title"],
-                    float(mos_row["total_amount"]),
-                    "MOBILE_BUY",
-                    "MANUAL",
-                    "COMPLETED",
-                    currency=currency,
+            m = aiodb.get_mobile_order(oid)
+            if not m:
+                await _edit_or_send(update, "⚠️ រកមិនឃើញ Mobile Order នេះទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data="aio_adm:m_orders")]]))
+                return
+            txt = (
+                f"📱 <b>Mobile Order #{html.escape(m['order_code'])}</b>\n\n"
+                f"👤 Customer: <b>{html.escape(str(m.get('customer_name') or m['user_id']))}</b> (User ID: <code>{m['user_id']}</code>)\n"
+                f"📱 Phone: <b>{html.escape(m['phone_title'])}</b> x{m['quantity']}\n"
+                f"💵 Total: <b>{_fmt(m['total_amount'], currency)}</b>\n"
+                f"📍 Location/Phone: <code>{html.escape(m.get('delivery_note') or '-')}</code>\n"
+                f"📊 Status: <b>{html.escape(m['status'])}</b>\n"
+                f"🕒 Date: <code>{html.escape(m['created_at'])}</code>"
+            )
+            kb = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("📩 Send Customer Notification", callback_data=f"aio_adm:m_notify:{oid}", style="primary")],
+                    [
+                        InlineKeyboardButton("📦 Processing Order", callback_data=f"aio_adm:m_act:{oid}:PROCESSING", style="primary"),
+                        InlineKeyboardButton("🚚 Order Shipped", callback_data=f"aio_adm:m_act:{oid}:SHIPPED", style="primary"),
+                    ],
+                    [InlineKeyboardButton("✅ Complete Order", callback_data=f"aio_adm:m_act:{oid}:COMPLETED", style="success")],
+                    [InlineKeyboardButton("📱 Manage Mobile Orders", callback_data="aio_adm:m_orders")],
+                ]
+            )
+            await _edit_or_send(update, txt, kb)
+        elif data.startswith("aio_adm:m_notify:"):
+            oid = int(data.rsplit(":", 1)[1])
+            m = aiodb.get_mobile_order(oid)
+            if not m:
+                await q.answer("⚠️ Order not found!", show_alert=True)
+                return
+            cname = html.escape(str(m.get("customer_name") or "Customer"))
+            msg_txt = (
+                f"📦 <b>HOMEUNLOCK STORE</b>\n\n"
+                f"សួស្តី {cname}!\n\n"
+                f"យើងខ្ញុំបានទទួលការកម្មង់របស់អ្នកហើយ (ស្ថានភាព៖ <b>{html.escape(m['status'])}</b>)។\n\n"
+                f"🧾 Order ID: <b>#{html.escape(m['order_code'])}</b>\n"
+                f"📱 ទំនិញ៖ <b>{html.escape(m['phone_title'])}</b>\n\n"
+                f"❤️ សូមអរគុណដែលគាំទ្រហាងយើងខ្ញុំ។"
+            )
+            try:
+                await context.bot.send_message(chat_id=int(m["user_id"]), text=msg_txt, parse_mode="HTML")
+                aiodb.log_audit(uid, "MOBILE_NOTIF", m["order_code"], f"manual_notify -> user={m['user_id']}")
+                await q.answer(f"📩 បានផ្ញើសារជូន User {m['user_id']} រួចរាល់!", show_alert=True)
+            except Exception as exc:
+                await q.answer(f"⚠️ ផ្ញើមិនបាន៖ {type(exc).__name__}", show_alert=True)
+        elif data.startswith("aio_adm:m_act:"):
+            _, _, oid_s, new_st = data.split(":", 3)
+            oid = int(oid_s)
+            m = aiodb.get_mobile_order(oid)
+            if not m:
+                await q.answer("⚠️ Order not found!", show_alert=True)
+                return
+            aiodb.update_mobile_order_status(oid, new_st)
+            cname = html.escape(str(m.get("customer_name") or "Customer"))
+            oc = html.escape(m["order_code"])
+            if new_st == "PROCESSING":
+                msg_txt = (
+                    f"📦 <b>HOMEUNLOCK STORE</b>\n\n"
+                    f"សួស្តី {cname}!\n\n"
+                    f"យើងខ្ញុំបានទទួលការកម្មង់របស់អ្នកហើយ។\n\n"
+                    f"⏳ ពេលនេះយើងកំពុងពិនិត្យ និងរៀបចំទំនិញដើម្បីផ្ញើជូនអ្នក។\n\n"
+                    f"🧾 Order ID: <b>#{oc}</b>\n\n"
+                    f"❤️ សូមអរគុណដែលគាំទ្រហាងយើងខ្ញុំ។"
                 )
-            await q.answer("✅ Marked COMPLETED!")
-            await show_admin_dashboard(update, context)
+            elif new_st == "SHIPPED":
+                msg_txt = (
+                    f"🚚 <b>HOMEUNLOCK STORE</b>\n\n"
+                    f"សួស្តី {cname}!\n\n"
+                    f"ទំនិញរបស់អ្នកត្រូវបានដឹកជញ្ជូនចេញហើយ! 🚚\n\n"
+                    f"📱 ទំនិញ៖ <b>{html.escape(m['phone_title'])}</b>\n"
+                    f"🧾 Order ID: <b>#{oc}</b>\n\n"
+                    f"❤️ សូមអរគុណដែលគាំទ្រហាងយើងខ្ញុំ។"
+                )
+            else:  # COMPLETED
+                msg_txt = (
+                    f"✅ <b>HOMEUNLOCK STORE</b>\n\n"
+                    f"សួស្តី {cname}!\n\n"
+                    f"ការកម្មង់របស់អ្នកត្រូវបានបញ្ចប់ដោយជោគជ័យ! 🎉\n\n"
+                    f"📱 ទំនិញ៖ <b>{html.escape(m['phone_title'])}</b>\n"
+                    f"🧾 Order ID: <b>#{oc}</b>\n\n"
+                    f"❤️ សូមអរគុណដែលគាំទ្រហាងយើងខ្ញុំ។"
+                )
+            try:
+                await context.bot.send_message(chat_id=int(m["user_id"]), text=msg_txt, parse_mode="HTML")
+                aiodb.log_audit(uid, "MOBILE_STATUS_NOTIF", m["order_code"], f"{new_st} -> user={m['user_id']}")
+                await q.answer(f"✅ Updated {new_st} & ផ្ញើសារជូនភ្ញៀវរួចរាល់!", show_alert=True)
+            except Exception as exc:
+                aiodb.log_audit(uid, "MOBILE_STATUS_ONLY", m["order_code"], f"{new_st} (send failed: {type(exc).__name__})")
+                await q.answer(f"✅ Updated {new_st} (ផ្ញើសារមិនបាន៖ {type(exc).__name__})", show_alert=True)
+            # Refresh detail view
+            q.data = f"aio_adm:m_view:{oid}"
+            await aio_router(update, context)
         elif data == "aio_adm:promos":
             await q.answer()
             prs = aiodb.list_promotions(active_only=False)

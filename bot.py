@@ -8157,7 +8157,15 @@ def start_health_server() -> None:
                     )
                     threading.Thread(
                         target=_notify_admins_sync,
-                        args=(f"📱 <b>Mini App Mobile Order #{order['order_code']}</b>\n👤 {html.escape(str(tg_user.get('first_name') or uid))}\n📱 {html.escape(order['phone_title'])}\n💵 {fmt_price(price)}\n📍 <code>{html.escape(note)}</code>",),
+                        args=(
+                            f"📱 <b>Mini App Mobile Order #{order['order_code']}</b>\n👤 {html.escape(str(tg_user.get('first_name') or uid))}\n📱 {html.escape(order['phone_title'])} x{qty}\n💵 {fmt_price(price)}\n📍 <code>{html.escape(note)}</code>",
+                            {
+                                "inline_keyboard": [
+                                    [{"text": "📦 Open Mobile Order", "callback_data": f"aio_adm:m_view:{order['id']}", "style": "primary"}],
+                                    [{"text": "📱 Manage Mobile Orders", "callback_data": "aio_adm:m_orders", "style": "success"}],
+                                ]
+                            },
+                        ),
                         daemon=True,
                     ).start()
                     _send_json(self, 200, {"ok": True, "order_id": order["order_code"], "new_balance": db.get_user_credit(uid)})
