@@ -1678,14 +1678,21 @@ async def _deliver_camstore_items(
             pass
 
     if delivered_blocks:
-        try:
-            await bot.send_message(  # type: ignore[attr-defined]
-                chat_id=user_id,
-                text="🎁 <b>ទិន្នន័យទំនិញស្វ័យប្រវត្តិ៖</b>\n\n" + "\n\n".join(delivered_blocks),
-                parse_mode="HTML",
-            )
-        except Exception as exc:
-            logger.warning("Failed to send CamStore delivery to user %s: %s", user_id, exc)
+        import order_notifier
+        raw_items = [str(it.get("name") or it.get("product_name", "Item")) for it in items]
+        total_amt = sum(float(it.get("price") or it.get("unit_price") or 0) * int(it.get("quantity") or 1) for it in items)
+        await order_notifier.notify_customer_order_async(
+            bot,
+            user_id,
+            order_id,
+            ", ".join(raw_items)[:120],
+            total_amt,
+            "DIGITAL_BUY",
+            "INSTANT",
+            "COMPLETED",
+            delivery_info="\n\n".join(delivered_blocks),
+            currency=CURRENCY,
+        )
     if errors:
         for admin_id in ADMIN_IDS:
             try:

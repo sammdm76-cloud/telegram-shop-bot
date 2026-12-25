@@ -24,6 +24,7 @@ from telegram.ext import (
 import all_in_one_db as aiodb
 import buy_rent_db as brdb
 import db
+import order_notifier
 
 logger = logging.getLogger(__name__)
 
@@ -270,14 +271,16 @@ def register_all_in_one_handlers(
 
         aiodb.add_loyalty_points(user.id, max(1, int(price)))
         aiodb.log_audit(user.id, "MOBILE_ORDER", order["order_code"], f"{order['phone_title']} ({_fmt(price, currency)})")
-        await update.message.reply_text(
-            f"✅ <b>បានបញ្ជាទិញទូរស័ព្ទជោគជ័យ!</b>\n\n"
-            f"🆔 Order ID: <b>#{order['order_code']}</b>\n"
-            f"📱 Model: <b>{html.escape(order['phone_title'])}</b>\n"
-            f"💵 ចំនួនប្រាក់: <b>{_fmt(price, currency)}</b>\n"
-            f"📍 ទីតាំង/ទូរស័ព្ទ: <code>{html.escape(note)}</code>\n"
-            f"📌 ស្ថានភាព: <b>⏳ PENDING</b>",
-            parse_mode="HTML",
+        await order_notifier.notify_customer_order_async(
+            context.bot,
+            user.id,
+            order["order_code"],
+            f"{order['phone_title']} x{qty}",
+            price,
+            "MOBILE_BUY",
+            "MANUAL",
+            "PENDING",
+            currency=currency,
         )
         await _notify_admins(
             context.bot,
@@ -601,8 +604,21 @@ def register_all_in_one_handlers(
             oid = int(data.rsplit(":", 1)[1])
             aiodb.update_mobile_order_status(oid, "COMPLETED")
             aiodb.log_audit(uid, "MOBILE_ORDER_DONE", str(oid))
+            mos_row = next((m for m in aiodb.list_mobile_orders(50) if int(m["id"]) == oid), None)
+            if mos_row:
+                await order_notifier.notify_customer_order_async(
+                    context.bot,
+                    int(mos_row["user_id"]),
+                    mos_row["order_code"],
+                    mos_row["phone_title"],
+                    float(mos_row["total_amount"]),
+                    "MOBILE_BUY",
+                    "MANUAL",
+                    "COMPLETED",
+                    currency=currency,
+                )
             await q.answer("✅ Marked COMPLETED!")
-            await aio_router(update, context) if False else await show_admin_dashboard(update, context)
+            await show_admin_dashboard(update, context)
         elif data == "aio_adm:promos":
             await q.answer()
             prs = aiodb.list_promotions(active_only=False)
