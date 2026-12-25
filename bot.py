@@ -5918,6 +5918,7 @@ async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         )
     if not latest:
         lines.append("មិនទាន់មានការកម្ម៉ង់នៅឡើយទេ។")
+    rows.append([InlineKeyboardButton("🗑️ លុបការកម្ម៉ង់ចាស់ (Clear Orders)", callback_data="admin:clear_orders_menu", style="danger")])
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu", style="danger")])
     await send_or_edit(update, "\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
 
@@ -7229,6 +7230,54 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         elif data.startswith("admin:ord_detail:"):
             oid = int(data.split("admin:ord_detail:", 1)[1])
             await show_admin_legacy_order_detail(update, context, oid)
+        elif data == "admin:clear_orders_menu":
+            await send_or_edit(
+                update,
+                "🗑️ <b>ជ្រើសរើសប្រភេទលុបការកម្ម៉ង់</b>\n\n"
+                "• <b>Credit Wallet</b>, <b>Bakong</b> និង <b>ទំនិញ</b> មិនត្រូវបានប៉ះពាល់ទេ។\n"
+                "• សូមប្រាកដថាអ្នកបានចុច <code>/backup</code> រួចហើយមុនលុប៖",
+                reply_markup=InlineKeyboardMarkup(
+                    [
+                        [InlineKeyboardButton("🗑️ លុបតែ Orders ចាស់ៗ (Shop/Legacy)", callback_data="admin:clear_ord_ask:old", style="primary")],
+                        [InlineKeyboardButton("💣 លុបការកម្ម៉ង់ទាំងអស់ (All Orders)", callback_data="admin:clear_ord_ask:all", style="danger")],
+                        [InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:orders")],
+                    ]
+                ),
+            )
+        elif data.startswith("admin:clear_ord_ask:"):
+            scope = data.rsplit(":", 1)[1]
+            lbl = "Orders ចាស់ៗ (Shop/Legacy)" if scope == "old" else "ការកម្ម៉ង់ទាំងអស់ (Old + Buy/Rent + Mobile)"
+            await send_or_edit(
+                update,
+                f"⚠️ <b>បញ្ជាក់លើកទី ២ (Confirm Delete)</b>\n\n"
+                f"តើអ្នកពិតជាចង់លុប <b>{lbl}</b> ចោលទាំងអស់មែនទេ? <i>(មិនអាចទាញមកវិញបានទេ!)</i>",
+                reply_markup=InlineKeyboardMarkup(
+                    [
+                        [InlineKeyboardButton("✅ បញ្ជាក់លុបពិតប្រាកដ", callback_data=f"admin:clear_ord_exec:{scope}", style="danger")],
+                        [InlineKeyboardButton("❌ បោះបង់", callback_data="admin:orders", style="primary")],
+                    ]
+                ),
+            )
+        elif data.startswith("admin:clear_ord_exec:"):
+            scope = data.rsplit(":", 1)[1]
+            with db.get_conn() as conn:
+                conn.execute("DELETE FROM order_items")
+                conn.execute("DELETE FROM orders")
+                if scope == "all":
+                    for tbl in ("order_delivery", "order_status_history", "br_orders", "mobile_orders"):
+                        try:
+                            conn.execute(f"DELETE FROM {tbl}")
+                        except Exception:
+                            pass
+            if hasattr(db, "_READ_CACHE"):
+                db._READ_CACHE.clear()
+            try:
+                import all_in_one_db as aiodb
+                aiodb.log_audit(user_id, "CLEAR_ORDERS", scope, "Admin cleared orders")
+            except Exception:
+                pass
+            await query.answer("✅ បានលុបការកម្ម៉ង់រួចរាល់!", show_alert=True)
+            await show_admin_orders(update, context)
         elif data.startswith("admin:ord_status:"):
             _, _, ord_id_str, new_status = data.split(":")
             ord_id = int(ord_id_str)
