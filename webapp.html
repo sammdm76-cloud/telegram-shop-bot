@@ -516,13 +516,20 @@
         <input id="mPhone" class="search-input" style="margin-bottom:8px;" placeholder="📞 លេខទូរស័ព្ទទំនាក់ទំនង..." />
         <input id="mAddress" class="search-input" placeholder="📍 ទីតាំង / អាសយដ្ឋានដឹកជញ្ជូន..." />
       </div>
+      <div id="mBrOptBox" style="display:none;margin-bottom:10px;padding:10px;border-radius:12px;background:#f8fafc;border:1px solid rgba(148,163,184,0.3);">
+        <div id="mBrOptNote" style="font-size:12px;color:var(--subtext);margin-bottom:8px;line-height:1.45;">💡 សម្រាប់ Tool ដែលតម្រូវឱ្យមាន Username ឬ Gmail ដើម្បីបើកដំណើរការ សូមបំពេញមុនពេលបញ្ជាក់៖</div>
+        <input id="mBrUsername" class="search-input" style="margin-bottom:6px;" placeholder="👤 Username (Optional)" />
+        <input id="mBrGmail" class="search-input" style="margin-bottom:6px;" placeholder="📧 Gmail (Optional)" />
+        <input id="mBrPhone" class="search-input" placeholder="📞 Phone Number (Optional)" />
+      </div>
       <div id="mShortageBox" style="display:none;margin-bottom:10px;padding:10px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:700;">
         ⚠️ Credit មិនគ្រប់គ្រាន់ទេ! <button class="btn btn-gold" style="margin-top:8px;" onclick="closeModal();switchTab('topup');">💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ</button>
       </div>
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn btn-sec" style="width:auto;padding:10px 14px;" onclick="closeModal()">← ត្រឡប់</button>
         <button class="btn btn-gold" style="width:auto;padding:10px 14px;" onclick="askProdAdmin()">💬 សួរ Admin</button>
-        <button class="btn" id="mBuyBtn" onclick="confirmBuy()">⚡ ទិញភ្លាមៗ</button>
+        <button class="btn btn-sec" id="mBrSkipBtn" style="display:none;width:auto;padding:10px 14px;" onclick="confirmBuy(true)">⏭️ Skip</button>
+        <button class="btn" id="mBuyBtn" onclick="confirmBuy(false)">⚡ ទិញភ្លាមៗ</button>
       </div>
     </div>
   </div>
@@ -1167,6 +1174,19 @@ function openBrBuy(tid) {
   document.getElementById("mUnitPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedBrBuy.price)}`;
   document.getElementById("mCreditInfo").textContent = `Credit: ${fmt(state.credit)}`;
   document.getElementById("mDesc").textContent = selectedBrBuy.description || t("មិនមានការពិពណ៌នាបន្ថែមទេ", "No additional description");
+  const shipBox = document.getElementById("mShipBox");
+  if (shipBox) shipBox.style.display = "none";
+  const optBox = document.getElementById("mBrOptBox");
+  if (optBox) {
+    optBox.style.display = "block";
+    const noteEl = document.getElementById("mBrOptNote");
+    if (noteEl) noteEl.textContent = t("💡 សម្រាប់ Tool ដែលតម្រូវឱ្យមាន Username ឬ Gmail ដើម្បីបើកដំណើរការ សូមបំពេញមុនពេលបញ្ជាក់៖", "💡 For tools requiring Username or Gmail for activation, please fill them in before confirming:");
+    document.getElementById("mBrUsername").value = "";
+    document.getElementById("mBrGmail").value = "";
+    document.getElementById("mBrPhone").value = "";
+  }
+  const skipBtn = document.getElementById("mBrSkipBtn");
+  if (skipBtn) skipBtn.style.display = "inline-flex";
   setQty(1);
   document.getElementById("buyModal").classList.add("open");
   syncBackButton();
@@ -1214,6 +1234,10 @@ function renderOrders() {
     const itemsHtml = (o.items && o.items.length)
       ? o.items.map(it => `<div style="font-size:13.5px;color:#0f172a;font-weight:600;margin-top:4px;">📦 ${esc(it.name)} <b>x${it.qty}</b> (${fmt(it.price)})</div>`).join("")
       : `<div style="font-size:13px;color:var(--subtext);margin-top:4px;">📦 ${t("ទំនិញកម្ម៉ង់", "Order")} #${o.id}</div>`;
+    const showCustInfo = (o.order_type === "BUY" || o.cust_username || o.cust_gmail || o.cust_phone);
+    const custInfoHtml = showCustInfo
+      ? `<div style="font-size:12px;color:var(--subtext);margin-top:6px;padding:6px 8px;border-radius:8px;background:#f8fafc;">👤 Username: <b>${esc(o.cust_username || "Not Provided")}</b> • 📧 Gmail: <b>${esc(o.cust_gmail || "Not Provided")}</b> • 📞 Phone: <b>${esc(o.cust_phone || "Not Provided")}</b></div>`
+      : "";
     return `
     <div class="row-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
@@ -1221,6 +1245,7 @@ function renderOrders() {
         <span class="price">${fmt(o.total_amount)}</span>
       </div>
       ${itemsHtml}
+      ${custInfoHtml}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12.5px;color:var(--muted-ink);">
         <span>🕒 ${esc(o.created_at)}</span>
         <button class="chip" style="padding:4px 10px;font-size:12px;" onclick="openContact('សួស្តី Admin! ខ្ញុំចង់សួរអំពីការកម្ម៉ង់ #${o.id}')">${t("💬 សួរ Admin", "💬 Ask Admin")}</button>
@@ -1244,6 +1269,10 @@ function openBuy(pid) {
     document.getElementById("mPhone").value = "";
     document.getElementById("mAddress").value = "";
   }
+  const optBox = document.getElementById("mBrOptBox");
+  if (optBox) optBox.style.display = "none";
+  const skipBtn = document.getElementById("mBrSkipBtn");
+  if (skipBtn) skipBtn.style.display = "none";
   setQty(1);
   document.getElementById("buyModal").classList.add("open");
   syncBackButton();
@@ -1257,7 +1286,9 @@ function setQty(q) {
   const credEl = document.getElementById("mCreditInfo");
   if (credEl) credEl.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
   document.getElementById("mQtyVal").textContent = "x" + curQty;
-  document.getElementById("mBuyBtn").textContent = `${t("⚡ ទិញភ្លាមៗ", "⚡ Buy Now")} (${fmt(total)})`;
+  document.getElementById("mBuyBtn").textContent = selectedProd._isBrTool
+    ? `${t("✅ Continue & Pay", "✅ Continue & Pay")} (${fmt(total)})`
+    : `${t("⚡ ទិញភ្លាមៗ", "⚡ Buy Now")} (${fmt(total)})`;
   document.getElementById("mShortageBox").style.display = total > cred ? "block" : "none";
 }
 let selectedToolDur = "HOURLY";
@@ -1329,7 +1360,7 @@ async function confirmToolOrder() {
     setToolQty(curToolQty);
   }
 }
-async function confirmBuy() {
+async function confirmBuy(skipOptInfo = false) {
   if (!selectedProd) return;
   const needShip = !selectedProd._isBrTool && (selectedProd.category || "").toLowerCase() !== "digital tools";
   const phone = needShip ? (document.getElementById("mPhone").value || "").trim() : "";
@@ -1338,11 +1369,14 @@ async function confirmBuy() {
     toast(t("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!", "⚠️ Please enter phone number and delivery address!"));
     return;
   }
+  const cust_username = (selectedProd._isBrTool && !skipOptInfo) ? (document.getElementById("mBrUsername").value || "").trim() : "";
+  const cust_gmail = (selectedProd._isBrTool && !skipOptInfo) ? (document.getElementById("mBrGmail").value || "").trim() : "";
+  const cust_phone = (selectedProd._isBrTool && !skipOptInfo) ? (document.getElementById("mBrPhone").value || "").trim() : "";
   const btn = document.getElementById("mBuyBtn");
   btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
   try {
     const res = selectedProd._isBrTool
-      ? await api("/webapp/api/br_buy", { tool_id: selectedProd.id })
+      ? await api("/webapp/api/br_buy", { tool_id: selectedProd.id, cust_username, cust_gmail, cust_phone })
       : await api("/webapp/api/buy", { product_id: selectedProd.id, qty: curQty, phone, address });
     if (!res.ok) {
       toast("⚠️ " + (res.error || t("ទិញមិនបាន", "Purchase failed")));
