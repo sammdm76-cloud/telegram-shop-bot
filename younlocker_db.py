@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import db
@@ -14,6 +14,10 @@ import db
 
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _now_plus(minutes: int) -> str:
+    return (datetime.now() + timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def init_yl_db() -> None:
@@ -69,7 +73,25 @@ def init_yl_db() -> None:
                     status TEXT NOT NULL DEFAULT 'PENDING',
                     tx_id TEXT DEFAULT '',
                     created_at TEXT NOT NULL,
-                    paid_at TEXT
+                    paid_at TEXT,
+                    expires_at TEXT DEFAULT '',
+                    matched_by TEXT NOT NULL DEFAULT '',
+                    raw_notification TEXT NOT NULL DEFAULT '',
+                    reject_reason TEXT NOT NULL DEFAULT ''
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS yl_macrodroid_logs (
+                    id SERIAL PRIMARY KEY,
+                    notif_hash TEXT NOT NULL UNIQUE,
+                    amount DOUBLE PRECISION,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    tx_ref TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'UNMATCHED',
+                    matched_md5 TEXT NOT NULL DEFAULT '',
+                    raw_title TEXT NOT NULL DEFAULT '',
+                    raw_body TEXT NOT NULL DEFAULT '',
+                    received_at TEXT NOT NULL
                 )
                 """,
                 """
@@ -142,8 +164,34 @@ def init_yl_db() -> None:
                     details TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS yl_macrodroid_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    notif_hash TEXT NOT NULL UNIQUE,
+                    amount REAL,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    tx_ref TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'UNMATCHED',
+                    matched_md5 TEXT NOT NULL DEFAULT '',
+                    raw_title TEXT NOT NULL DEFAULT '',
+                    raw_body TEXT NOT NULL DEFAULT '',
+                    received_at TEXT NOT NULL
+                );
                 """
             )
+        # Safe backward-compatible migrations for existing yl_payments tables
+        for col, col_def in (
+            ("expires_at", "TEXT DEFAULT ''"),
+            ("matched_by", "TEXT NOT NULL DEFAULT ''"),
+            ("raw_notification", "TEXT NOT NULL DEFAULT ''"),
+            ("reject_reason", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            try:
+                if getattr(conn, "is_postgres", False):
+                    conn.execute(f"ALTER TABLE yl_payments ADD COLUMN IF NOT EXISTS {col} {col_def}")
+                else:
+                    conn.execute(f"ALTER TABLE yl_payments ADD COLUMN {col} {col_def}")
+            except Exception:
+                pass
 
 
 def log_audit(user_id: int, action: str, ref_id: str = "", details: str = "") -> None:
@@ -309,8 +357,13 @@ def create_order_with_payment(
     custom_fields: dict[str, str],
     md5: str,
     to_account: str,
+    currency: str = "USD",
+    expire_minutes: int = 30,
 ) -> dict[str, Any]:
     now = _now()
+    exp = _now_plus(expire_minutes)
+    cur_code = str(currency or "USD").upper()
+    amt_val = int(round(float(amount_paid))) if cur_code == "KHR" else round(float(amount_paid), 2)
     code = f"YL{int(time.time() * 1000) % 100000000}"
     cf_json = json.dumps(custom_fields or {}, ensure_ascii=False)
     lock_key = f"yl:{user_id}:{md5}"
@@ -325,7 +378,7 @@ def create_order_with_payment(
             customer_name,
             str(service_id),
             service_name,
-            round(float(amount_paid), 2),
+            amt_val,
             cf_json,
             md5,
             "PENDING",
@@ -364,22 +417,127 @@ def create_order_with_payment(
             oid = int(cur.lastrowid)
         conn.execute(
             """
-            INSERT INTO yl_payments (md5, order_id, user_id, amount, currency, to_account, status, created_at)
-            VALUES (?, ?, ?, ?, 'USD', ?, 'PENDING', ?)
+            INSERT INTO yl_payments (md5, order_id, user_id, amount, currency, to_account, status, created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
             """,
-            (md5, oid, int(user_id), round(float(amount_paid), 2), str(to_account or ""), now),
+            (md5, oid, int(user_id), amt_val, cur_code, str(to_account or ""), now, exp),
         )
         row = conn.execute("SELECT * FROM yl_orders WHERE id = ?", (oid,)).fetchone()
         return dict(row)
 
 
-def claim_paid_order(md5: str, tx_id: str) -> tuple[bool, dict[str, Any] | None]:
+def expire_old_pending_payments() -> int:
+    now = _now()
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT md5, order_id FROM yl_payments WHERE status = 'PENDING' AND expires_at != '' AND expires_at < ?",
+            (now,),
+        ).fetchall()
+        if not rows:
+            return 0
+        for r in rows:
+            conn.execute(
+                "UPDATE yl_payments SET status = 'EXPIRED' WHERE md5 = ? AND status = 'PENDING'",
+                (r["md5"],),
+            )
+            conn.execute(
+                "UPDATE yl_orders SET payment_status = 'EXPIRED', api_status = 'EXPIRED', updated_at = ? WHERE id = ? AND payment_status = 'PENDING'",
+                (now, int(r["order_id"])),
+            )
+        return len(rows)
+
+
+def find_eligible_pending_payments(amount: float, currency: str = "USD") -> list[dict[str, Any]]:
+    expire_old_pending_payments()
+    now = _now()
+    cur_code = str(currency or "USD").upper()
+    target_amt = int(round(float(amount))) if cur_code == "KHR" else round(float(amount), 2)
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT p.*, o.order_code, o.customer_name, o.username, o.service_id, o.service_name, o.custom_fields_json
+            FROM yl_payments p
+            JOIN yl_orders o ON o.id = p.order_id
+            WHERE p.status = 'PENDING'
+              AND UPPER(p.currency) = ?
+              AND (p.expires_at IS NULL OR p.expires_at = '' OR p.expires_at >= ?)
+            ORDER BY p.id ASC
+            """,
+            (cur_code, now),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            p_amt = int(round(float(d["amount"]))) if cur_code == "KHR" else round(float(d["amount"]), 2)
+            if p_amt == target_amt:
+                out.append(d)
+        return out
+
+
+def record_macrodroid_notif(
+    notif_hash: str,
+    amount: float | None,
+    currency: str,
+    tx_ref: str,
+    status: str,
+    matched_md5: str,
+    raw_title: str,
+    raw_body: str,
+) -> bool:
+    """Record MacroDroid webhook notification; returns False if duplicate notif_hash."""
+    with db.get_conn() as conn:
+        existing = conn.execute(
+            "SELECT id FROM yl_macrodroid_logs WHERE notif_hash = ?", (notif_hash,)
+        ).fetchone()
+        if existing:
+            return False
+        conn.execute(
+            """
+            INSERT INTO yl_macrodroid_logs (
+                notif_hash, amount, currency, tx_ref, status, matched_md5, raw_title, raw_body, received_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                notif_hash,
+                amount,
+                str(currency or "USD").upper(),
+                str(tx_ref or "")[:120],
+                str(status or "UNMATCHED").upper(),
+                str(matched_md5 or ""),
+                str(raw_title or "")[:200],
+                str(raw_body or "")[:500],
+                _now(),
+            ),
+        )
+        return True
+
+
+def update_macrodroid_notif_status(notif_hash: str, status: str, matched_md5: str = "") -> None:
+    with db.get_conn() as conn:
+        conn.execute(
+            "UPDATE yl_macrodroid_logs SET status = ?, matched_md5 = ? WHERE notif_hash = ?",
+            (status.upper(), matched_md5, notif_hash),
+        )
+
+
+def claim_paid_order(
+    md5: str,
+    tx_id: str,
+    matched_by: str = "BAKONG_API",
+    raw_notification: str = "",
+) -> tuple[bool, dict[str, Any] | None]:
     """Atomically transition payment_status PENDING -> PAID so an order is never submitted twice."""
+    expire_old_pending_payments()
     now = _now()
     with db.get_conn() as conn:
         cur = conn.execute(
-            "UPDATE yl_payments SET status = 'PAID', tx_id = ?, paid_at = ? WHERE md5 = ? AND status = 'PENDING'",
-            (str(tx_id or md5), now, md5),
+            """
+            UPDATE yl_payments
+            SET status = 'PAID', tx_id = ?, paid_at = ?, matched_by = ?, raw_notification = ?
+            WHERE md5 = ? AND status = 'PENDING' AND (expires_at IS NULL OR expires_at = '' OR expires_at >= ?)
+            """,
+            (str(tx_id or md5), now, matched_by, str(raw_notification or "")[:500], md5, now),
         )
         if getattr(cur, "rowcount", 0) != 1:
             row = conn.execute("SELECT * FROM yl_orders WHERE payment_md5 = ?", (md5,)).fetchone()
@@ -390,6 +548,105 @@ def claim_paid_order(md5: str, tx_id: str) -> tuple[bool, dict[str, Any] | None]
         )
         row = conn.execute("SELECT * FROM yl_orders WHERE payment_md5 = ?", (md5,)).fetchone()
         return True, (dict(row) if row else None)
+
+
+def reject_payment(md5: str, admin_id: int, reason: str = "Rejected by Admin") -> bool:
+    now = _now()
+    with db.get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE yl_payments SET status = 'REJECTED', reject_reason = ?, matched_by = ? WHERE md5 = ? AND status = 'PENDING'",
+            (str(reason)[:200], f"ADMIN:{admin_id}", md5),
+        )
+        if getattr(cur, "rowcount", 0) != 1:
+            return False
+        conn.execute(
+            "UPDATE yl_orders SET payment_status = 'REJECTED', api_status = 'REJECTED', updated_at = ? WHERE payment_md5 = ?",
+            (now, md5),
+        )
+        return True
+
+
+def get_payment_by_md5(md5: str) -> dict[str, Any] | None:
+    with db.get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT p.*, o.order_code, o.customer_name, o.username, o.service_name, o.api_status, o.api_reference_id
+            FROM yl_payments p
+            LEFT JOIN yl_orders o ON o.id = p.order_id
+            WHERE p.md5 = ?
+            """,
+            (md5,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def list_payments(status_filter: str | None = None, limit: int = 25) -> list[dict[str, Any]]:
+    expire_old_pending_payments()
+    with db.get_conn() as conn:
+        if status_filter and status_filter.upper() == "MATCHED":
+            rows = conn.execute(
+                """
+                SELECT p.*, o.order_code, o.customer_name, o.service_name, o.api_status
+                FROM yl_payments p
+                LEFT JOIN yl_orders o ON o.id = p.order_id
+                WHERE p.status = 'PAID' AND p.matched_by != ''
+                ORDER BY p.id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        elif status_filter and status_filter.upper() != "ALL":
+            rows = conn.execute(
+                """
+                SELECT p.*, o.order_code, o.customer_name, o.service_name, o.api_status
+                FROM yl_payments p
+                LEFT JOIN yl_orders o ON o.id = p.order_id
+                WHERE p.status = ?
+                ORDER BY p.id DESC LIMIT ?
+                """,
+                (status_filter.upper(), limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT p.*, o.order_code, o.customer_name, o.service_name, o.api_status
+                FROM yl_payments p
+                LEFT JOIN yl_orders o ON o.id = p.order_id
+                ORDER BY p.id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def list_macrodroid_logs(status_filter: str | None = None, limit: int = 25) -> list[dict[str, Any]]:
+    with db.get_conn() as conn:
+        if status_filter:
+            rows = conn.execute(
+                "SELECT * FROM yl_macrodroid_logs WHERE status = ? ORDER BY id DESC LIMIT ?",
+                (status_filter.upper(), limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM yl_macrodroid_logs ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_user_payments(user_id: int, limit: int = 20) -> list[dict[str, Any]]:
+    expire_old_pending_payments()
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT p.*, o.order_code, o.service_name, o.api_status
+            FROM yl_payments p
+            LEFT JOIN yl_orders o ON o.id = p.order_id
+            WHERE p.user_id = ?
+            ORDER BY p.id DESC LIMIT ?
+            """,
+            (int(user_id), limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 def update_order_api_result(

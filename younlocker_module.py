@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import html
 import json
 import logging
+import os
 import re
 import time
+import urllib.request
 from typing import Any, Callable
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -51,8 +54,205 @@ YL_STATUS_BADGES = {
     "IN_PROGRESS": "⚙️ In Progress",
     "COMPLETED": "✅ Completed",
     "REJECTED": "❌ Rejected",
+    "EXPIRED": "⌛ Expired",
     "MANUAL_REVIEW": "⚠️ Manual Review",
 }
+
+
+def _send_tg_sync(token: str, chat_id: int, text: str, reply_markup: dict | None = None) -> None:
+    if not token or not chat_id:
+        return
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    payload: dict[str, Any] = {
+        "chat_id": int(chat_id),
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    try:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8):
+            pass
+    except Exception:
+        pass
+
+
+def _build_placebulk_payload(order: dict[str, Any]) -> list[dict[str, Any]]:
+    try:
+        cfields = json.loads(order.get("custom_fields_json") or "{}")
+    except Exception:
+        cfields = {}
+    item_payload: dict[str, Any] = {"ID": str(order["service_id"])}
+    if isinstance(cfields, dict) and cfields:
+        for k, v in cfields.items():
+            if str(k).strip().lower() == "imei":
+                item_payload["IMEI"] = str(v)
+                break
+        cf_b64 = base64.b64encode(json.dumps(cfields, ensure_ascii=False).encode("utf-8")).decode("ascii")
+        item_payload["CUSTOMFIELD"] = cf_b64
+    return [item_payload]
+
+
+def submit_younlocker_order_sync(
+    order: dict[str, Any],
+    bot_token: str = "",
+    admin_ids: list[int] | None = None,
+    currency: str = "$",
+) -> tuple[bool, str]:
+    """Synchronously submit a PAID YounLocker order once (no auto-retry)."""
+    payload = _build_placebulk_payload(order)
+    api_res = ylapi.place_bulk_order(payload)
+    if api_res.get("ok") and api_res.get("reference_id"):
+        ref_id = str(api_res["reference_id"])
+        yldb.update_order_api_result(order["id"], "SUBMITTED", reference_id=ref_id, result_text=api_res.get("message", ""))
+        yldb.log_audit(order["user_id"], "YL_API_SUBMITTED", order["order_code"], f"ref={ref_id}")
+        _send_tg_sync(
+            bot_token,
+            int(order["user_id"]),
+            f"✅ <b>Payment received. Your order is being processed.</b>\n\n"
+            f"🧾 Order: <b>#{html.escape(order['order_code'])}</b>\n"
+            f"🛠️ Service: <b>{html.escape(order['service_name'])}</b>\n"
+            f"💵 Amount: <b>{_fmt(order['amount_paid'], currency)}</b>\n"
+            f"🔖 Reference ID: <code>{html.escape(ref_id)}</code>\n"
+            f"📊 Status: <b>🚀 SUBMITTED</b>",
+            {"inline_keyboard": [[{"text": "📦 My Orders", "callback_data": "yl:my_orders:0"}]]},
+        )
+        for aid in (admin_ids or []):
+            _send_tg_sync(
+                bot_token,
+                aid,
+                f"🌐 <b>New YounLocker Order #{html.escape(order['order_code'])}</b>\n"
+                f"👤 {html.escape(str(order.get('customer_name') or order['user_id']))} (ID: <code>{order['user_id']}</code>)\n"
+                f"🛠️ {html.escape(order['service_name'])}\n"
+                f"💵 {_fmt(order['amount_paid'], currency)} • Ref: <code>{html.escape(ref_id)}</code>",
+                {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"yl_adm:ord:{order['id']}"}]]},
+            )
+        return True, ref_id
+
+    err = str(api_res.get("error") or "Unknown API error")
+    yldb.update_order_api_result(order["id"], "MANUAL_REVIEW", result_text=err)
+    yldb.log_audit(order["user_id"], "YL_API_MANUAL_REVIEW", order["order_code"], err)
+    _send_tg_sync(
+        bot_token,
+        int(order["user_id"]),
+        f"⚠️ <b>Payment received. Your order #{html.escape(order['order_code'])} is being processed manually.</b>\n"
+        "សូមកុំបង់ប្រាក់ម្តងទៀត Admin នឹងដោះស្រាយជូនអ្នកភ្លាមៗ។",
+    )
+    for aid in (admin_ids or []):
+        _send_tg_sync(
+            bot_token,
+            aid,
+            f"⚠️ <b>YounLocker MANUAL_REVIEW #{html.escape(order['order_code'])}</b>\n"
+            f"👤 ID: <code>{order['user_id']}</code>\n"
+            f"🛠️ {html.escape(order['service_name'])}\n"
+            f"💵 {_fmt(order['amount_paid'], currency)} (PAID)\n"
+            f"❌ Error: <code>{html.escape(err)}</code>",
+            {"inline_keyboard": [[{"text": "🔁 Retry Delivery", "callback_data": f"yl_adm:ord:{order['id']}"}]]},
+        )
+    return False, err
+
+
+def handle_macrodroid_payment_sync(
+    amt: float | None,
+    cur: str,
+    tx_ref: str,
+    raw_title: str,
+    raw_body: str,
+    ts: str,
+    bot_token: str,
+    admin_ids: list[int],
+    check_bakong_paid_fn: Callable[[str, float, str, str], tuple[bool, str | None, str]],
+    get_bakong_account_fn: Callable[[], str],
+    is_bakong_paused_fn: Callable[[], bool],
+    currency: str = "$",
+) -> dict[str, Any]:
+    """Match MacroDroid Bakong notification against eligible PENDING YounLocker invoices.
+
+    Returns dict with keys: matched (bool), status ('PAID'|'PENDING_ADMIN'|'AMBIGUOUS'|'DUPLICATE'|'UNMATCHED').
+    """
+    if amt is None:
+        return {"matched": False, "status": "UNMATCHED"}
+
+    candidates = yldb.find_eligible_pending_payments(amt, cur)
+    if not candidates:
+        return {"matched": False, "status": "UNMATCHED"}
+
+    raw_combined = f"{raw_title} {raw_body}".strip()
+    notif_hash = hashlib.sha256(f"{amt}|{cur}|{tx_ref}|{ts}|{raw_body[:200]}".encode("utf-8")).hexdigest()[:32]
+    if not yldb.record_macrodroid_notif(notif_hash, amt, cur, tx_ref, "PROCESSING", "", raw_title, raw_body):
+        return {"matched": True, "status": "DUPLICATE"}
+
+    # Try official Bakong API verification first on each eligible candidate
+    if not is_bakong_paused_fn():
+        to_acc = get_bakong_account_fn()
+        for c in candidates:
+            md5 = str(c["md5"])
+            paid, api_tx, _reason = check_bakong_paid_fn(md5, float(c["amount"]), str(c.get("currency", cur)), to_acc)
+            if paid:
+                claimed, ord_row = yldb.claim_paid_order(
+                    md5,
+                    api_tx or tx_ref or md5,
+                    matched_by="MACRODROID+BAKONG",
+                    raw_notification=raw_combined,
+                )
+                if claimed and ord_row:
+                    yldb.update_macrodroid_notif_status(notif_hash, "MATCHED", md5)
+                    yldb.log_audit(ord_row["user_id"], "YL_MACRODROID_PAID", ord_row["order_code"], f"tx={api_tx or tx_ref or md5}")
+                    submit_younlocker_order_sync(ord_row, bot_token=bot_token, admin_ids=admin_ids, currency=currency)
+                    return {"matched": True, "status": "PAID", "md5": md5}
+
+    # If Bakong API is paused or pending, NEVER auto-submit if ambiguous; notify Admin with Approve/Reject
+    if len(candidates) == 1:
+        c = candidates[0]
+        md5 = str(c["md5"])
+        yldb.update_macrodroid_notif_status(notif_hash, "PENDING_ADMIN", md5)
+        kb = {
+            "inline_keyboard": [
+                [
+                    {"text": f"✅ Verify & Submit (#{c['order_code']})", "callback_data": f"yl_adm:pay_ok:{md5}"},
+                    {"text": "❌ Reject", "callback_data": f"yl_adm:pay_no:{md5}"},
+                ]
+            ]
+        }
+        msg = (
+            f"🌐 <b>YounLocker Bakong Alert (MacroDroid)</b>\n\n"
+            f"🕒 Time: <code>{html.escape(ts)}</code>\n"
+            f"📝 Body: {html.escape(raw_body[:240])}\n"
+            f"🧾 Invoice: <b>#{html.escape(str(c['order_code']))}</b> ({html.escape(str(c['service_name']))})\n"
+            f"💵 Amount: <b>{amt} {cur}</b>\n"
+            + (f"🔖 Ref: <code>{html.escape(tx_ref)}</code>\n" if tx_ref else "")
+            + "\n⏳ <i>Admin អាចចុច Verify & Submit ខាងក្រោម៖</i>"
+        )
+        for aid in admin_ids:
+            _send_tg_sync(bot_token, aid, msg, kb)
+        return {"matched": True, "status": "PENDING_ADMIN", "md5": md5}
+
+    # Multiple invoices with identical amount/currency -> keep unmatched & PENDING, notify Admin
+    yldb.update_macrodroid_notif_status(notif_hash, "AMBIGUOUS", "")
+    lines = [
+        f"⚠️ <b>YounLocker Ambiguous Payment ({len(candidates)} PENDING invoices match {amt} {cur})</b>",
+        f"🕒 Time: <code>{html.escape(ts)}</code>",
+        f"📝 Body: {html.escape(raw_body[:240])}",
+        "<i>Keep PENDING — Admin please verify manually:</i>",
+    ]
+    kb_rows = []
+    for idx, c in enumerate(candidates[:5], 1):
+        md5 = str(c["md5"])
+        lines.append(f"{idx}. #{html.escape(str(c['order_code']))} • {html.escape(str(c.get('customer_name') or c['user_id']))} • {c['amount']} {c['currency']}")
+        kb_rows.append([
+            {"text": f"✅ #{idx} {c['order_code']}", "callback_data": f"yl_adm:pay_ok:{md5}"},
+            {"text": f"❌ Reject #{idx}", "callback_data": f"yl_adm:pay_no:{md5}"},
+        ])
+    for aid in admin_ids:
+        _send_tg_sync(bot_token, aid, "\n".join(lines), {"inline_keyboard": kb_rows})
+    return {"matched": True, "status": "AMBIGUOUS"}
 
 
 def _fmt(amount: float, currency: str = "$") -> str:
@@ -113,8 +313,14 @@ def register_younlocker_handlers(
         ]
         # Store group index map in bot_data for short callback_data
         context.bot_data["yl_groups_pub"] = groups
-        rows.append([InlineKeyboardButton("📦 My YounLocker Orders", callback_data="yl:my_orders:0", style="success")])
-        rows.append([InlineKeyboardButton("🔙 Back to Main Menu", callback_data="menu:home", style="danger")])
+        rows.append([
+            InlineKeyboardButton("📦 My Orders", callback_data="yl:my_orders:0", style="success"),
+            InlineKeyboardButton("💳 Payment History", callback_data="yl:my_payments:0", style="primary"),
+        ])
+        rows.append([
+            InlineKeyboardButton("💬 Contact Admin", callback_data="support:menu", style="primary"),
+            InlineKeyboardButton("🔙 Back to Main Menu", callback_data="menu:home", style="danger"),
+        ])
         msg = (
             "🌐 <b>YounLocker Services</b>\n\n"
             + ("សូមជ្រើសរើសប្រភេទសេវាកម្មខាងក្រោម៖" if groups else "<i>មិនទាន់មានសេវាកម្មដែលបានបើកដំណើរការនៅឡើយទេ។</i>")
@@ -609,9 +815,20 @@ def register_younlocker_handlers(
                 ],
                 [
                     InlineKeyboardButton("💵 Set Selling Prices", callback_data="yl_adm:prices:0", style="primary"),
-                    InlineKeyboardButton("📦 View YounLocker Orders", callback_data="yl_adm:orders:0", style="primary"),
+                    InlineKeyboardButton("⏳ Check Pending Orders", callback_data="yl_adm:check_pending", style="success"),
                 ],
-                [InlineKeyboardButton("⏳ Check Pending Orders", callback_data="yl_adm:check_pending", style="success")],
+                [
+                    InlineKeyboardButton("📦 All YL Orders", callback_data="yl_adm:orders:ALL:0", style="primary"),
+                    InlineKeyboardButton("⚠️ Failed API Orders", callback_data="yl_adm:orders:MANUAL_REVIEW:0", style="danger"),
+                ],
+                [
+                    InlineKeyboardButton("💳 All Payments", callback_data="yl_adm:pays:ALL:0", style="primary"),
+                    InlineKeyboardButton("⏳ Pending Payments", callback_data="yl_adm:pays:PENDING:0", style="primary"),
+                ],
+                [
+                    InlineKeyboardButton("✅ Matched / Paid", callback_data="yl_adm:pays:MATCHED:0", style="success"),
+                    InlineKeyboardButton("❓ Unmatched Logs", callback_data="yl_adm:unmatched:0", style="danger"),
+                ],
                 [InlineKeyboardButton("🔙 Back to Admin Panel", callback_data="admin:menu", style="danger")],
             ]
         )
@@ -697,8 +914,29 @@ def register_younlocker_handlers(
         await show_admin_menu(update, context)
         return ConversationHandler.END
 
-    async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE, page: int = 0) -> None:
-        orders = yldb.list_orders(limit=30)
+    async def show_my_payments(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        uid = update.effective_user.id
+        pays = yldb.get_user_payments(uid, limit=15)
+        lines = ["💳 <b>YounLocker Payment History</b>\n"]
+        if not pays:
+            lines.append("<i>អ្នកមិនទាន់មានប្រវត្តិទូទាត់ YounLocker ទេ។</i>")
+        else:
+            for p in pays:
+                st_icon = {"PAID": "✅", "PENDING": "⏳", "EXPIRED": "⌛", "REJECTED": "❌"}.get(p["status"], "ℹ️")
+                lines.append(
+                    f"{st_icon} <b>#{html.escape(str(p.get('order_code') or '-'))}</b> • "
+                    f"<b>{p['amount']} {p['currency']}</b> • <code>{p['status']}</code>\n"
+                    f"   🕒 {p['created_at']}" + (f" | TX: <code>{html.escape(str(p['tx_id'])[:18])}</code>" if p.get("tx_id") else "")
+                )
+        await _edit_or_send(
+            update,
+            "\n".join(lines),
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl:menu", style="danger")]]),
+        )
+
+    async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE, status_filter: str = "ALL", page: int = 0) -> None:
+        sf = None if status_filter == "ALL" else status_filter
+        orders = yldb.list_orders(status_filter=sf, limit=40)
         per_page = 8
         total = len(orders)
         max_page = max(0, (total - 1) // per_page)
@@ -708,8 +946,88 @@ def register_younlocker_handlers(
             [InlineKeyboardButton(f"#{o['order_code']} • {YL_STATUS_BADGES.get(o['api_status'], o['api_status'])}", callback_data=f"yl_adm:ord:{o['id']}")]
             for o in chunk
         ]
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"yl_adm:orders:{status_filter}:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"yl_adm:orders:{status_filter}:{page + 1}"))
+        if nav:
+            rows.append(nav)
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")])
-        await _edit_or_send(update, f"📦 <b>YounLocker Orders</b> (សរុប {total})៖", InlineKeyboardMarkup(rows))
+        await _edit_or_send(update, f"📦 <b>YounLocker Orders ({status_filter})</b> — សរុប {total}៖", InlineKeyboardMarkup(rows))
+
+    async def show_admin_payments(update: Update, context: ContextTypes.DEFAULT_TYPE, status_filter: str = "ALL", page: int = 0) -> None:
+        pays = yldb.list_payments(status_filter=status_filter, limit=40)
+        per_page = 8
+        total = len(pays)
+        max_page = max(0, (total - 1) // per_page)
+        page = max(0, min(page, max_page))
+        chunk = pays[page * per_page : (page + 1) * per_page]
+        rows = []
+        for p in chunk:
+            st_icon = {"PAID": "✅", "PENDING": "⏳", "EXPIRED": "⌛", "REJECTED": "❌"}.get(p["status"], "ℹ️")
+            rows.append([
+                InlineKeyboardButton(
+                    f"{st_icon} #{p.get('order_code') or p['order_id']} • {p['amount']} {p['currency']} ({p['status']})",
+                    callback_data=f"yl_adm:pay:{p['md5']}",
+                )
+            ])
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"yl_adm:pays:{status_filter}:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"yl_adm:pays:{status_filter}:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")])
+        await _edit_or_send(update, f"💳 <b>YounLocker Payments ({status_filter})</b> — សរុប {total}៖", InlineKeyboardMarkup(rows))
+
+    async def show_admin_payment_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, md5: str) -> None:
+        p = yldb.get_payment_by_md5(md5)
+        if not p:
+            await _edit_or_send(update, "⚠️ រកមិនឃើញ Payment ទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:pays:ALL:0")]]))
+            return
+        txt = (
+            f"💳 <b>Payment Detail #{html.escape(str(p.get('order_code') or p['order_id']))}</b>\n\n"
+            f"👤 Customer: {html.escape(str(p.get('customer_name') or p['user_id']))} (ID: <code>{p['user_id']}</code>)\n"
+            f"🛠️ Service: <b>{html.escape(str(p.get('service_name') or '-'))}</b>\n"
+            f"💵 Amount: <b>{p['amount']} {p['currency']}</b>\n"
+            f"📊 Status: <b>{p['status']}</b>\n"
+            f"🔑 MD5: <code>{html.escape(md5)}</code>\n"
+            f"🧾 TX ID: <code>{html.escape(str(p.get('tx_id') or '-'))}</code>\n"
+            f"🔗 Matched By: <code>{html.escape(str(p.get('matched_by') or '-'))}</code>\n"
+            f"🕒 Created: <code>{p['created_at']}</code>\n"
+            f"⌛ Expires: <code>{p.get('expires_at') or '-'}</code>\n"
+            f"✅ Paid At: <code>{p.get('paid_at') or '-'}</code>"
+        )
+        rows = []
+        if p["status"] == "PENDING":
+            rows.append([
+                InlineKeyboardButton("✅ Manual Verify & Submit", callback_data=f"yl_adm:pay_ok:{md5}", style="success"),
+                InlineKeyboardButton("❌ Reject", callback_data=f"yl_adm:pay_no:{md5}", style="danger"),
+            ])
+        if p.get("order_id"):
+            rows.append([InlineKeyboardButton("📦 Open Order", callback_data=f"yl_adm:ord:{p['order_id']}", style="primary")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:pays:ALL:0", style="danger")])
+        await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
+
+    async def show_admin_unmatched(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        logs = yldb.list_macrodroid_logs(limit=20)
+        lines = ["❓ <b>MacroDroid Matching Logs (Recent 20)</b>\n"]
+        if not logs:
+            lines.append("<i>មិនទាន់មាន MacroDroid logs ទេ។</i>")
+        else:
+            for lg in logs:
+                lines.append(
+                    f"• <b>[{lg['status']}]</b> {lg.get('amount') or '-'} {lg.get('currency')} | "
+                    f"Ref: <code>{html.escape(lg.get('tx_ref') or '-')}</code>\n"
+                    f"  🕒 {lg['received_at']} — {html.escape((lg.get('raw_body') or '')[:80])}"
+                )
+        await _edit_or_send(
+            update,
+            "\n".join(lines),
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")]]),
+        )
 
     async def show_admin_order_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, oid: int) -> None:
         o = yldb.get_order(oid)
@@ -732,7 +1050,7 @@ def register_younlocker_handlers(
             rows.append([InlineKeyboardButton("🚀 Submit to YounLocker Now", callback_data=f"yl_adm:submit:{oid}", style="success")])
         if o.get("api_reference_id") and o["api_status"] in ("SUBMITTED", "IN_PROGRESS"):
             rows.append([InlineKeyboardButton("🔄 Check Status", callback_data=f"yl_adm:chk_one:{oid}", style="primary")])
-        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:orders:0", style="danger")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:orders:ALL:0", style="danger")])
         await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
 
     # ---------------- CALLBACK ROUTER ----------------
@@ -762,6 +1080,9 @@ def register_younlocker_handlers(
         elif data.startswith("yl:my_orders:"):
             await q.answer()
             await show_my_orders(update, context)
+        elif data.startswith("yl:my_payments:"):
+            await q.answer()
+            await show_my_payments(update, context)
         elif data.startswith("yl:ord:"):
             await q.answer()
             await show_customer_order_detail(update, context, int(data.split("yl:ord:", 1)[1]))
@@ -823,7 +1144,51 @@ def register_younlocker_handlers(
             await show_admin_services(update, context, int(pg), mode="manage")
         elif data.startswith("yl_adm:orders:"):
             await q.answer()
-            await show_admin_orders(update, context, int(data.rsplit(":", 1)[1]))
+            rest = data.split("yl_adm:orders:", 1)[1]
+            if ":" in rest:
+                sf, pg = rest.split(":", 1)
+                await show_admin_orders(update, context, sf, int(pg))
+            else:
+                await show_admin_orders(update, context, "ALL", int(rest))
+        elif data.startswith("yl_adm:pays:"):
+            await q.answer()
+            _, _, sf, pg = data.split(":", 3)
+            await show_admin_payments(update, context, sf, int(pg))
+        elif data.startswith("yl_adm:pay:"):
+            await q.answer()
+            await show_admin_payment_detail(update, context, data.split("yl_adm:pay:", 1)[1])
+        elif data.startswith("yl_adm:unmatched:"):
+            await q.answer()
+            await show_admin_unmatched(update, context)
+        elif data.startswith("yl_adm:pay_ok:"):
+            md5 = data.split("yl_adm:pay_ok:", 1)[1]
+            claimed, ord_row = yldb.claim_paid_order(md5, f"ADM:{uid}", matched_by=f"ADMIN:{uid}")
+            if not claimed or not ord_row:
+                await q.answer("⚠️ វិក្កយបត្រនេះត្រូវបានដោះស្រាយ ឬផុតកំណត់រួចហើយ!", show_alert=True)
+                return
+            await q.answer("✅ បានបញ្ជាក់ការទូទាត់! កំពុងបញ្ជូនទៅ YounLocker...", show_alert=False)
+            yldb.log_audit(uid, "YL_ADMIN_MANUAL_VERIFY", ord_row["order_code"], f"md5={md5}")
+            await _submit_younlocker_order(context.bot, ord_row, chat_to_notify=ord_row["user_id"])
+            await show_admin_payment_detail(update, context, md5)
+        elif data.startswith("yl_adm:pay_no:"):
+            md5 = data.split("yl_adm:pay_no:", 1)[1]
+            ok = yldb.reject_payment(md5, uid, "Rejected manually by Admin")
+            if not ok:
+                await q.answer("⚠️ មិនអាច Reject បានទេ (ប្រហែលជាដោះស្រាយរួចហើយ)!", show_alert=True)
+                return
+            p = yldb.get_payment_by_md5(md5)
+            yldb.log_audit(uid, "YL_ADMIN_MANUAL_REJECT", str((p or {}).get("order_code") or md5), f"md5={md5}")
+            if p and p.get("user_id"):
+                try:
+                    await context.bot.send_message(
+                        chat_id=int(p["user_id"]),
+                        text=f"❌ <b>ការទូទាត់សម្រាប់ Order #{html.escape(str(p.get('order_code') or md5))} ត្រូវបានបដិសេធដោយ Admin។</b>",
+                        parse_mode="HTML",
+                    )
+                except Exception:
+                    pass
+            await q.answer("❌ Rejected!")
+            await show_admin_payment_detail(update, context, md5)
         elif data.startswith("yl_adm:ord:"):
             await q.answer()
             await show_admin_order_detail(update, context, int(data.rsplit(":", 1)[1]))

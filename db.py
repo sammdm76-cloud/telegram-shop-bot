@@ -33,6 +33,10 @@ class _PgCursor:
     def __init__(self, cur: Any) -> None:
         self._cur = cur
 
+    @property
+    def rowcount(self) -> int:
+        return int(getattr(self._cur, "rowcount", 0) or 0)
+
     def fetchone(self) -> _PgRow | None:
         row = self._cur.fetchone()
         return _PgRow(row) if row is not None else None

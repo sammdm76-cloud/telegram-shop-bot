@@ -7723,20 +7723,37 @@ def _deliver_free_resource_sync(chat_id: int, r: dict) -> None:
 
 
 def _extract_amount_currency(raw_text: str) -> tuple[float | None, str]:
-    """Extract payment amount & currency (USD) from a Bakong notification string."""
+    """Extract payment amount & currency (USD or KHR) from a Bakong notification string."""
     txt = raw_text or ""
-    m = re.search(r"(?i)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(USD)\b", txt)
-    if not m:
-        m = re.search(r"\$\s*(\d+(?:,\d{3})*(?:\.\d+)?)", txt)
-    if not m:
-        return None, "USD"
-    try:
-        val = float(m.group(1).replace(",", ""))
-        if val <= 0:
-            return None, "USD"
-        return round(val, 2), "USD"
-    except ValueError:
-        return None, "USD"
+    m_usd = re.search(r"(?i)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(USD)\b", txt)
+    if not m_usd:
+        m_usd = re.search(r"\$\s*(\d+(?:,\d{3})*(?:\.\d+)?)", txt)
+    if m_usd:
+        try:
+            val = float(m_usd.group(1).replace(",", ""))
+            if val > 0:
+                return round(val, 2), "USD"
+        except ValueError:
+            pass
+
+    m_khr = re.search(r"(?i)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(KHR|៛)", txt)
+    if not m_khr:
+        m_khr = re.search(r"(?i)\bKHR\s*(\d+(?:,\d{3})*(?:\.\d+)?)", txt)
+    if m_khr:
+        try:
+            val = float(m_khr.group(1).replace(",", ""))
+            if val > 0:
+                return float(int(round(val))), "KHR"
+        except ValueError:
+            pass
+    return None, "USD"
+
+
+def _extract_tx_ref(raw_text: str) -> str:
+    """Extract transaction reference when explicitly present in notification text (never invent)."""
+    txt = raw_text or ""
+    m = re.search(r"(?i)(?:ref(?:erence)?|tx(?:n)?|tr(?:x)?|id)\s*[:#-]?\s*([A-Z0-9_-]{6,40})", txt)
+    return m.group(1).strip() if m else ""
 
 
 def _verify_pending_khqr_from_macrodroid(raw_msg: str) -> bool:
@@ -7821,14 +7838,37 @@ async def _update_khqr_alert_after_action(query, md5: str, status_line: str) -> 
 
 
 def _process_macrodroid_notification(raw_title: str, raw_body: str, app_name: str, ts: str) -> None:
-    """Verify via Bakong API first; if still PENDING, send Admin alert with Approve/Reject when uniquely matched."""
+    """Verify via Bakong API first; match YounLocker invoices or Deposit KHQR, else alert Admin."""
     raw_combined = f"{raw_title} {raw_body}"
+    amt, cur = _extract_amount_currency(raw_combined)
+    tx_ref = _extract_tx_ref(raw_combined)
+
+    try:
+        import younlocker_module
+        yl_res = younlocker_module.handle_macrodroid_payment_sync(
+            amt=amt,
+            cur=cur,
+            tx_ref=tx_ref,
+            raw_title=_sanitize_macrodroid_text(raw_title),
+            raw_body=_sanitize_macrodroid_text(raw_body),
+            ts=ts,
+            bot_token=BOT_TOKEN,
+            admin_ids=list(ADMIN_IDS),
+            check_bakong_paid_fn=_check_bakong_paid,
+            get_bakong_account_fn=_get_bakong_account,
+            is_bakong_paused_fn=_is_bakong_paused_today,
+            currency=CURRENCY,
+        )
+        if yl_res.get("matched"):
+            return
+    except Exception as exc:
+        logger.warning("YounLocker MacroDroid match error: %s", exc)
+
     if _verify_pending_khqr_from_macrodroid(raw_combined):
         return
 
     title = _sanitize_macrodroid_text(raw_title)
     body_txt = _sanitize_macrodroid_text(raw_body)
-    amt, cur = _extract_amount_currency(raw_combined)
     candidates = (
         db.get_recent_pending_khqr_by_amount(amt, cur, max_age_minutes=30, limit=5)
         if (amt is not None and hasattr(db, "get_recent_pending_khqr_by_amount"))
