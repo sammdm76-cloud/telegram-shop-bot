@@ -117,6 +117,7 @@ CAMSTORE_IMPORT_PRICE, CAMSTORE_SEARCH = range(63, 65)
 ADMIN_CREDIT_UID, ADMIN_CREDIT_AMT = range(65, 67)
 REFUND_ORDER_ID, REFUND_REASON, REFUND_PROOF = range(67, 70)
 RENT_DELIVER_INFO, RENT_DELIVER_DATES = range(70, 72)
+STOCK_BC_EDIT = 72
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -4035,6 +4036,105 @@ def _build_stock_bc_payload(kind: str, item_id: int) -> tuple[str, InlineKeyboar
     return text, markup, None
 
 
+async def _render_stock_bc_preview(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    kind: str,
+    item_id: int,
+) -> None:
+    preview_text, _, err = _build_stock_bc_payload(kind, item_id)
+    if err:
+        if update.callback_query:
+            await update.callback_query.answer("⚠️ " + err, show_alert=True)
+        else:
+            await update.message.reply_text("⚠️ " + err)
+        return
+    custom = context.user_data.get("stock_bc_custom_text")
+    is_custom = isinstance(custom, dict) and custom.get("kind") == kind and int(custom.get("item_id", 0)) == int(item_id) and custom.get("text")
+    shown_text = html.escape(str(custom["text"])) if is_custom else preview_text
+    user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
+    edit_row = [
+        InlineKeyboardButton("✏️ កែសារ (Edit Text)", callback_data=f"admin:stock_bc:edit:{kind}:{item_id}", style="primary")
+    ]
+    if is_custom:
+        edit_row.append(
+            InlineKeyboardButton("🔄 សារដើម", callback_data=f"admin:stock_bc:reset:{kind}:{item_id}")
+        )
+    confirm_kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    f"✅ បញ្ជាក់ផ្ញើ Broadcast ({len(user_ids)} នាក់)",
+                    callback_data=f"admin:stock_bc:send:{kind}:{item_id}",
+                    style="success",
+                )
+            ],
+            edit_row,
+            [
+                InlineKeyboardButton("🔄 រើសផលិតផលផ្សេង", callback_data="admin:stock_bc:menu:0", style="primary"),
+                InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger"),
+            ],
+        ]
+    )
+    body = (
+        f"👀 <b>ពិនិត្យសារមុនផ្ញើ Broadcast (Preview)</b>\n"
+        f"👥 អតិថិជនគោលដៅ៖ <b>{len(user_ids)}</b> នាក់\n"
+        f"🔘 ប៊ូតុងភ្ជាប់៖ <b>🛍️ មើល / ទិញក្នុង Mini App</b>\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"{shown_text}"
+    )
+    if update.callback_query:
+        await send_or_edit(update, body, reply_markup=confirm_kb)
+    elif update.message:
+        await update.message.reply_text(body, reply_markup=confirm_kb, parse_mode="HTML")
+
+
+async def admin_stock_bc_edit_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    q = update.callback_query
+    parts = (q.data or "").split(":")
+    if len(parts) < 5:
+        await q.answer("⚠️ Invalid request", show_alert=True)
+        return ConversationHandler.END
+    kind, item_id = parts[3], int(parts[4])
+    context.user_data["stock_bc_editing"] = {"kind": kind, "item_id": item_id}
+    await q.answer()
+    await send_or_edit(
+        update,
+        "✏️ <b>សូមវាយបញ្ចូលសារ Broadcast ថ្មីរបស់អ្នក៖</b>\n\n"
+        "<i>(ប៊ូតុង 🛍️ មើល / ទិញក្នុង Mini App នឹងត្រូវភ្ជាប់នៅខាងក្រោមដោយស្វ័យប្រវត្តិ)</i>",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔙 បោះបង់", callback_data=f"admin:stock_bc:pick:{kind}:{item_id}", style="danger")]]
+        ),
+    )
+    return STOCK_BC_EDIT
+
+
+async def admin_stock_bc_edit_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    context.user_data.pop("stock_bc_editing", None)
+    await _handle_stock_broadcast_cb(update, context, update.callback_query.data or "")
+    return ConversationHandler.END
+
+
+async def admin_stock_bc_edit_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    meta = context.user_data.pop("stock_bc_editing", None) or {}
+    kind = str(meta.get("kind") or "")
+    item_id = int(meta.get("item_id") or 0)
+    txt = (update.message.text or "").strip()
+    if not txt:
+        await update.message.reply_text("⚠️ សូមវាយបញ្ចូលសារដែលមិនទទេ៖")
+        context.user_data["stock_bc_editing"] = {"kind": kind, "item_id": item_id}
+        return STOCK_BC_EDIT
+    context.user_data["stock_bc_custom_text"] = {"kind": kind, "item_id": item_id, "text": txt}
+    await _render_stock_bc_preview(update, context, kind, item_id)
+    return ConversationHandler.END
+
+
 async def _handle_stock_broadcast_cb(
     update: Update, context: ContextTypes.DEFAULT_TYPE, data: str
 ) -> None:
@@ -4107,36 +4207,16 @@ async def _handle_stock_broadcast_cb(
 
     if action == "pick" and len(parts) >= 5:
         kind, item_id = parts[3], int(parts[4])
-        preview_text, _, err = _build_stock_bc_payload(kind, item_id)
-        if err:
-            await update.callback_query.answer("⚠️ " + err, show_alert=True)
-            return
+        context.user_data.pop("stock_bc_custom_text", None)
         await update.callback_query.answer()
-        user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
-        confirm_kb = InlineKeyboardMarkup(
-            [
-                [
-                    InlineKeyboardButton(
-                        f"✅ បញ្ជាក់ផ្ញើ Broadcast ({len(user_ids)} នាក់)",
-                        callback_data=f"admin:stock_bc:send:{kind}:{item_id}",
-                        style="success",
-                    )
-                ],
-                [
-                    InlineKeyboardButton("🔄 រើសផលិតផលផ្សេង", callback_data="admin:stock_bc:menu:0", style="primary"),
-                    InlineKeyboardButton("❌ បោះបង់", callback_data="admin:menu", style="danger"),
-                ],
-            ]
-        )
-        await send_or_edit(
-            update,
-            f"👀 <b>ពិនិត្យសារមុនផ្ញើ Broadcast (Preview)</b>\n"
-            f"👥 អតិថិជនគោលដៅ៖ <b>{len(user_ids)}</b> នាក់\n"
-            f"🔘 ប៊ូតុងភ្ជាប់៖ <b>🛍️ មើល / ទិញក្នុង Mini App</b>\n"
-            f"━━━━━━━━━━━━━━━━━━\n"
-            f"{preview_text}",
-            reply_markup=confirm_kb,
-        )
+        await _render_stock_bc_preview(update, context, kind, item_id)
+        return
+
+    if action == "reset" and len(parts) >= 5:
+        kind, item_id = parts[3], int(parts[4])
+        context.user_data.pop("stock_bc_custom_text", None)
+        await update.callback_query.answer("🔄 បានត្រឡប់ទៅសារដើម!")
+        await _render_stock_bc_preview(update, context, kind, item_id)
         return
 
     if action == "send" and len(parts) >= 5:
@@ -4145,6 +4225,9 @@ async def _handle_stock_broadcast_cb(
         if err or not msg_markup:
             await update.callback_query.answer("⚠️ " + (err or "Error"), show_alert=True)
             return
+        custom = context.user_data.pop("stock_bc_custom_text", None)
+        if isinstance(custom, dict) and custom.get("kind") == kind and int(custom.get("item_id", 0)) == int(item_id) and custom.get("text"):
+            msg_text = html.escape(str(custom["text"]))
         await update.callback_query.answer()
         user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
         await send_or_edit(
@@ -9105,6 +9188,15 @@ def main() -> None:
         fallbacks=common_fallbacks,
         allow_reentry=True,
     )
+    stock_bc_edit_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_stock_bc_edit_start, pattern="^admin:stock_bc:edit:")],
+        states={
+            STOCK_BC_EDIT: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_stock_bc_edit_save)],
+        },
+        fallbacks=[CallbackQueryHandler(admin_stock_bc_edit_cancel, pattern="^admin:stock_bc:pick:")] + common_fallbacks,
+        allow_reentry=True,
+    )
+    app.add_handler(stock_bc_edit_conv)
     import buy_rent_module
     buy_rent_module.register_buy_rent_handlers(app, is_admin, list(ADMIN_IDS), CURRENCY)
     import all_in_one_module
