@@ -187,33 +187,41 @@ def _normalize_service(svc: dict[str, Any], group_name: str) -> dict[str, Any]:
     }
 
 
+def _extract_ref_or_err(node: Any) -> tuple[str, str, str]:
+    """Recursively find (reference_id, message, error_message) in GSM Theme JSON."""
+    if isinstance(node, dict):
+        if node.get("ERROR"):
+            errs = node["ERROR"]
+            emsg = errs[0].get("MESSAGE") if isinstance(errs, list) and errs and isinstance(errs[0], dict) else str(errs)
+            return "", "", str(emsg)
+        for k in ("REFERENCEID", "referenceid", "ReferenceID", "ORDERID", "orderid"):
+            if node.get(k):
+                return str(node[k]).strip(), str(node.get("MESSAGE") or node.get("message") or "").strip(), ""
+        for v in node.values():
+            r, m, e = _extract_ref_or_err(v)
+            if r or e:
+                return r, m, e
+    elif isinstance(node, list):
+        for item in node:
+            r, m, e = _extract_ref_or_err(item)
+            if r or e:
+                return r, m, e
+    return "", "", ""
+
+
 def place_bulk_order(orders: list[dict[str, Any]]) -> dict[str, Any]:
     """Submit orders via placebulkorder. NEVER auto-retries to avoid duplicate orders."""
     res = _call_api("placebulkorder", parameters=orders, timeout=25, allow_read_retry=False)
     if not res.get("ok"):
         return res
     raw = res["data"]
-    # GSM Theme returns dict keyed by index or SUCCESS list
-    ref_id = ""
-    msg = ""
-    if isinstance(raw, dict):
-        succ = raw.get("SUCCESS")
-        if isinstance(succ, list) and succ and isinstance(succ[0], dict):
-            ref_id = str(succ[0].get("REFERENCEID") or succ[0].get("referenceid") or "").strip()
-            msg = str(succ[0].get("MESSAGE") or "").strip()
-        else:
-            for val in raw.values():
-                if isinstance(val, dict):
-                    if val.get("ERROR"):
-                        errs = val["ERROR"]
-                        emsg = errs[0].get("MESSAGE") if isinstance(errs, list) and errs and isinstance(errs[0], dict) else str(errs)
-                        return {"ok": False, "uncertain": False, "error": str(emsg), "raw": raw}
-                    s2 = val.get("SUCCESS")
-                    if isinstance(s2, list) and s2 and isinstance(s2[0], dict):
-                        ref_id = str(s2[0].get("REFERENCEID") or s2[0].get("referenceid") or "").strip()
-                        msg = str(s2[0].get("MESSAGE") or "").strip()
-                        break
-    return {"ok": bool(ref_id), "uncertain": not bool(ref_id), "reference_id": ref_id, "message": msg, "raw": raw}
+    ref_id, msg, err_msg = _extract_ref_or_err(raw)
+    if err_msg:
+        return {"ok": False, "uncertain": False, "error": err_msg, "raw": raw}
+    if not ref_id:
+        snippet = json.dumps(raw, ensure_ascii=False)[:320] if raw is not None else "empty"
+        return {"ok": False, "uncertain": True, "reference_id": "", "message": msg, "error": f"No REFERENCEID in response: {snippet}", "raw": raw}
+    return {"ok": True, "uncertain": False, "reference_id": ref_id, "message": msg, "raw": raw}
 
 
 def get_imei_order_bulk(reference_ids: list[str]) -> dict[str, Any]:
