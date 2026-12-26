@@ -12,7 +12,7 @@ import os
 import re
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 from dotenv import load_dotenv
 from telegram import (
@@ -8638,7 +8638,7 @@ def start_health_server() -> None:
         def log_message(self, format, *args):
             return
 
-    server = HTTPServer(("0.0.0.0", port), _HealthHandler)
+    server = ThreadingHTTPServer(("0.0.0.0", port), _HealthHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     logger.info("Healthcheck & Reseller API HTTP server listening on port %s", port)
 
