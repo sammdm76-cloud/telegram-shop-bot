@@ -60,20 +60,32 @@ def _call_api(
     body = urllib.parse.urlencode(form).encode("utf-8")
     attempts = 2 if allow_read_retry else 1
     last_err = ""
+    target_url = endpoint
     for attempt in range(attempts):
         try:
-            req = urllib.request.Request(
-                endpoint,
-                data=body,
-                headers={
-                    "Content-Type": "application/x-www-form-urlencoded",
-                    "Accept": "application/json",
-                    "User-Agent": "HomeUnlockStore/1.0",
-                },
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
+            for _hop in range(3):
+                req = urllib.request.Request(
+                    target_url,
+                    data=body,
+                    headers={
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "Accept": "application/json",
+                        "User-Agent": "HomeUnlockStore/1.0",
+                    },
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        raw = resp.read().decode("utf-8", errors="replace")
+                    break
+                except urllib.error.HTTPError as hexc:
+                    loc = hexc.headers.get("Location", "") if hexc.headers else ""
+                    if hexc.code in (301, 302, 307, 308) and loc:
+                        target_url = urllib.parse.urljoin(target_url, loc)
+                        continue
+                    raise
+            else:
+                return {"ok": False, "uncertain": not allow_read_retry, "error": f"Too many redirects ({target_url})"}
             data = json.loads(raw)
             if isinstance(data, dict) and data.get("ERROR"):
                 errs = data["ERROR"]
@@ -81,12 +93,13 @@ def _call_api(
                 return {"ok": False, "uncertain": False, "error": str(msg), "raw": data}
             return {"ok": True, "data": data}
         except urllib.error.HTTPError as exc:
-            last_err = f"HTTP {exc.code}"
+            loc = exc.headers.get("Location", "") if exc.headers else ""
+            last_err = f"HTTP {exc.code}" + (f" -> {loc}" if loc else "")
             if attempt + 1 < attempts and exc.code >= 500:
                 continue
             return {"ok": False, "uncertain": not allow_read_retry, "error": last_err}
         except json.JSONDecodeError:
-            return {"ok": False, "uncertain": not allow_read_retry, "error": "Invalid JSON response from YounLocker API"}
+            return {"ok": False, "uncertain": not allow_read_retry, "error": f"Invalid JSON response from {target_url}"}
         except Exception as exc:
             last_err = f"{type(exc).__name__}"
             logger.warning("YounLocker API %s failed (%s)", action, last_err)
