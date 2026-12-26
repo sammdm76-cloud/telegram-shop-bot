@@ -841,8 +841,9 @@ def register_younlocker_handlers(
                     f"👤 ID: <code>{o['user_id']}</code> • Ref: <code>{html.escape(rid)}</code>\n"
                     f"Reason: <code>{html.escape(code_txt or 'Rejected by provider')}</code>",
                 )
-            elif mapped == "IN_PROGRESS" and o["api_status"] != "IN_PROGRESS":
-                yldb.update_order_api_result(o["id"], "IN_PROGRESS", response_code=raw_code, result_text=code_txt)
+            elif mapped == "IN_PROGRESS":
+                if o["api_status"] != "IN_PROGRESS" or o.get("api_response_code") != raw_code or (code_txt and o.get("api_result_text") != code_txt):
+                    yldb.update_order_api_result(o["id"], "IN_PROGRESS", response_code=raw_code, result_text=code_txt)
         return len(pending), completed_cnt, rejected_cnt
 
     # ---------------- ADMIN MANAGEMENT PANEL ----------------
@@ -1253,9 +1254,17 @@ def register_younlocker_handlers(
         elif data.startswith("yl_adm:chk_one:"):
             oid = int(data.rsplit(":", 1)[1])
             o = yldb.get_order(oid)
+            dbg_msg = "🔄 Checked!"
             if o and o.get("api_reference_id"):
+                raw_res = await asyncio.to_thread(ylapi.get_imei_order_bulk, [o["api_reference_id"]])
                 await _sync_pending_orders(context.bot, [o["api_reference_id"]])
-            await q.answer("🔄 Checked!")
+                if not raw_res.get("ok"):
+                    dbg_msg = f"⚠️ API Err: {str(raw_res.get('error'))[:140]}"
+                else:
+                    o_after = yldb.get_order(oid)
+                    if o_after and o_after["api_status"] != "COMPLETED":
+                        dbg_msg = f"ℹ️ Status={o_after['api_status']} | Raw: {json.dumps(raw_res.get('raw'), ensure_ascii=False)[:140]}"
+            await q.answer(dbg_msg, show_alert=True)
             await show_admin_order_detail(update, context, oid)
         elif data.startswith("yl_adm:retry_del:"):
             oid = int(data.rsplit(":", 1)[1])
