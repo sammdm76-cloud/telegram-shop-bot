@@ -21,10 +21,16 @@ def _get_config() -> tuple[str, str, str]:
     base = os.getenv("YOUNLOCKER_API_URL", "").strip().rstrip("/")
     user = os.getenv("YOUNLOCKER_API_USERNAME", "").strip()
     key = os.getenv("YOUNLOCKER_API_KEY", "").strip()
-    if base and not base.lower().endswith("/public/api/index.php"):
-        endpoint = f"{base}/public/api/index.php"
+    if base:
+        if not base.startswith(("http://", "https://")):
+            base = "https://" + base
+        if base.lower().endswith("/public/api/index.php"):
+            endpoint = base
+        else:
+            p = urllib.parse.urlparse(base)
+            endpoint = f"{p.scheme}://{p.netloc}/public/api/index.php"
     else:
-        endpoint = base
+        endpoint = ""
     return endpoint, user, key
 
 
