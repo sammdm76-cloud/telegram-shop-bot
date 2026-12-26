@@ -1295,3 +1295,13 @@ def register_younlocker_handlers(
         )
     )
     app.add_handler(CallbackQueryHandler(yl_callback_router, pattern="^(yl:|yl_adm:)"))
+
+    async def _yl_auto_poll_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+        try:
+            if yldb.list_pending_api_orders():
+                await _sync_pending_orders(context.bot)
+        except Exception as exc:
+            logger.warning("YounLocker auto-poll error: %s", exc)
+
+    if getattr(app, "job_queue", None) is not None:
+        app.job_queue.run_repeating(_yl_auto_poll_job, interval=60, first=20, name="yl_auto_poll")

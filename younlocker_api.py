@@ -226,9 +226,10 @@ def place_bulk_order(orders: list[dict[str, Any]]) -> dict[str, Any]:
 
 def get_imei_order_bulk(reference_ids: list[str]) -> dict[str, Any]:
     """Check order status via getimeiorderbulk for a list of reference IDs."""
-    payload = [{"ID": str(rid)} for rid in reference_ids if str(rid).strip()]
-    if not payload:
+    clean_ids = [str(rid).strip() for rid in reference_ids if str(rid).strip()]
+    if not clean_ids:
         return {"ok": True, "statuses": {}}
+    payload = [{"ID": rid} for rid in clean_ids]
     res = _call_api("getimeiorderbulk", parameters=payload, timeout=20, allow_read_retry=True)
     if not res.get("ok"):
         return res
@@ -237,14 +238,24 @@ def get_imei_order_bulk(reference_ids: list[str]) -> dict[str, Any]:
     if isinstance(raw, dict):
         succ = raw.get("SUCCESS")
         if isinstance(succ, list):
-            for item in succ:
-                if isinstance(item, dict) and item.get("ID"):
-                    statuses[str(item["ID"])] = item
+            for idx, item in enumerate(succ):
+                if isinstance(item, dict):
+                    rid = str(item.get("ID") or item.get("REFERENCEID") or item.get("referenceid") or (clean_ids[idx] if idx < len(clean_ids) else "")).strip()
+                    if rid:
+                        statuses[rid] = item
         for k, val in raw.items():
             if isinstance(val, dict) and val.get("SUCCESS"):
                 slist = val["SUCCESS"]
                 if isinstance(slist, list) and slist and isinstance(slist[0], dict):
                     item = slist[0]
-                    rid = str(item.get("ID") or k)
-                    statuses[rid] = item
+                    fallback_id = clean_ids[int(k)] if (str(k).isdigit() and int(k) < len(clean_ids)) else str(k)
+                    rid = str(item.get("ID") or item.get("REFERENCEID") or item.get("referenceid") or fallback_id).strip()
+                    if rid:
+                        statuses[rid] = item
+    if not statuses and len(clean_ids) == 1:
+        res_single = _call_api("getimeiorder", parameters={"ID": clean_ids[0]}, timeout=15, allow_read_retry=True)
+        if res_single.get("ok") and isinstance(res_single.get("data"), dict):
+            s_succ = res_single["data"].get("SUCCESS")
+            if isinstance(s_succ, list) and s_succ and isinstance(s_succ[0], dict):
+                statuses[clean_ids[0]] = s_succ[0]
     return {"ok": True, "statuses": statuses, "raw": raw}
