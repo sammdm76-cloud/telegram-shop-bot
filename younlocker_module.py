@@ -47,6 +47,18 @@ YL_STATUS_MAP = {
     "4": "COMPLETED",
 }
 
+
+def _map_yl_status(raw_status: str) -> str:
+    s = str(raw_status or "").strip()
+    if s in YL_STATUS_MAP:
+        return YL_STATUS_MAP[s]
+    low = s.lower()
+    if any(k in low for k in ("complet", "success", "replied", "done", "deliver", "avail")):
+        return "COMPLETED"
+    if any(k in low for k in ("reject", "cancel", "fail", "refund", "error")):
+        return "REJECTED"
+    return "IN_PROGRESS"
+
 YL_STATUS_BADGES = {
     "AWAITING_PAYMENT": "💳 Awaiting Payment",
     "SUBMITTING": "⏳ Submitting",
@@ -790,9 +802,10 @@ def register_younlocker_handlers(
             st_obj = statuses.get(rid)
             if not isinstance(st_obj, dict):
                 continue
-            raw_code = str(st_obj.get("STATUS") or "").strip()
-            code_txt = str(st_obj.get("CODE") or "").strip()
-            mapped = YL_STATUS_MAP.get(raw_code, "IN_PROGRESS")
+            raw_code = str(st_obj.get("STATUS") or st_obj.get("status") or "").strip()
+            code_txt = str(st_obj.get("CODE") or st_obj.get("code") or st_obj.get("REPLY") or st_obj.get("reply") or "").strip()
+            mapped = _map_yl_status(raw_code)
+            logger.info("YounLocker poll #%s ref=%s raw_status=%r mapped=%s code_len=%d", o["order_code"], rid, raw_code, mapped, len(code_txt))
             if mapped == "COMPLETED" and o["api_status"] != "COMPLETED":
                 yldb.update_order_api_result(o["id"], "COMPLETED", response_code=raw_code, result_text=code_txt)
                 completed_cnt += 1
@@ -1073,7 +1086,7 @@ def register_younlocker_handlers(
             f"👤 Customer: {html.escape(str(o.get('customer_name') or o['user_id']))} (ID: <code>{o['user_id']}</code>)\n"
             f"🛠️ Service: <b>{html.escape(o['service_name'])}</b>\n"
             f"💵 Paid: <b>{_fmt(o['amount_paid'], currency)}</b> ({o['payment_status']})\n"
-            f"📊 API Status: <b>{badge}</b>\n"
+            f"📊 API Status: <b>{badge}</b>" + (f" (<code>{html.escape(o['api_response_code'])}</code>)" if o.get("api_response_code") else "") + "\n"
             f"📬 Delivery: <b>{html.escape(str(o.get('delivery_status') or 'PENDING'))}</b>\n"
             f"🔖 Ref ID: <code>{html.escape(o.get('api_reference_id') or '-')}</code>\n"
             f"📝 Custom Fields: <code>{html.escape(o.get('custom_fields_json') or '{}')}</code>\n"
