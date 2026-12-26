@@ -68,6 +68,18 @@ ET_VAL = 220
 MD_LINK, MD_FILE, MD_INSTR, MD_ACT = range(221, 225)
 SO_QUERY = 225
 ST_QUERY = 226
+CB_USERNAME, CB_GMAIL, CB_PHONE, CB_CONFIRM = range(227, 231)
+
+
+def _cust_info_html(o: dict) -> str:
+    u = (o.get("cust_username") or "").strip() or "Not Provided"
+    g = (o.get("cust_gmail") or "").strip() or "Not Provided"
+    p = (o.get("cust_phone") or "").strip() or "Not Provided"
+    return (
+        f"👤 Username: <code>{html.escape(u)}</code>\n"
+        f"📧 Gmail: <code>{html.escape(g)}</code>\n"
+        f"📞 Phone: <code>{html.escape(p)}</code>"
+    )
 
 
 def _fmt(amount: float, currency: str = "$") -> str:
@@ -110,27 +122,34 @@ async def _deliver_order_to_customer(
     """Send tool link/file/instructions to customer. Marks COMPLETED or DELIVERY_FAILED without re-charging."""
     oid = int(order["id"])
     uid = int(order["user_id"])
-    lines = [
-        f"🎉 <b>Order #{html.escape(order['order_code'])} — COMPLETED</b>\n",
-        f"🛠️ Tool: <b>{html.escape(order['tool_name'])}</b> ({order['order_type']})",
-    ]
-    if order.get("rental_duration"):
-        lines.append(f"⏱️ Duration: <b>{html.escape(DUR_LABELS.get(order['rental_duration'], order['rental_duration']))}</b>")
+    otype = "TOOL_RENT" if str(order.get("order_type", "")).upper() == "RENT" else "TOOL_BUY"
+    dmode = str(order.get("delivery_mode") or "MANUAL").upper()
+    info_parts = []
     if rental_activation_info:
-        lines.append(f"📅 Activation Info:\n<code>{html.escape(rental_activation_info)}</code>")
+        info_parts.append(f"Activation: {rental_activation_info}")
     if access_link:
-        lines.append(f"🔗 Access / Download Link:\n{html.escape(access_link)}")
+        info_parts.append(f"Link: {access_link}")
     if login_instructions:
-        lines.append(f"📋 Login Instructions:\n<code>{html.escape(login_instructions)}</code>")
-    msg_txt = "\n\n".join(lines)
+        info_parts.append(f"Instructions:\n{login_instructions}")
+    msg_txt = order_notifier.build_customer_order_message(
+        order_id=order["order_code"],
+        item_name=order["tool_name"],
+        amount=float(order.get("amount_paid") or 0),
+        order_type=otype,
+        delivery_mode=dmode,
+        status="COMPLETED",
+        duration=order.get("rental_duration") or "",
+        delivery_info="\n\n".join(info_parts),
+    )
 
     try:
-        if file_id:
-            await bot.send_document(chat_id=uid, document=file_id, caption=msg_txt[:1000], parse_mode="HTML")
-            if len(msg_txt) > 1000:
+        if order_notifier._claim_notif_key(otype, order["order_code"], "COMPLETED"):
+            if file_id:
+                await bot.send_document(chat_id=uid, document=file_id, caption=msg_txt[:1000], parse_mode="HTML")
+                if len(msg_txt) > 1000:
+                    await bot.send_message(chat_id=uid, text=msg_txt, parse_mode="HTML", disable_web_page_preview=True)
+            else:
                 await bot.send_message(chat_id=uid, text=msg_txt, parse_mode="HTML", disable_web_page_preview=True)
-        else:
-            await bot.send_message(chat_id=uid, text=msg_txt, parse_mode="HTML", disable_web_page_preview=True)
         brdb.save_order_delivery(
             oid,
             access_link=access_link,
@@ -245,11 +264,12 @@ def register_buy_rent_handlers(
             f"💵 Buy Price: <b>{_fmt(t['buy_price'], currency)}</b>\n"
             f"🚚 Delivery: <b>{mode_lbl}</b>\n"
             f"💰 Credit របស់អ្នក: <b>{_fmt(bal, currency)}</b>\n\n"
-            + (f"📝 {html.escape(t['description'])}" if t.get("description") else "")
+            + (f"📝 {html.escape(t['description'])}\n\n" if t.get("description") else "")
+            + "💡 <i>ចំណាំ៖ សម្រាប់ Tool ដែលតម្រូវឱ្យមាន Username ឬ Gmail ដើម្បីបើកដំណើរការ ភ្ញៀវគួរបំពេញព័ត៌មានចាំបាច់នោះ មុនពេល Admin បញ្ជាក់ការកម្មង់។</i>"
         )
         kb = InlineKeyboardMarkup(
             [
-                [InlineKeyboardButton(f"✅ Confirm Purchase ({_fmt(t['buy_price'], currency)})", callback_data=f"br:buy_confirm:{tid}", style="success")],
+                [InlineKeyboardButton(f"✅ Confirm Purchase ({_fmt(t['buy_price'], currency)})", callback_data=f"br:buy_start:{tid}", style="success")],
                 [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_list:0", style="danger")],
             ]
         )
@@ -263,7 +283,14 @@ def register_buy_rent_handlers(
         else:
             await _edit_or_send(update, txt, kb)
 
-    async def execute_buy(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
+    async def execute_buy(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+        tid: int,
+        cust_username: str = "",
+        cust_gmail: str = "",
+        cust_phone: str = "",
+    ) -> None:
         q = update.callback_query
         user = update.effective_user
         lock_key = (user.id, f"buy:{tid}")
@@ -299,8 +326,12 @@ def register_buy_rent_handlers(
                 delivery_mode=mode,
                 payment_tx_ref=tx_ref,
                 initial_status="PENDING",
+                cust_username=cust_username,
+                cust_gmail=cust_gmail,
+                cust_phone=cust_phone,
             )
             await q.answer("✅ បង់ប្រាក់ជោគជ័យ!", show_alert=False)
+            info_block = _cust_info_html(order)
 
             if mode == "INSTANT":
                 ok, err = await _deliver_order_to_customer(
@@ -318,12 +349,13 @@ def register_buy_rent_handlers(
                         f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
                         f"💵 ចំនួនប្រាក់: <b>{_fmt(price, currency)}</b>\n"
                         f"📌 ស្ថានភាព: <b>✅ COMPLETED</b>\n\n"
+                        f"{info_block}\n\n"
                         "🎁 Link/File ត្រូវបានផ្ញើជូនអ្នករួចរាល់!",
                         InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
                     )
                     await _notify_admins(
                         context.bot,
-                        f"🛒 <b>New Instant Buy #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n🛠️ {html.escape(t['name'])}\n💵 {_fmt(price, currency)} • ✅ COMPLETED",
+                        f"🛒 <b>New Instant Buy #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n🛠️ {html.escape(t['name'])}\n💵 {_fmt(price, currency)} • ✅ COMPLETED\n\n{info_block}",
                     )
                 else:
                     await _edit_or_send(
@@ -333,31 +365,182 @@ def register_buy_rent_handlers(
                     )
                     await _notify_admins(
                         context.bot,
-                        f"⚠️ <b>DELIVERY_FAILED #{order['order_code']}</b>\n🛠️ {html.escape(t['name'])}\nError: <code>{html.escape(err)}</code>",
+                        f"⚠️ <b>DELIVERY_FAILED #{order['order_code']}</b>\n🛠️ {html.escape(t['name'])}\n{info_block}\nError: <code>{html.escape(err)}</code>",
                         InlineKeyboardMarkup([[InlineKeyboardButton("🔁 Retry Delivery", callback_data=f"br_adm:retry:{order['id']}", style="success")]]),
                     )
             else:
-                await _edit_or_send(
-                    update,
-                    f"✅ <b>ទិញជោគជ័យ! Order #{order['order_code']}</b>\n\n"
-                    f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
-                    f"💵 ចំនួនប្រាក់: <b>{_fmt(price, currency)}</b>\n"
-                    f"📌 ស្ថានភាព: <b>⏳ PENDING</b>\n\n"
-                    "⏳ កំពុងរង់ចាំ Admin រៀបចំប្រគល់ Tool ជូនអ្នក។",
-                    InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
-                )
+                if order_notifier._claim_notif_key("TOOL_BUY", order["order_code"], "PENDING"):
+                    pend_txt = order_notifier.build_customer_order_message(
+                        order["order_code"], t["name"], price, "TOOL_BUY", "MANUAL", "PENDING", currency=currency
+                    )
+                    await _edit_or_send(
+                        update,
+                        pend_txt + f"\n\n{info_block}",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
                 await _notify_admins(
                     context.bot,
                     f"🛒 <b>New Manual Buy Order #{order['order_code']}</b>\n"
                     f"👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n"
-                    f"🛠️ {html.escape(t['name'])}\n💵 {_fmt(price, currency)} • ⏳ PENDING",
+                    f"🛠️ {html.escape(t['name'])}\n💵 {_fmt(price, currency)} • ⏳ PENDING\n\n{info_block}",
                     InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{order['id']}", style="primary")]]),
-                )
-                await order_notifier.notify_customer_order_async(
-                    context.bot, user.id, order["order_code"], t["name"], price, "TOOL_BUY", "MANUAL", "PENDING", currency=currency
                 )
         finally:
             _IN_FLIGHT.discard(lock_key)
+
+    # ---------------- OPTIONAL CUSTOMER INFO BUY FLOW ----------------
+    async def cb_buy_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        tid = int(q.data.rsplit(":", 1)[1])
+        t = brdb.get_tool(tid)
+        if not t or not t["buy_enabled"] or not t["is_available"]:
+            await q.answer("⚠️ Tool នេះមិនអាចទិញបានទេ!", show_alert=True)
+            return ConversationHandler.END
+        await q.answer()
+        context.user_data["br_buy_info"] = {"tid": tid, "username": "", "gmail": "", "phone": ""}
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("⏭️ Skip", callback_data="br:buy_skip:username", style="primary"),
+                    InlineKeyboardButton("✅ Continue & Pay Now", callback_data="br:buy_skip:all", style="success"),
+                ],
+                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_cancel", style="danger")],
+            ]
+        )
+        await _edit_or_send(
+            update,
+            f"👤 <b>ព័ត៌មានអតិថិជន (Optional — 1/3)</b>\n"
+            f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n\n"
+            "សូមវាយបញ្ចូល <b>Username</b> (ប្រសិនបើ Tool ត្រូវការបើកដំណើរការ)\n"
+            "ឬចុច <b>Skip</b> ដើម្បីរំលង៖",
+            kb,
+        )
+        return CB_USERNAME
+
+    async def cb_buy_username_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        info = context.user_data.setdefault("br_buy_info", {})
+        info["username"] = (update.message.text or "").strip()[:120]
+        return await _cb_ask_gmail(update, context)
+
+    async def _cb_ask_gmail(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("⏭️ Skip", callback_data="br:buy_skip:gmail", style="primary"),
+                    InlineKeyboardButton("✅ Continue", callback_data="br:buy_skip:all", style="success"),
+                ],
+                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_cancel", style="danger")],
+            ]
+        )
+        msg = (
+            "📧 <b>ព័ត៌មានអតិថិជន (Optional — 2/3)</b>\n\n"
+            "សូមវាយបញ្ចូល <b>Gmail</b> ឬចុច <b>Skip</b> ដើម្បីរំលង៖"
+        )
+        if update.callback_query:
+            await _edit_or_send(update, msg, kb)
+        else:
+            await update.message.reply_text(msg, reply_markup=kb, parse_mode="HTML")
+        return CB_GMAIL
+
+    async def cb_buy_gmail_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        info = context.user_data.setdefault("br_buy_info", {})
+        info["gmail"] = (update.message.text or "").strip()[:160]
+        return await _cb_ask_phone(update, context)
+
+    async def _cb_ask_phone(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("⏭️ Skip", callback_data="br:buy_skip:phone", style="primary"),
+                    InlineKeyboardButton("✅ Continue", callback_data="br:buy_skip:all", style="success"),
+                ],
+                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_cancel", style="danger")],
+            ]
+        )
+        msg = (
+            "📞 <b>ព័ត៌មានអតិថិជន (Optional — 3/3)</b>\n\n"
+            "សូមវាយបញ្ចូល <b>Phone Number</b> ឬចុច <b>Skip</b> ដើម្បីរំលង៖"
+        )
+        if update.callback_query:
+            await _edit_or_send(update, msg, kb)
+        else:
+            await update.message.reply_text(msg, reply_markup=kb, parse_mode="HTML")
+        return CB_PHONE
+
+    async def cb_buy_phone_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        info = context.user_data.setdefault("br_buy_info", {})
+        info["phone"] = (update.message.text or "").strip()[:60]
+        return await _cb_show_confirm(update, context)
+
+    async def _cb_show_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        info = context.user_data.get("br_buy_info") or {}
+        tid = int(info.get("tid") or 0)
+        t = brdb.get_tool(tid)
+        if not t:
+            return ConversationHandler.END
+        price = round(float(t["buy_price"]), 2)
+        u_txt = html.escape(info.get("username") or "Not Provided")
+        g_txt = html.escape(info.get("gmail") or "Not Provided")
+        p_txt = html.escape(info.get("phone") or "Not Provided")
+        msg = (
+            f"🛒 <b>បញ្ជាក់ការទិញ {html.escape(t['name'])}</b>\n"
+            f"💵 តម្លៃ: <b>{_fmt(price, currency)}</b>\n\n"
+            f"👤 Username: <code>{u_txt}</code>\n"
+            f"📧 Gmail: <code>{g_txt}</code>\n"
+            f"📞 Phone: <code>{p_txt}</code>\n\n"
+            "👇 ចុច <b>Continue</b> ដើម្បីបង់ប្រាក់ ឬ <b>Skip</b> ដើម្បីរំលងព័ត៌មាន៖"
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton(f"✅ Continue & Pay ({_fmt(price, currency)})", callback_data="br:buy_pay:use", style="success")],
+                [InlineKeyboardButton(f"⏭️ Skip Info & Pay ({_fmt(price, currency)})", callback_data="br:buy_pay:skip", style="primary")],
+                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_cancel", style="danger")],
+            ]
+        )
+        if update.callback_query:
+            await _edit_or_send(update, msg, kb)
+        else:
+            await update.message.reply_text(msg, reply_markup=kb, parse_mode="HTML")
+        return CB_CONFIRM
+
+    async def cb_buy_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        await q.answer()
+        step = q.data.rsplit(":", 1)[1]
+        if step == "username":
+            return await _cb_ask_gmail(update, context)
+        if step == "gmail":
+            return await _cb_ask_phone(update, context)
+        return await _cb_show_confirm(update, context)
+
+    async def cb_buy_pay(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        mode = q.data.rsplit(":", 1)[1]
+        info = context.user_data.pop("br_buy_info", {}) or {}
+        tid = int(info.get("tid") or 0)
+        if mode == "skip":
+            await execute_buy(update, context, tid)
+        else:
+            await execute_buy(
+                update,
+                context,
+                tid,
+                cust_username=str(info.get("username") or ""),
+                cust_gmail=str(info.get("gmail") or ""),
+                cust_phone=str(info.get("phone") or ""),
+            )
+        return ConversationHandler.END
+
+    async def cb_buy_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        await q.answer()
+        info = context.user_data.pop("br_buy_info", {}) or {}
+        tid = int(info.get("tid") or 0)
+        if tid:
+            await show_buy_detail(update, context, tid)
+        else:
+            await show_customer_menu(update, context)
+        return ConversationHandler.END
 
     async def show_rent_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
         t = brdb.get_tool(tid)
@@ -502,25 +685,21 @@ def register_buy_rent_handlers(
                         InlineKeyboardMarkup([[InlineKeyboardButton("🔁 Retry Delivery", callback_data=f"br_adm:retry:{order['id']}", style="success")]]),
                     )
             else:
-                await _edit_or_send(
-                    update,
-                    f"✅ <b>ការជួល Tool បានជោគជ័យ! Order #{order['order_code']}</b>\n\n"
-                    f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
-                    f"⏱️ រយៈពេល: <b>{DUR_LABELS.get(dur, dur)}</b>\n"
-                    f"💵 ចំនួនប្រាក់: <b>{_fmt(price, currency)}</b>\n"
-                    f"📌 ស្ថានភាព: <b>⏳ PENDING</b>\n\n"
-                    "⏳ កំពុងរង់ចាំ Admin រៀបចំ និងប្រគល់ Tool ជូនអ្នក។",
-                    InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
-                )
+                if order_notifier._claim_notif_key("TOOL_RENT", order["order_code"], "PENDING"):
+                    pend_txt = order_notifier.build_customer_order_message(
+                        order["order_code"], t["name"], price, "TOOL_RENT", "MANUAL", "PENDING", duration=dur, currency=currency
+                    )
+                    await _edit_or_send(
+                        update,
+                        pend_txt,
+                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
                 await _notify_admins(
                     context.bot,
                     f"⏳ <b>New Manual Rent Order #{order['order_code']}</b>\n"
                     f"👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n"
                     f"🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • ⏳ PENDING",
                     InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{order['id']}", style="primary")]]),
-                )
-                await order_notifier.notify_customer_order_async(
-                    context.bot, user.id, order["order_code"], t["name"], price, "TOOL_RENT", "MANUAL", "PENDING", duration=dur, currency=currency
                 )
         finally:
             _IN_FLIGHT.discard(lock_key)
@@ -565,6 +744,8 @@ def register_buy_rent_handlers(
             f"🕒 Order Date: <code>{o['created_at']}</code>",
             f"📊 Status: <b>{STATUS_BADGES.get(o['status'], o['status'])}</b>",
         ]
+        if o.get("order_type") == "BUY" or o.get("cust_username") or o.get("cust_gmail") or o.get("cust_phone"):
+            lines.append("\n" + _cust_info_html(o))
         if d and o["status"] == "COMPLETED":
             lines.append("\n🎁 <b>Delivery Information:</b>")
             if d.get("rental_activation_info"):
@@ -729,6 +910,8 @@ def register_buy_rent_handlers(
             f"📊 Status: <b>{STATUS_BADGES.get(o['status'], o['status'])}</b>\n"
             f"🕒 Created: <code>{o['created_at']}</code>"
         )
+        if o.get("order_type") == "BUY" or o.get("cust_username") or o.get("cust_gmail") or o.get("cust_phone"):
+            txt += "\n\n" + _cust_info_html(o)
         if d and d.get("error_message"):
             txt += f"\n⚠️ Last Error: <code>{html.escape(d['error_message'])}</code>"
         rows = []
@@ -1307,6 +1490,30 @@ def register_buy_rent_handlers(
             entry_points=[CallbackQueryHandler(st_start, pattern="^br_adm:search_tool$")],
             states={ST_QUERY: [MessageHandler(filters.TEXT & ~filters.COMMAND, st_run)]},
             fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            allow_reentry=True,
+        )
+    )
+    app.add_handler(
+        ConversationHandler(
+            entry_points=[CallbackQueryHandler(cb_buy_start, pattern="^br:buy_start:\\d+$")],
+            states={
+                CB_USERNAME: [
+                    CallbackQueryHandler(cb_buy_skip, pattern="^br:buy_skip:(username|all)$"),
+                    MessageHandler(filters.TEXT & ~filters.COMMAND, cb_buy_username_txt),
+                ],
+                CB_GMAIL: [
+                    CallbackQueryHandler(cb_buy_skip, pattern="^br:buy_skip:(gmail|all)$"),
+                    MessageHandler(filters.TEXT & ~filters.COMMAND, cb_buy_gmail_txt),
+                ],
+                CB_PHONE: [
+                    CallbackQueryHandler(cb_buy_skip, pattern="^br:buy_skip:(phone|all)$"),
+                    MessageHandler(filters.TEXT & ~filters.COMMAND, cb_buy_phone_txt),
+                ],
+                CB_CONFIRM: [
+                    CallbackQueryHandler(cb_buy_pay, pattern="^br:buy_pay:(use|skip)$"),
+                ],
+            },
+            fallbacks=[CallbackQueryHandler(cb_buy_cancel, pattern="^br:buy_cancel$")],
             allow_reentry=True,
         )
     )

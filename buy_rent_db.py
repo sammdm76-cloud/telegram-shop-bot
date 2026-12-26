@@ -62,6 +62,9 @@ def init_br_db() -> None:
                     delivery_mode TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'PENDING',
                     payment_tx_ref TEXT UNIQUE,
+                    cust_username TEXT NOT NULL DEFAULT '',
+                    cust_gmail TEXT NOT NULL DEFAULT '',
+                    cust_phone TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -134,6 +137,9 @@ def init_br_db() -> None:
                     delivery_mode TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'PENDING',
                     payment_tx_ref TEXT UNIQUE,
+                    cust_username TEXT NOT NULL DEFAULT '',
+                    cust_gmail TEXT NOT NULL DEFAULT '',
+                    cust_phone TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -161,6 +167,15 @@ def init_br_db() -> None:
                 );
                 """
             )
+        # Safe backward-compatible migration for optional customer info columns
+        for col in ("cust_username", "cust_gmail", "cust_phone"):
+            try:
+                if getattr(conn, "is_postgres", False):
+                    conn.execute(f"ALTER TABLE br_orders ADD COLUMN IF NOT EXISTS {col} TEXT NOT NULL DEFAULT ''")
+                else:
+                    conn.execute(f"ALTER TABLE br_orders ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            except Exception:
+                pass
         # Clear legacy tool_rentals stock so old items never appear in Broadcast or Mini App
         try:
             conn.execute("DELETE FROM tool_rentals")
@@ -312,9 +327,15 @@ def create_br_order(
     delivery_mode: str,
     payment_tx_ref: str,
     initial_status: str = "PENDING",
+    cust_username: str = "",
+    cust_gmail: str = "",
+    cust_phone: str = "",
 ) -> dict[str, Any]:
     now = _now()
     code = f"HU{int(time.time() * 1000) % 100000000}"
+    cu = str(cust_username or "").strip()[:120]
+    cg = str(cust_gmail or "").strip()[:160]
+    cp = str(cust_phone or "").strip()[:60]
     with db.get_conn() as conn:
         existing = conn.execute(
             "SELECT * FROM br_orders WHERE payment_tx_ref = ?", (payment_tx_ref,)
@@ -335,6 +356,9 @@ def create_br_order(
             delivery_mode.upper(),
             initial_status.upper(),
             payment_tx_ref,
+            cu,
+            cg,
+            cp,
             now,
             now,
         )
@@ -345,9 +369,10 @@ def create_br_order(
                     order_code, user_id, username, customer_name,
                     tool_id, tool_name, order_type, rental_duration,
                     amount_paid, delivery_mode, status, payment_tx_ref,
+                    cust_username, cust_gmail, cust_phone,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """,
                 params,
@@ -360,9 +385,10 @@ def create_br_order(
                     order_code, user_id, username, customer_name,
                     tool_id, tool_name, order_type, rental_duration,
                     amount_paid, delivery_mode, status, payment_tx_ref,
+                    cust_username, cust_gmail, cust_phone,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 params,
             )

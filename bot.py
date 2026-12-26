@@ -7983,10 +7983,14 @@ def start_health_server() -> None:
                         rich_orders.append(
                             {
                                 "id": bo["order_code"],
+                                "order_type": bo.get("order_type", ""),
                                 "total_amount": float(bo["amount_paid"]),
                                 "status": bo["status"],
                                 "payment_method": "Credit",
                                 "created_at": bo["created_at"],
+                                "cust_username": bo.get("cust_username", "") or "",
+                                "cust_gmail": bo.get("cust_gmail", "") or "",
+                                "cust_phone": bo.get("cust_phone", "") or "",
                                 "items": [
                                     {
                                         "name": f"[{bo['order_type']}] {bo['tool_name']}" + (f" ({bo['rental_duration']})" if bo.get("rental_duration") else ""),
@@ -8301,6 +8305,9 @@ def start_health_server() -> None:
                     mode = str(it.get("buy_delivery_mode") or "INSTANT").upper()
                     cname = tg_user.get("first_name") or "Customer"
                     uname = f"@{tg_user.get('username')}" if tg_user.get("username") else f"ID: {uid}"
+                    cust_u = str(data.get("cust_username", "") or "").strip()[:120]
+                    cust_g = str(data.get("cust_gmail", "") or "").strip()[:160]
+                    cust_p = str(data.get("cust_phone", "") or "").strip()[:60]
                     order = brdb.create_br_order(
                         user_id=uid,
                         username=tg_user.get("username"),
@@ -8313,6 +8320,14 @@ def start_health_server() -> None:
                         delivery_mode=mode,
                         payment_tx_ref=f"wa_br_buy:{uid}:{tid}:{int(time.time() * 1000)}",
                         initial_status="PENDING",
+                        cust_username=cust_u,
+                        cust_gmail=cust_g,
+                        cust_phone=cust_p,
+                    )
+                    cust_info_block = (
+                        f"\n👤 Username: <code>{html.escape(cust_u or 'Not Provided')}</code>"
+                        f"\n📧 Gmail: <code>{html.escape(cust_g or 'Not Provided')}</code>"
+                        f"\n📞 Phone: <code>{html.escape(cust_p or 'Not Provided')}</code>"
                     )
                     import order_notifier
                     delivered_txt = ""
@@ -8334,6 +8349,13 @@ def start_health_server() -> None:
                             currency=CURRENCY,
                             bot_token=BOT_TOKEN,
                         )
+                        threading.Thread(
+                            target=_notify_admins_sync,
+                            args=(
+                                f"🛒 <b>Mini App Instant Buy #{order['order_code']}</b>\n👤 {html.escape(str(cname))} ({html.escape(uname)})\n🛠️ {html.escape(str(it['name']))}\n💵 {fmt_price(total)} • ✅ COMPLETED{cust_info_block}",
+                            ),
+                            daemon=True,
+                        ).start()
                     else:
                         order_notifier.notify_customer_order_sync(
                             user_id=uid,
@@ -8349,7 +8371,7 @@ def start_health_server() -> None:
                         threading.Thread(
                             target=_notify_admins_sync,
                             args=(
-                                f"🛒 <b>Mini App Buy Tool #{order['order_code']}</b>\n👤 {html.escape(str(cname))} ({html.escape(uname)})\n🛠️ {html.escape(str(it['name']))}\n💵 {fmt_price(total)} • PENDING",
+                                f"🛒 <b>Mini App Buy Tool #{order['order_code']}</b>\n👤 {html.escape(str(cname))} ({html.escape(uname)})\n🛠️ {html.escape(str(it['name']))}\n💵 {fmt_price(total)} • PENDING{cust_info_block}",
                                 {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"br_adm:ord_view:{order['id']}", "style": "primary"}]]},
                             ),
                             daemon=True,
