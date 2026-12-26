@@ -56,6 +56,7 @@ def init_yl_db() -> None:
                     api_status TEXT NOT NULL DEFAULT 'AWAITING_PAYMENT',
                     api_response_code TEXT NOT NULL DEFAULT '',
                     api_result_text TEXT NOT NULL DEFAULT '',
+                    delivery_status TEXT NOT NULL DEFAULT 'PENDING',
                     submission_lock_key TEXT UNIQUE,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -139,6 +140,7 @@ def init_yl_db() -> None:
                     api_status TEXT NOT NULL DEFAULT 'AWAITING_PAYMENT',
                     api_response_code TEXT NOT NULL DEFAULT '',
                     api_result_text TEXT NOT NULL DEFAULT '',
+                    delivery_status TEXT NOT NULL DEFAULT 'PENDING',
                     submission_lock_key TEXT UNIQUE,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -178,7 +180,14 @@ def init_yl_db() -> None:
                 );
                 """
             )
-        # Safe backward-compatible migrations for existing yl_payments tables
+        # Safe backward-compatible migrations for existing yl_orders & yl_payments tables
+        try:
+            if getattr(conn, "is_postgres", False):
+                conn.execute("ALTER TABLE yl_orders ADD COLUMN IF NOT EXISTS delivery_status TEXT NOT NULL DEFAULT 'PENDING'")
+            else:
+                conn.execute("ALTER TABLE yl_orders ADD COLUMN delivery_status TEXT NOT NULL DEFAULT 'PENDING'")
+        except Exception:
+            pass
         for col, col_def in (
             ("expires_at", "TEXT DEFAULT ''"),
             ("matched_by", "TEXT NOT NULL DEFAULT ''"),
@@ -675,6 +684,14 @@ def update_order_api_result(
                 """,
                 (api_status, str(response_code), str(result_text)[:2000], _now(), int(order_id)),
             )
+
+
+def update_order_delivery_status(order_id: int, delivery_status: str) -> None:
+    with db.get_conn() as conn:
+        conn.execute(
+            "UPDATE yl_orders SET delivery_status = ?, updated_at = ? WHERE id = ?",
+            (str(delivery_status).upper(), _now(), int(order_id)),
+        )
 
 
 def get_order_by_md5(md5: str) -> dict[str, Any] | None:

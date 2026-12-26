@@ -749,6 +749,29 @@ def register_younlocker_handlers(
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl:my_orders:0", style="danger")])
         await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
 
+    async def send_customer_delivery(
+        bot,
+        customer_id: int,
+        order_code: str,
+        product_name: str,
+        api_result: str,
+    ) -> bool:
+        try:
+            await bot.send_message(
+                chat_id=int(customer_id),
+                text=(
+                    f"✅ <b>YounLocker Order Completed!</b>\n\n"
+                    f"🧾 Order: <b>#{html.escape(order_code)}</b>\n"
+                    f"🛠️ Product: <b>{html.escape(product_name)}</b>\n"
+                    f"🎁 Result:\n<code>{html.escape(api_result or 'Completed')}</code>"
+                ),
+                parse_mode="HTML",
+            )
+            return True
+        except Exception as exc:
+            logger.warning("Customer delivery failed for #%s (%s): %s", order_code, customer_id, type(exc).__name__)
+            return False
+
     async def _sync_pending_orders(bot, ref_ids: list[str] | None = None) -> tuple[int, int, int]:
         pending = yldb.list_pending_api_orders()
         if ref_ids is not None:
@@ -773,19 +796,29 @@ def register_younlocker_handlers(
             if mapped == "COMPLETED" and o["api_status"] != "COMPLETED":
                 yldb.update_order_api_result(o["id"], "COMPLETED", response_code=raw_code, result_text=code_txt)
                 completed_cnt += 1
-                try:
-                    await bot.send_message(
-                        chat_id=o["user_id"],
-                        text=(
-                            f"✅ <b>YounLocker Order Completed!</b>\n\n"
-                            f"🧾 Order: <b>#{html.escape(o['order_code'])}</b>\n"
-                            f"🛠️ Service: <b>{html.escape(o['service_name'])}</b>\n"
-                            f"🎁 Result:\n<code>{html.escape(code_txt or 'Completed')}</code>"
-                        ),
-                        parse_mode="HTML",
-                    )
-                except Exception:
-                    pass
+                success = await send_customer_delivery(
+                    bot=bot,
+                    customer_id=int(o["user_id"]),
+                    order_code=str(o["order_code"]),
+                    product_name=str(o["service_name"]),
+                    api_result=code_txt,
+                )
+                deliv_status = "DELIVERED" if success else "DELIVERY_FAILED"
+                yldb.update_order_delivery_status(o["id"], deliv_status)
+                yldb.log_audit(o["user_id"], f"YL_{deliv_status}", o["order_code"], f"ref={rid}")
+                adm_kb = (
+                    InlineKeyboardMarkup([[InlineKeyboardButton("🔁 Retry Delivery", callback_data=f"yl_adm:retry_del:{o['id']}", style="danger")]])
+                    if not success
+                    else InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"yl_adm:ord:{o['id']}", style="primary")]])
+                )
+                await _notify_admins(
+                    bot,
+                    f"{'📬' if success else '⚠️'} <b>YounLocker Order #{html.escape(o['order_code'])} — {deliv_status}</b>\n"
+                    f"👤 Customer ID: <code>{o['user_id']}</code>\n"
+                    f"🛠️ Product: <b>{html.escape(o['service_name'])}</b>\n"
+                    f"🔖 Ref: <code>{html.escape(rid)}</code>",
+                    adm_kb,
+                )
             elif mapped == "REJECTED" and o["api_status"] != "REJECTED":
                 yldb.update_order_api_result(o["id"], "REJECTED", response_code=raw_code, result_text=code_txt)
                 rejected_cnt += 1
@@ -1041,6 +1074,7 @@ def register_younlocker_handlers(
             f"🛠️ Service: <b>{html.escape(o['service_name'])}</b>\n"
             f"💵 Paid: <b>{_fmt(o['amount_paid'], currency)}</b> ({o['payment_status']})\n"
             f"📊 API Status: <b>{badge}</b>\n"
+            f"📬 Delivery: <b>{html.escape(str(o.get('delivery_status') or 'PENDING'))}</b>\n"
             f"🔖 Ref ID: <code>{html.escape(o.get('api_reference_id') or '-')}</code>\n"
             f"📝 Custom Fields: <code>{html.escape(o.get('custom_fields_json') or '{}')}</code>\n"
             + (f"\n📄 API Result/Error:\n<code>{html.escape(o['api_result_text'])}</code>" if o.get("api_result_text") else "")
@@ -1048,6 +1082,8 @@ def register_younlocker_handlers(
         rows = []
         if o["api_status"] == "MANUAL_REVIEW" and o["payment_status"] == "PAID" and not o.get("api_reference_id"):
             rows.append([InlineKeyboardButton("🚀 Submit to YounLocker Now", callback_data=f"yl_adm:submit:{oid}", style="success")])
+        if o["api_status"] == "COMPLETED" and str(o.get("delivery_status") or "") != "DELIVERED":
+            rows.append([InlineKeyboardButton("🔁 Retry Customer Delivery", callback_data=f"yl_adm:retry_del:{oid}", style="danger")])
         if o.get("api_reference_id") and o["api_status"] in ("SUBMITTED", "IN_PROGRESS"):
             rows.append([InlineKeyboardButton("🔄 Check Status", callback_data=f"yl_adm:chk_one:{oid}", style="primary")])
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:orders:ALL:0", style="danger")])
@@ -1207,6 +1243,24 @@ def register_younlocker_handlers(
             if o and o.get("api_reference_id"):
                 await _sync_pending_orders(context.bot, [o["api_reference_id"]])
             await q.answer("🔄 Checked!")
+            await show_admin_order_detail(update, context, oid)
+        elif data.startswith("yl_adm:retry_del:"):
+            oid = int(data.rsplit(":", 1)[1])
+            o = yldb.get_order(oid)
+            if not o or o["api_status"] != "COMPLETED":
+                await q.answer("⚠️ Order នេះមិនទាន់ COMPLETED ទេ!", show_alert=True)
+                return
+            success = await send_customer_delivery(
+                bot=context.bot,
+                customer_id=int(o["user_id"]),
+                order_code=str(o["order_code"]),
+                product_name=str(o["service_name"]),
+                api_result=str(o.get("api_result_text") or ""),
+            )
+            deliv_status = "DELIVERED" if success else "DELIVERY_FAILED"
+            yldb.update_order_delivery_status(oid, deliv_status)
+            yldb.log_audit(uid, f"YL_RETRY_{deliv_status}", o["order_code"], f"by={uid}")
+            await q.answer("✅ Delivered!" if success else "⚠️ Delivery Failed!", show_alert=True)
             await show_admin_order_detail(update, context, oid)
         elif data == "yl_adm:check_pending":
             await q.answer("⏳ កំពុងពិនិត្យ Pending Orders...")
