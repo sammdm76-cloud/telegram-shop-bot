@@ -871,6 +871,9 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
                 InlineKeyboardButton("🎧 Customer Support", callback_data="support:menu", style="primary"),
                 InlineKeyboardButton("👤 My Account", callback_data="aio:account", style="primary"),
             ],
+            [
+                InlineKeyboardButton("🔑 Reseller API", callback_data="reseller:menu", style="primary"),
+            ],
         ]
     )
     if is_admin(user_id):
