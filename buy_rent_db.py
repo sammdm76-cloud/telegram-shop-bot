@@ -209,6 +209,14 @@ def init_br_db() -> None:
                 conn.execute("ALTER TABLE br_orders ADD COLUMN dynamic_fields_json TEXT NOT NULL DEFAULT '{}'")
         except Exception:
             pass
+        for col in ("provider_id", "provider_service_id", "api_reference_id"):
+            try:
+                if getattr(conn, "is_postgres", False):
+                    conn.execute(f"ALTER TABLE br_orders ADD COLUMN IF NOT EXISTS {col} TEXT NOT NULL DEFAULT ''")
+                else:
+                    conn.execute(f"ALTER TABLE br_orders ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            except Exception:
+                pass
         # Clear legacy tool_rentals stock so old items never appear in Broadcast or Mini App
         try:
             conn.execute("DELETE FROM tool_rentals")
@@ -700,4 +708,35 @@ def search_br_orders(query: str, limit: int = 20) -> list[dict[str, Any]]:
                 """,
                 (like, like, like, limit),
             ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_br_order_provider_ref(
+    order_id: int,
+    provider_id: str,
+    service_id: str,
+    api_reference_id: str,
+) -> None:
+    with db.get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE br_orders
+            SET provider_id = ?, provider_service_id = ?, api_reference_id = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (str(provider_id), str(service_id), str(api_reference_id), _now(), int(order_id)),
+        )
+
+
+def list_pending_provider_br_orders() -> list[dict[str, Any]]:
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM br_orders
+            WHERE provider_id = 'younlocker'
+              AND api_reference_id != ''
+              AND status IN ('PENDING', 'PROCESSING')
+            ORDER BY id ASC
+            """
+        ).fetchall()
         return [dict(r) for r in rows]

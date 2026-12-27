@@ -5,6 +5,7 @@ Admin auth (is_admin), and Customer Support/Refund system without modifying them
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import logging
@@ -384,6 +385,36 @@ def register_buy_rent_handlers(
             )
             await q.answer("✅ បង់ប្រាក់ជោគជ័យ!", show_alert=False)
             info_block = format_dynamic_fields_html(order, for_admin=True)
+            import younlocker_db as yldb, younlocker_module as ylm
+            imp = yldb.get_imported_by_tool_id(tid)
+            if imp:
+                ok_yl, ref_or_err = await asyncio.to_thread(ylm.submit_imported_br_order_sync, order, str(imp["service_id"]))
+                if ok_yl:
+                    await _edit_or_send(
+                        update,
+                        f"✅ <b>បង់ប្រាក់ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                        f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
+                        f"🔖 Provider Ref: <code>{html.escape(ref_or_err)}</code>\n"
+                        f"📊 Status: <b>⚙️ PROCESSING</b>\n\n"
+                        f"{info_block}",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
+                    await _notify_admins(
+                        context.bot,
+                        f"🌐 <b>Imported YounLocker Buy #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n🛠️ {html.escape(t['name'])}\n💵 {_fmt(price, currency)} • Ref: <code>{html.escape(ref_or_err)}</code>\n\n{info_block}",
+                    )
+                else:
+                    await _edit_or_send(
+                        update,
+                        f"⚠️ <b>Order #{order['order_code']} បង់ប្រាក់ជោគជ័យ ប៉ុន្តែកំពុងរង់ចាំ Admin ពិនិត្យ!</b>\nAdmin នឹងដោះស្រាយជូនអ្នកភ្លាមៗ (មិនកាត់ Credit ម្តងទៀតទេ)។",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
+                    await _notify_admins(
+                        context.bot,
+                        f"⚠️ <b>Imported YL Buy Failed #{order['order_code']}</b>\n🛠️ {html.escape(t['name'])}\nError: <code>{html.escape(ref_or_err)}</code>\n\n{info_block}",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{order['id']}", style="danger")]]),
+                    )
+                return
 
             if mode == "INSTANT":
                 ok, err = await _deliver_order_to_customer(
@@ -853,6 +884,35 @@ def register_buy_rent_handlers(
             await q.answer("✅ បង់ប្រាក់ជោគជ័យ!", show_alert=False)
             df_block = format_dynamic_fields_html(order, for_admin=True)
             df_suffix = f"\n\n{df_block}" if df_block else ""
+            import younlocker_db as yldb, younlocker_module as ylm
+            imp = yldb.get_imported_by_tool_id(tid)
+            if imp:
+                ok_yl, ref_or_err = await asyncio.to_thread(ylm.submit_imported_br_order_sync, order, str(imp["service_id"]))
+                if ok_yl:
+                    await _edit_or_send(
+                        update,
+                        f"✅ <b>បង់ប្រាក់ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                        f"🛠️ Tool: <b>{html.escape(t['name'])}</b> ({DUR_LABELS.get(dur, dur)})\n"
+                        f"🔖 Provider Ref: <code>{html.escape(ref_or_err)}</code>\n"
+                        f"📊 Status: <b>⚙️ PROCESSING</b>{df_suffix}",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
+                    await _notify_admins(
+                        context.bot,
+                        f"🌐 <b>Imported YounLocker Rent #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • Ref: <code>{html.escape(ref_or_err)}</code>{df_suffix}",
+                    )
+                else:
+                    await _edit_or_send(
+                        update,
+                        f"⚠️ <b>Order #{order['order_code']} បង់ប្រាក់ជោគជ័យ ប៉ុន្តែកំពុងរង់ចាំ Admin ពិនិត្យ!</b>\nAdmin នឹងដោះស្រាយជូនអ្នកភ្លាមៗ (មិនកាត់ Credit ម្តងទៀតទេ)។",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                    )
+                    await _notify_admins(
+                        context.bot,
+                        f"⚠️ <b>Imported YL Rent Failed #{order['order_code']}</b>\n🛠️ {html.escape(t['name'])} ({dur})\nError: <code>{html.escape(ref_or_err)}</code>{df_suffix}",
+                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{order['id']}", style="danger")]]),
+                    )
+                return
 
             if mode == "INSTANT":
                 # IMPORTANT TIMER RULE: No parallel timer; source tool starts its own timer on login.

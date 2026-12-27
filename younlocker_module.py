@@ -82,6 +82,41 @@ YL_STATUS_BADGES = {
 }
 
 
+def submit_imported_br_order_sync(order: dict[str, Any], service_id: str) -> tuple[bool, str]:
+    """Submit an imported Buy/Rent order from br_orders to YounLocker API once."""
+    import buy_rent_db as brdb
+    if order.get("api_reference_id"):
+        return True, str(order["api_reference_id"])
+    cfields: dict[str, str] = {}
+    try:
+        df = json.loads(order.get("dynamic_fields_json") or "{}")
+        if isinstance(df, dict):
+            for k, v in df.items():
+                if v is not None and str(v).strip():
+                    cfields[str(k)] = str(v).strip()
+    except Exception:
+        pass
+    for k_col, k_lbl in (("cust_username", "Username"), ("cust_gmail", "Gmail"), ("cust_phone", "Phone")):
+        if not cfields and order.get(k_col):
+            cfields[k_lbl] = str(order[k_col]).strip()
+
+    item_payload: dict[str, Any] = {"ID": str(service_id)}
+    if cfields:
+        for k, v in cfields.items():
+            if str(k).strip().lower() == "imei":
+                item_payload["IMEI"] = str(v)
+                break
+        item_payload["CUSTOMFIELD"] = base64.b64encode(json.dumps(cfields, ensure_ascii=False).encode("utf-8")).decode("ascii")
+
+    api_res = ylapi.place_bulk_order([item_payload])
+    if api_res.get("ok") and api_res.get("reference_id"):
+        ref_id = str(api_res["reference_id"])
+        brdb.update_br_order_provider_ref(order["id"], "younlocker", str(service_id), ref_id)
+        brdb.update_br_order_status(order["id"], "PROCESSING", changed_by=0, note=f"YounLocker Ref: {ref_id}")
+        return True, ref_id
+    return False, str(api_res.get("error") or "YounLocker API error")
+
+
 def _send_tg_sync(token: str, chat_id: int, text: str, reply_markup: dict | None = None) -> None:
     if not token or not chat_id:
         return
@@ -919,12 +954,20 @@ def register_younlocker_handlers(
                     InlineKeyboardButton("🔌 API Connection Status", callback_data="yl_adm:status", style="primary"),
                 ],
                 [
-                    InlineKeyboardButton("🔄 Sync Services", callback_data="yl_adm:sync", style="success"),
-                    InlineKeyboardButton("🛠️ Manage Services", callback_data="yl_adm:services:0", style="primary"),
+                    InlineKeyboardButton("🔄 Sync YounLocker Services", callback_data="yl_adm:sync", style="success"),
+                    InlineKeyboardButton("📋 View All Services", callback_data="yl_adm:services:0", style="primary"),
                 ],
                 [
-                    InlineKeyboardButton("💵 Set Selling Prices", callback_data="yl_adm:prices:0", style="primary"),
+                    InlineKeyboardButton("🔍 Search Services", callback_data="yl_adm:search", style="primary"),
+                    InlineKeyboardButton("📦 Imported Services", callback_data="yl_adm:imported:0", style="success"),
+                ],
+                [
+                    InlineKeyboardButton("💵 Manage Selling Prices", callback_data="yl_adm:prices:0", style="primary"),
                     InlineKeyboardButton("⏳ Check Pending Orders", callback_data="yl_adm:check_pending", style="success"),
+                ],
+                [
+                    InlineKeyboardButton("🧾 Import History", callback_data="yl_adm:sync_hist", style="primary"),
+                    InlineKeyboardButton("⚠️ Duplicate Detection", callback_data="yl_adm:dupes", style="danger"),
                 ],
                 [
                     InlineKeyboardButton("📦 All YL Orders", callback_data="yl_adm:orders:ALL:0", style="primary"),
@@ -953,9 +996,11 @@ def register_younlocker_handlers(
         rows = []
         for s in svcs[:12]:
             st = "🟢" if s["is_enabled"] else "🔴"
+            imp_mark = "📦" if s.get("imported_dest") else "📥"
             rows.append([
                 InlineKeyboardButton(_btn_svc_label(s["service_name"], s["selling_price"], currency, st), callback_data=f"yl_adm:stog:{s['service_id']}"),
-                InlineKeyboardButton("💵 Price", callback_data=f"yl_adm:setp:{s['service_id']}"),
+                InlineKeyboardButton("💵", callback_data=f"yl_adm:setp:{s['service_id']}"),
+                InlineKeyboardButton(imp_mark, callback_data=f"yl_adm:imp_pick:{s['service_id']}"),
             ])
         rows.append([InlineKeyboardButton("🔎 ស្វែងរកផ្សេង", callback_data="yl_adm:search", style="success")])
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")])
@@ -988,13 +1033,18 @@ def register_younlocker_handlers(
         rows = []
         for s in chunk:
             st = "🟢" if s["is_enabled"] else "🔴"
+            imp_tag = f"[{s['imported_dest']}] " if s.get("imported_dest") else ""
             if mode == "prices":
                 cb = f"yl_adm:setp:{s['service_id']}"
-                lbl = f"{st} {s['service_name'][:26]} | API:{_fmt(s['provider_price'], currency)} -> Sell:{_fmt(s['selling_price'], currency)}"
+                lbl = f"{st} {imp_tag}{s['service_name'][:22]} | {_fmt(s['provider_price'], currency)}->{_fmt(s['selling_price'], currency)}"
+                rows.append([InlineKeyboardButton(lbl, callback_data=cb)])
             else:
                 cb = f"yl_adm:tog:{s['service_id']}:{page}"
-                lbl = f"{st} {s['service_name'][:32]} ({_fmt(s['selling_price'], currency)})"
-            rows.append([InlineKeyboardButton(lbl, callback_data=cb)])
+                lbl = f"{st} {imp_tag}{s['service_name'][:26]} ({_fmt(s['selling_price'], currency)})"
+                rows.append([
+                    InlineKeyboardButton(lbl, callback_data=cb),
+                    InlineKeyboardButton("📥 Import", callback_data=f"yl_adm:imp_pick:{s['service_id']}"),
+                ])
         nav = []
         prefix = "yl_adm:prices" if mode == "prices" else "yl_adm:services"
         if page > 0:
@@ -1176,6 +1226,58 @@ def register_younlocker_handlers(
             InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")]]),
         )
 
+    async def show_admin_imported_list(update: Update, context: ContextTypes.DEFAULT_TYPE, page: int = 0) -> None:
+        imps = yldb.list_imported_services(active_only=False)
+        per_page = 8
+        total = len(imps)
+        max_page = max(0, (total - 1) // per_page)
+        page = max(0, min(page, max_page))
+        chunk = imps[page * per_page : (page + 1) * per_page]
+        rows = []
+        for im in chunk:
+            st = "🗑️" if not im["is_active"] else ("🙈" if im["is_hidden"] else "✅")
+            rows.append([
+                InlineKeyboardButton(
+                    f"{st} [{im['destination']}] {im['original_name'][:24]} • {_fmt(im['selling_price'], currency)}",
+                    callback_data=f"yl_adm:imp_view:{im['id']}",
+                )
+            ])
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"yl_adm:imported:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"yl_adm:imported:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")])
+        await _edit_or_send(update, f"📦 <b>Imported YounLocker Services</b> (សរុប {total})៖", InlineKeyboardMarkup(rows))
+
+    async def show_admin_imported_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, imp_id: int) -> None:
+        im = yldb.get_imported_by_id(imp_id)
+        if not im:
+            await show_admin_imported_list(update, context, 0)
+            return
+        st_txt = "🗑️ Removed (Original Restored)" if not im["is_active"] else ("🙈 Hidden" if im["is_hidden"] else "✅ Active & Visible")
+        txt = (
+            f"📦 <b>Imported Service #{im['id']}</b>\n\n"
+            f"🛠️ Name: <b>{html.escape(im['original_name'])}</b>\n"
+            f"🆔 YL Service ID: <code>{html.escape(im['service_id'])}</code> | Tool ID: <code>{im['tool_id']}</code>\n"
+            f"📌 Destination: <b>{im['destination']}</b>\n"
+            f"💵 Supplier: <b>{_fmt(im['supplier_price'], currency)}</b> | Selling: <b>{_fmt(im['selling_price'], currency)}</b> | Profit: <b>{_fmt(im['profit'], currency)}</b>\n"
+            f"📊 Status: <b>{st_txt}</b>"
+        )
+        rows = []
+        if im["is_active"]:
+            rows.append([
+                InlineKeyboardButton("👁 Show / Hide", callback_data=f"yl_adm:imp_vis:{imp_id}", style="primary"),
+                InlineKeyboardButton("💵 Edit Price", callback_data=f"yl_adm:setp:{im['service_id']}", style="primary"),
+            ])
+            rows.append([InlineKeyboardButton("🗑️ Remove Import (Restore Original)", callback_data=f"yl_adm:imp_rm:{imp_id}", style="danger")])
+        else:
+            rows.append([InlineKeyboardButton("♻️ Restore Import", callback_data=f"yl_adm:imp_res:{imp_id}", style="success")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:imported:0")])
+        await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
+
     async def show_admin_order_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, oid: int) -> None:
         o = yldb.get_order(oid)
         if not o:
@@ -1281,12 +1383,88 @@ def register_younlocker_handlers(
             if not res.get("ok"):
                 await _edit_or_send(update, f"⚠️ Sync Failed: <code>{html.escape(str(res.get('error')))}</code>", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu")]]))
                 return
-            added, updated = yldb.sync_services(res.get("services") or [])
+            added, updated, unavail = yldb.sync_services(res.get("services") or [], synced_by=f"admin:{uid}")
+            unav_txt = f"\n⚠️ បាត់ពី Provider (Unavailable): <b>{len(unavail)}</b>" if unavail else ""
             await _edit_or_send(
                 update,
-                f"✅ <b>Sync Services រួចរាល់!</b>\n\n• បន្ថែមថ្មី៖ <b>{added}</b>\n• ធ្វើបច្ចុប្បន្នភាព៖ <b>{updated}</b>\n<i>(តម្លៃលក់ដែល Admin បានកំណត់មិនត្រូវបានប្តូរទេ)</i>",
-                InlineKeyboardMarkup([[InlineKeyboardButton("🛠️ Manage Services", callback_data="yl_adm:services:0", style="primary")], [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu")]]),
+                f"✅ <b>Sync Services រួចរាល់!</b>\n\n• បន្ថែមថ្មី៖ <b>{added}</b>\n• ធ្វើបច្ចុប្បន្នភាព៖ <b>{updated}</b>{unav_txt}\n<i>(តម្លៃលក់ដែល Admin បានកំណត់មិនត្រូវបានប្តូរទេ)</i>",
+                InlineKeyboardMarkup([[InlineKeyboardButton("🛠️ View All Services", callback_data="yl_adm:services:0", style="primary")], [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu")]]),
             )
+        elif data.startswith("yl_adm:imp_pick:"):
+            sid = data.split("yl_adm:imp_pick:", 1)[1]
+            s = yldb.get_service(sid)
+            if not s:
+                await q.answer("⚠️ Service not found", show_alert=True)
+                return
+            await q.answer()
+            kb = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("📥 Import to BUY", callback_data=f"yl_adm:imp_do:{sid}:BUY", style="success")],
+                    [InlineKeyboardButton("⏳ Import to RENT", callback_data=f"yl_adm:imp_do:{sid}:RENT", style="primary")],
+                    [InlineKeyboardButton("🔀 Import to BOTH", callback_data=f"yl_adm:imp_do:{sid}:BOTH", style="success")],
+                    [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:back_list", style="danger")],
+                ]
+            )
+            await _edit_or_send(
+                update,
+                f"📥 <b>Smart Import YounLocker Service</b>\n\n"
+                f"🛠️ Service: <b>{html.escape(s['service_name'])}</b>\n"
+                f"📂 Group: <b>{html.escape(s['group_name'])}</b>\n"
+                f"💵 Supplier Price: <b>{_fmt(s['provider_price'], currency)}</b> | Selling: <b>{_fmt(s['selling_price'], currency)}</b>\n\n"
+                "👇 ជ្រើសរើសកន្លែងដែលត្រូវនាំចូល (ទាញចូលម្តង មិនស្ទួនក្នុង Bot និង Mini App)៖",
+                kb,
+            )
+        elif data.startswith("yl_adm:imp_do:"):
+            _, _, sid, dest = data.split(":", 3)
+            imp = yldb.import_service(sid, dest, admin_id=uid)
+            if not imp:
+                await q.answer("⚠️ Import failed", show_alert=True)
+                return
+            await q.answer(f"✅ Imported to {dest}!")
+            await show_admin_imported_detail(update, context, int(imp["id"]))
+        elif data.startswith("yl_adm:imported:"):
+            await q.answer()
+            await show_admin_imported_list(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("yl_adm:imp_view:"):
+            await q.answer()
+            await show_admin_imported_detail(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("yl_adm:imp_vis:"):
+            imp_id = int(data.rsplit(":", 1)[1])
+            hid = yldb.toggle_imported_visibility(imp_id)
+            await q.answer("🙈 Hidden from customers" if hid else "👁 Visible to customers")
+            await show_admin_imported_detail(update, context, imp_id)
+        elif data.startswith("yl_adm:imp_rm:"):
+            imp_id = int(data.rsplit(":", 1)[1])
+            yldb.remove_imported_service(imp_id)
+            await q.answer("🗑️ Removed Import (Original restored!)")
+            await show_admin_imported_detail(update, context, imp_id)
+        elif data.startswith("yl_adm:imp_res:"):
+            imp_id = int(data.rsplit(":", 1)[1])
+            yldb.restore_imported_service(imp_id)
+            await q.answer("♻️ Restored Import!")
+            await show_admin_imported_detail(update, context, imp_id)
+        elif data == "yl_adm:sync_hist":
+            await q.answer()
+            hist = yldb.list_sync_history(limit=15)
+            imps = yldb.list_imported_services(active_only=False)
+            lines = ["🧾 <b>Import & Sync History</b>\n"]
+            for h in hist[:8]:
+                lines.append(f"• {h['created_at']} (+{h['added_count']} / ~{h['updated_count']} / ⚠️{h['unavailable_count']})")
+            lines.append(f"\n📦 <b>Imported Records ({len(imps)}):</b>")
+            for im in imps[:10]:
+                st = "✅" if im["is_active"] else "🗑️Removed"
+                lines.append(f"• {st} [{im['destination']}] {html.escape(im['original_name'][:28])} (YL:{im['service_id']} -> Tool:{im['tool_id']})")
+            await _edit_or_send(update, "\n".join(lines), InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")]]))
+        elif data == "yl_adm:dupes":
+            await q.answer()
+            dupes = yldb.detect_possible_duplicates()
+            lines = [f"⚠️ <b>Duplicate Detection ({len(dupes)} found)</b>\n"]
+            if not dupes:
+                lines.append("✅ គ្មានឈ្មោះស្ទួនទេ។")
+            else:
+                for d in dupes[:15]:
+                    lines.append(f"• <b>{html.escape(d['name'])}</b> → <code>{', '.join(d['ids'])}</code>")
+            await _edit_or_send(update, "\n".join(lines), InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")]]))
         elif data.startswith("yl_adm:services:"):
             await q.answer()
             await show_admin_services(update, context, int(data.rsplit(":", 1)[1]), mode="manage")

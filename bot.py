@@ -8500,7 +8500,33 @@ def start_health_server() -> None:
                     )
                     df_html = brm.format_dynamic_fields_html(order, for_admin=True)
                     cust_info_block = f"\n{df_html}" if df_html else ""
-                    import order_notifier
+                    import order_notifier, younlocker_db as yldb, younlocker_module as ylm
+                    imp = yldb.get_imported_by_tool_id(tid)
+                    if imp:
+                        ok_yl, ref_or_err = ylm.submit_imported_br_order_sync(order, str(imp["service_id"]))
+                        deliv_msg = f"🔖 Provider Ref: {ref_or_err}\n⏳ កំពុងដំណើរការ..." if ok_yl else ""
+                        order_notifier.notify_customer_order_sync(
+                            user_id=uid,
+                            order_id=order["order_code"],
+                            item_name=str(it["name"]),
+                            amount=total,
+                            order_type="TOOL_BUY",
+                            delivery_mode="MANUAL",
+                            status="PROCESSING" if ok_yl else "PENDING",
+                            delivery_info=deliv_msg,
+                            currency=CURRENCY,
+                            bot_token=BOT_TOKEN,
+                        )
+                        threading.Thread(
+                            target=_notify_admins_sync,
+                            args=(
+                                f"🌐 <b>Mini App Imported YL Buy #{order['order_code']}</b>\n👤 {html.escape(str(cname))} ({html.escape(uname)})\n🛠️ {html.escape(str(it['name']))}\n💵 {fmt_price(total)} • {'Ref: ' + html.escape(ref_or_err) if ok_yl else 'FAILED: ' + html.escape(ref_or_err)}{cust_info_block}",
+                                {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"br_adm:ord_view:{order['id']}", "style": "primary"}]]},
+                            ),
+                            daemon=True,
+                        ).start()
+                        _send_json(self, 200, {"ok": True, "order_id": order["order_code"], "delivered_data": deliv_msg, "new_balance": db.get_user_credit(uid)})
+                        return
                     delivered_txt = ""
                     if mode == "INSTANT":
                         link = str(it.get("access_link") or "")
@@ -8606,7 +8632,10 @@ def start_health_server() -> None:
                     )
                     df_html = brm.format_dynamic_fields_html(order, for_admin=True)
                     df_suffix = f"\n{df_html}" if df_html else ""
-                    import order_notifier
+                    import order_notifier, younlocker_db as yldb, younlocker_module as ylm
+                    imp = yldb.get_imported_by_tool_id(tid)
+                    if imp:
+                        ylm.submit_imported_br_order_sync(order, str(imp["service_id"]))
                     order_id = order["id"]
                     order_notifier.notify_customer_order_sync(
                         user_id=uid,

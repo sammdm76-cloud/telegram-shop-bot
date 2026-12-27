@@ -96,6 +96,38 @@ def init_yl_db() -> None:
                 )
                 """,
                 """
+                CREATE TABLE IF NOT EXISTS yl_imported_services (
+                    id SERIAL PRIMARY KEY,
+                    provider_id TEXT NOT NULL DEFAULT 'younlocker',
+                    service_id TEXT NOT NULL,
+                    tool_id INTEGER NOT NULL,
+                    destination TEXT NOT NULL DEFAULT 'BUY',
+                    original_name TEXT NOT NULL,
+                    supplier_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    selling_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    profit DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    category TEXT NOT NULL DEFAULT 'Digital Tool',
+                    raw_api_info TEXT NOT NULL DEFAULT '{}',
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    is_hidden INTEGER NOT NULL DEFAULT 0,
+                    imported_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(provider_id, service_id)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS yl_service_sync_history (
+                    id SERIAL PRIMARY KEY,
+                    synced_by TEXT NOT NULL DEFAULT 'admin',
+                    added_count INTEGER NOT NULL DEFAULT 0,
+                    updated_count INTEGER NOT NULL DEFAULT 0,
+                    unavailable_count INTEGER NOT NULL DEFAULT 0,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                )
+                """,
+                """
                 CREATE TABLE IF NOT EXISTS yl_audit_logs (
                     id SERIAL PRIMARY KEY,
                     user_id BIGINT NOT NULL,
@@ -178,9 +210,44 @@ def init_yl_db() -> None:
                     raw_body TEXT NOT NULL DEFAULT '',
                     received_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS yl_imported_services (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL DEFAULT 'younlocker',
+                    service_id TEXT NOT NULL,
+                    tool_id INTEGER NOT NULL,
+                    destination TEXT NOT NULL DEFAULT 'BUY',
+                    original_name TEXT NOT NULL,
+                    supplier_price REAL NOT NULL DEFAULT 0,
+                    selling_price REAL NOT NULL DEFAULT 0,
+                    currency TEXT NOT NULL DEFAULT 'USD',
+                    profit REAL NOT NULL DEFAULT 0,
+                    category TEXT NOT NULL DEFAULT 'Digital Tool',
+                    raw_api_info TEXT NOT NULL DEFAULT '{}',
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    is_hidden INTEGER NOT NULL DEFAULT 0,
+                    imported_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(provider_id, service_id)
+                );
+                CREATE TABLE IF NOT EXISTS yl_service_sync_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    synced_by TEXT NOT NULL DEFAULT 'admin',
+                    added_count INTEGER NOT NULL DEFAULT 0,
+                    updated_count INTEGER NOT NULL DEFAULT 0,
+                    unavailable_count INTEGER NOT NULL DEFAULT 0,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
-        # Safe backward-compatible migrations for existing yl_orders & yl_payments tables
+        # Safe backward-compatible migrations for existing yl_services, yl_orders & yl_payments tables
+        try:
+            if getattr(conn, "is_postgres", False):
+                conn.execute("ALTER TABLE yl_services ADD COLUMN IF NOT EXISTS is_available INTEGER NOT NULL DEFAULT 1")
+            else:
+                conn.execute("ALTER TABLE yl_services ADD COLUMN is_available INTEGER NOT NULL DEFAULT 1")
+        except Exception:
+            pass
         try:
             if getattr(conn, "is_postgres", False):
                 conn.execute("ALTER TABLE yl_orders ADD COLUMN IF NOT EXISTS delivery_status TEXT NOT NULL DEFAULT 'PENDING'")
@@ -214,16 +281,23 @@ def log_audit(user_id: int, action: str, ref_id: str = "", details: str = "") ->
         pass
 
 
-def sync_services(services: list[dict[str, Any]]) -> tuple[int, int]:
-    """Upsert services from YounLocker API WITHOUT overwriting Admin selling_price or is_enabled."""
+def sync_services(services: list[dict[str, Any]], synced_by: str = "admin") -> tuple[int, int, list[str]]:
+    """Upsert services from YounLocker API WITHOUT overwriting Admin selling_price or is_enabled.
+
+    Detects services that disappeared from provider API and marks them unavailable.
+    Returns (added, updated, newly_unavailable_names).
+    """
     now = _now()
     added = 0
     updated = 0
+    seen_ids: set[str] = set()
+    newly_unavail: list[str] = []
     with db.get_conn() as conn:
         for s in services:
             sid = str(s.get("service_id") or "").strip()
             if not sid:
                 continue
+            seen_ids.add(sid)
             existing = conn.execute(
                 "SELECT service_id, selling_price, profit_margin FROM yl_services WHERE service_id = ?",
                 (sid,),
@@ -236,7 +310,7 @@ def sync_services(services: list[dict[str, Any]]) -> tuple[int, int]:
                     """
                     UPDATE yl_services
                     SET group_name = ?, service_name = ?, provider_price = ?, delivery_time = ?,
-                        requires_custom_json = ?, raw_info_json = ?, updated_at = ?
+                        requires_custom_json = ?, raw_info_json = ?, is_available = 1, updated_at = ?
                     WHERE service_id = ?
                     """,
                     (
@@ -250,16 +324,24 @@ def sync_services(services: list[dict[str, Any]]) -> tuple[int, int]:
                         sid,
                     ),
                 )
+                # Update supplier_price on imported record without touching Admin selling_price
+                conn.execute(
+                    """
+                    UPDATE yl_imported_services
+                    SET supplier_price = ?, profit = ROUND(selling_price - ?, 2), raw_api_info = ?, updated_at = ?
+                    WHERE provider_id = 'younlocker' AND service_id = ?
+                    """,
+                    (pprice, pprice, raw_json, now, sid),
+                )
                 updated += 1
             else:
-                # Default selling price = provider price until Admin sets selling price / margin
                 conn.execute(
                     """
                     INSERT INTO yl_services (
                         service_id, group_name, service_name, provider_price, selling_price,
-                        profit_margin, delivery_time, requires_custom_json, is_enabled, raw_info_json, updated_at
+                        profit_margin, delivery_time, requires_custom_json, is_enabled, is_available, raw_info_json, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, 0, 1, ?, ?)
                     """,
                     (
                         sid,
@@ -274,14 +356,43 @@ def sync_services(services: list[dict[str, Any]]) -> tuple[int, int]:
                     ),
                 )
                 added += 1
-    return added, updated
+
+        if seen_ids:
+            all_rows = conn.execute("SELECT service_id, service_name, is_available FROM yl_services").fetchall()
+            for r in all_rows:
+                if str(r["service_id"]) not in seen_ids and int(r["is_available"] or 0) == 1:
+                    conn.execute("UPDATE yl_services SET is_available = 0, updated_at = ? WHERE service_id = ?", (now, r["service_id"]))
+                    newly_unavail.append(str(r["service_name"]))
+                    imp = conn.execute(
+                        "SELECT tool_id FROM yl_imported_services WHERE provider_id = 'younlocker' AND service_id = ? AND is_active = 1",
+                        (r["service_id"],),
+                    ).fetchone()
+                    if imp:
+                        conn.execute("UPDATE tools SET is_available = 0, updated_at = ? WHERE id = ?", (now, int(imp["tool_id"])))
+
+        conn.execute(
+            """
+            INSERT INTO yl_service_sync_history (synced_by, added_count, updated_count, unavailable_count, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (str(synced_by), added, updated, len(newly_unavail), ", ".join(newly_unavail[:5]), now),
+        )
+    return added, updated, newly_unavail
 
 
 def list_groups(enabled_only: bool = True) -> list[str]:
     with db.get_conn() as conn:
         if enabled_only:
             rows = conn.execute(
-                "SELECT DISTINCT group_name FROM yl_services WHERE is_enabled = 1 ORDER BY group_name ASC"
+                """
+                SELECT DISTINCT group_name FROM yl_services s
+                WHERE s.is_enabled = 1 AND s.is_available = 1
+                  AND NOT EXISTS (
+                      SELECT 1 FROM yl_imported_services imp
+                      WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1
+                  )
+                ORDER BY group_name ASC
+                """
             ).fetchall()
         else:
             rows = conn.execute(
@@ -295,16 +406,256 @@ def list_services(group_name: str | None = None, enabled_only: bool = True) -> l
         conds = []
         params: list[Any] = []
         if enabled_only:
-            conds.append("is_enabled = 1")
+            # Global Duplicate Protection: hide original YounLocker entry when actively imported into Buy/Rent
+            conds.append("s.is_enabled = 1")
+            conds.append("s.is_available = 1")
+            conds.append(
+                "NOT EXISTS (SELECT 1 FROM yl_imported_services imp WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1)"
+            )
         if group_name:
-            conds.append("group_name = ?")
+            conds.append("s.group_name = ?")
             params.append(group_name)
         where = ("WHERE " + " AND ".join(conds)) if conds else ""
         rows = conn.execute(
-            f"SELECT * FROM yl_services {where} ORDER BY group_name ASC, service_name ASC",
+            f"""
+            SELECT s.*,
+                   (SELECT imp.destination FROM yl_imported_services imp WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1 LIMIT 1) AS imported_dest,
+                   (SELECT imp.tool_id FROM yl_imported_services imp WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1 LIMIT 1) AS imported_tool_id
+            FROM yl_services s
+            {where}
+            ORDER BY s.group_name ASC, s.service_name ASC
+            """,
             tuple(params),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def import_service(service_id: str, destination: str, admin_id: int = 0) -> dict[str, Any] | None:
+    """Smart Import: upsert (provider_id='younlocker', service_id) into tools + yl_imported_services without duplicates."""
+    import buy_rent_db as brdb
+    svc = get_service(service_id)
+    if not svc:
+        return None
+    dest = str(destination or "BUY").upper()
+    if dest not in ("BUY", "RENT", "BOTH"):
+        dest = "BUY"
+    now = _now()
+    buy_en = 1 if dest in ("BUY", "BOTH") else 0
+    rent_en = 1 if dest in ("RENT", "BOTH") else 0
+    sprice = round(float(svc.get("selling_price") or svc.get("provider_price") or 0), 2)
+    pprice = round(float(svc.get("provider_price") or 0), 4)
+    profit = round(sprice - pprice, 2)
+    cat = str(svc.get("group_name") or "Digital Tool").strip()[:60]
+    desc = f"⚡ Instant YounLocker Service\n⏱️ Est. Time: {svc.get('delivery_time') or 'Fast'}"
+
+    with db.get_conn() as conn:
+        existing = conn.execute(
+            "SELECT * FROM yl_imported_services WHERE provider_id = 'younlocker' AND service_id = ?",
+            (str(service_id),),
+        ).fetchone()
+        if existing:
+            ex = dict(existing)
+            tid = int(ex["tool_id"])
+            conn.execute(
+                """
+                UPDATE tools
+                SET name = ?, category = ?, buy_enabled = ?, buy_price = CASE WHEN buy_price > 0 THEN buy_price ELSE ? END,
+                    buy_delivery_mode = 'INSTANT',
+                    rent_enabled = ?, rent_daily_price = CASE WHEN rent_daily_price > 0 THEN rent_daily_price ELSE ? END,
+                    rent_delivery_mode = 'INSTANT',
+                    is_available = 1, is_deleted = 0, updated_at = ?
+                WHERE id = ?
+                """,
+                (svc["service_name"], cat, buy_en, sprice, rent_en, sprice, now, tid),
+            )
+            conn.execute(
+                """
+                UPDATE yl_imported_services
+                SET destination = ?, original_name = ?, supplier_price = ?, profit = ROUND(selling_price - ?, 2),
+                    category = ?, raw_api_info = ?, is_active = 1, is_hidden = 0, updated_at = ?
+                WHERE id = ?
+                """,
+                (dest, svc["service_name"], pprice, pprice, cat, svc.get("raw_info_json") or "{}", now, int(ex["id"])),
+            )
+            row = conn.execute("SELECT * FROM yl_imported_services WHERE id = ?", (int(ex["id"]),)).fetchone()
+            return dict(row)
+
+    # New import -> create tool + dynamic fields + imported record
+    tid = brdb.create_tool(
+        {
+            "name": svc["service_name"],
+            "category": cat,
+            "description": desc,
+            "buy_enabled": bool(buy_en),
+            "buy_price": sprice if buy_en else 0.0,
+            "buy_delivery_mode": "INSTANT",
+            "rent_enabled": bool(rent_en),
+            "rent_hourly_price": 0.0,
+            "rent_daily_price": sprice if rent_en else 0.0,
+            "rent_monthly_price": 0.0,
+            "rent_yearly_price": 0.0,
+            "rent_delivery_mode": "INSTANT",
+            "is_available": True,
+        }
+    )
+    try:
+        req_fields = json.loads(svc.get("requires_custom_json") or "[]")
+        for cf in req_fields:
+            if isinstance(cf, dict) and cf.get("fieldname"):
+                fn = str(cf["fieldname"]).strip()
+                ft = "EMAIL" if any(k in fn.lower() for k in ("email", "gmail", "mail")) else "TEXT"
+                md = "REQUIRED" if cf.get("required") else "OPTIONAL"
+                brdb.add_tool_field(tid, fn, str(cf.get("description") or ""), ft, md, "BOTH")
+    except Exception:
+        pass
+
+    with db.get_conn() as conn:
+        params = (
+            "younlocker",
+            str(service_id),
+            tid,
+            dest,
+            svc["service_name"],
+            pprice,
+            sprice,
+            "USD",
+            profit,
+            cat,
+            svc.get("raw_info_json") or "{}",
+            1,
+            0,
+            now,
+            now,
+        )
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO yl_imported_services (
+                    provider_id, service_id, tool_id, destination, original_name,
+                    supplier_price, selling_price, currency, profit, category,
+                    raw_api_info, is_active, is_hidden, imported_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """,
+                params,
+            )
+            imp_id = int(cur.fetchone()[0])
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO yl_imported_services (
+                    provider_id, service_id, tool_id, destination, original_name,
+                    supplier_price, selling_price, currency, profit, category,
+                    raw_api_info, is_active, is_hidden, imported_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                params,
+            )
+            imp_id = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM yl_imported_services WHERE id = ?", (imp_id,)).fetchone()
+        log_audit(admin_id, "YL_IMPORT_SERVICE", str(service_id), f"dest={dest} tool_id={tid}")
+        return dict(row)
+
+
+def list_imported_services(active_only: bool = True) -> list[dict[str, Any]]:
+    with db.get_conn() as conn:
+        where = "WHERE is_active = 1" if active_only else ""
+        rows = conn.execute(f"SELECT * FROM yl_imported_services {where} ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_imported_by_id(imp_id: int) -> dict[str, Any] | None:
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT * FROM yl_imported_services WHERE id = ?", (int(imp_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def get_imported_by_tool_id(tool_id: int) -> dict[str, Any] | None:
+    with db.get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM yl_imported_services WHERE tool_id = ? AND is_active = 1",
+            (int(tool_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def toggle_imported_visibility(imp_id: int) -> bool | None:
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT tool_id, is_hidden FROM yl_imported_services WHERE id = ?", (int(imp_id),)).fetchone()
+        if not row:
+            return None
+        new_hidden = 0 if int(row["is_hidden"]) == 1 else 1
+        now = _now()
+        conn.execute("UPDATE yl_imported_services SET is_hidden = ?, updated_at = ? WHERE id = ?", (new_hidden, now, int(imp_id)))
+        conn.execute("UPDATE tools SET is_available = ?, updated_at = ? WHERE id = ?", (0 if new_hidden else 1, now, int(row["tool_id"])))
+        return bool(new_hidden)
+
+
+def remove_imported_service(imp_id: int) -> bool:
+    """Safely remove import (preserves historical orders) and restores original YounLocker catalog visibility."""
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT tool_id FROM yl_imported_services WHERE id = ?", (int(imp_id),)).fetchone()
+        if not row:
+            return False
+        now = _now()
+        conn.execute("UPDATE yl_imported_services SET is_active = 0, updated_at = ? WHERE id = ?", (now, int(imp_id)))
+        conn.execute("UPDATE tools SET is_deleted = 1, is_available = 0, updated_at = ? WHERE id = ?", (now, int(row["tool_id"])))
+        return True
+
+
+def restore_imported_service(imp_id: int) -> bool:
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT tool_id FROM yl_imported_services WHERE id = ?", (int(imp_id),)).fetchone()
+        if not row:
+            return False
+        now = _now()
+        conn.execute("UPDATE yl_imported_services SET is_active = 1, is_hidden = 0, updated_at = ? WHERE id = ?", (now, int(imp_id)))
+        conn.execute("UPDATE tools SET is_deleted = 0, is_available = 1, updated_at = ? WHERE id = ?", (now, int(row["tool_id"])))
+        return True
+
+
+def update_imported_selling_price(imp_id: int, new_price: float) -> bool:
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT tool_id, supplier_price FROM yl_imported_services WHERE id = ?", (int(imp_id),)).fetchone()
+        if not row:
+            return False
+        sp = round(float(new_price), 2)
+        sup = float(row["supplier_price"] or 0)
+        prof = round(sp - sup, 2)
+        now = _now()
+        conn.execute(
+            "UPDATE yl_imported_services SET selling_price = ?, profit = ?, updated_at = ? WHERE id = ?",
+            (sp, prof, now, int(imp_id)),
+        )
+        conn.execute(
+            "UPDATE tools SET buy_price = CASE WHEN buy_enabled = 1 THEN ? ELSE buy_price END, rent_daily_price = CASE WHEN rent_enabled = 1 THEN ? ELSE rent_daily_price END, updated_at = ? WHERE id = ?",
+            (sp, sp, now, int(row["tool_id"])),
+        )
+        return True
+
+
+def list_sync_history(limit: int = 15) -> list[dict[str, Any]]:
+    with db.get_conn() as conn:
+        rows = conn.execute("SELECT * FROM yl_service_sync_history ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def detect_possible_duplicates() -> list[dict[str, Any]]:
+    """Flag services with different IDs but identical normalized names (never auto-deletes)."""
+    with db.get_conn() as conn:
+        yl_rows = conn.execute("SELECT service_id, service_name FROM yl_services WHERE is_available = 1").fetchall()
+        tool_rows = conn.execute("SELECT id, name FROM tools WHERE is_deleted = 0").fetchall()
+    by_name: dict[str, list[str]] = {}
+    for r in yl_rows:
+        key = str(r["service_name"] or "").strip().lower()
+        if key:
+            by_name.setdefault(key, []).append(f"YL:{r['service_id']}")
+    for r in tool_rows:
+        key = str(r["name"] or "").strip().lower()
+        if key:
+            by_name.setdefault(key, []).append(f"TOOL:{r['id']}")
+    return [{"name": k, "ids": v} for k, v in by_name.items() if len(v) > 1]
 
 
 def get_service(service_id: str) -> dict[str, Any] | None:
