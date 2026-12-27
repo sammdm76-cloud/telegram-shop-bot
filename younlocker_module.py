@@ -212,50 +212,52 @@ def handle_macrodroid_payment_sync(
     if not yldb.record_macrodroid_notif(notif_hash, amt, cur, tx_ref, "PROCESSING", "", raw_title, raw_body):
         return {"matched": True, "status": "DUPLICATE"}
 
-    # Try official Bakong API verification first on each eligible candidate
+    # Try official Bakong API verification first (with 1 short 2s retry for bank propagation)
     if not is_bakong_paused_fn():
         to_acc = get_bakong_account_fn()
-        for c in candidates:
-            md5 = str(c["md5"])
-            paid, api_tx, _reason = check_bakong_paid_fn(md5, float(c["amount"]), str(c.get("currency", cur)), to_acc)
-            if paid:
-                claimed, ord_row = yldb.claim_paid_order(
-                    md5,
-                    api_tx or tx_ref or md5,
-                    matched_by="MACRODROID+BAKONG",
-                    raw_notification=raw_combined,
-                )
-                if claimed and ord_row:
-                    yldb.update_macrodroid_notif_status(notif_hash, "MATCHED", md5)
-                    yldb.log_audit(ord_row["user_id"], "YL_MACRODROID_PAID", ord_row["order_code"], f"tx={api_tx or tx_ref or md5}")
-                    submit_younlocker_order_sync(ord_row, bot_token=bot_token, admin_ids=admin_ids, currency=currency)
-                    return {"matched": True, "status": "PAID", "md5": md5}
+        for attempt in range(2):
+            for c in candidates:
+                md5 = str(c["md5"])
+                paid, api_tx, _reason = check_bakong_paid_fn(md5, float(c["amount"]), str(c.get("currency", cur)), to_acc)
+                if paid:
+                    claimed, ord_row = yldb.claim_paid_order(
+                        md5,
+                        api_tx or tx_ref or md5,
+                        matched_by="MACRODROID+BAKONG",
+                        raw_notification=raw_combined,
+                    )
+                    if claimed and ord_row:
+                        yldb.update_macrodroid_notif_status(notif_hash, "MATCHED", md5)
+                        yldb.log_audit(ord_row["user_id"], "YL_MACRODROID_PAID", ord_row["order_code"], f"tx={api_tx or tx_ref or md5}")
+                        submit_younlocker_order_sync(ord_row, bot_token=bot_token, admin_ids=admin_ids, currency=currency)
+                        return {"matched": True, "status": "PAID", "md5": md5}
+            if attempt == 0 and not is_bakong_paused_fn():
+                time.sleep(2.0)
 
-    # If Bakong API is paused or pending, NEVER auto-submit if ambiguous; notify Admin with Approve/Reject
-    if len(candidates) == 1:
+    # Check if any Deposit KHQR invoice collides on the same amount/currency
+    khqr_collisions = []
+    try:
+        import db as _main_db
+        if hasattr(_main_db, "get_recent_pending_khqr_by_amount"):
+            khqr_collisions = _main_db.get_recent_pending_khqr_by_amount(amt, cur, max_age_minutes=30, limit=3) or []
+    except Exception:
+        khqr_collisions = []
+
+    # Uniquely matched 1-to-1 via authenticated MacroDroid webhook (no duplicate/collision) -> auto-process
+    if len(candidates) == 1 and not khqr_collisions:
         c = candidates[0]
         md5 = str(c["md5"])
-        yldb.update_macrodroid_notif_status(notif_hash, "PENDING_ADMIN", md5)
-        kb = {
-            "inline_keyboard": [
-                [
-                    {"text": f"✅ Verify & Submit (#{c['order_code']})", "callback_data": f"yl_adm:pay_ok:{md5}"},
-                    {"text": "❌ Reject", "callback_data": f"yl_adm:pay_no:{md5}"},
-                ]
-            ]
-        }
-        msg = (
-            f"🌐 <b>YounLocker Bakong Alert (MacroDroid)</b>\n\n"
-            f"🕒 Time: <code>{html.escape(ts)}</code>\n"
-            f"📝 Body: {html.escape(raw_body[:240])}\n"
-            f"🧾 Invoice: <b>#{html.escape(str(c['order_code']))}</b> ({html.escape(str(c['service_name']))})\n"
-            f"💵 Amount: <b>{amt} {cur}</b>\n"
-            + (f"🔖 Ref: <code>{html.escape(tx_ref)}</code>\n" if tx_ref else "")
-            + "\n⏳ <i>Admin អាចចុច Verify & Submit ខាងក្រោម៖</i>"
+        claimed, ord_row = yldb.claim_paid_order(
+            md5,
+            tx_ref or md5,
+            matched_by="MACRODROID_UNIQUE",
+            raw_notification=raw_combined,
         )
-        for aid in admin_ids:
-            _send_tg_sync(bot_token, aid, msg, kb)
-        return {"matched": True, "status": "PENDING_ADMIN", "md5": md5}
+        if claimed and ord_row:
+            yldb.update_macrodroid_notif_status(notif_hash, "MATCHED", md5)
+            yldb.log_audit(ord_row["user_id"], "YL_MACRODROID_AUTO", ord_row["order_code"], f"ref={tx_ref or md5}")
+            submit_younlocker_order_sync(ord_row, bot_token=bot_token, admin_ids=admin_ids, currency=currency)
+            return {"matched": True, "status": "PAID", "md5": md5}
 
     # Multiple invoices with identical amount/currency -> keep unmatched & PENDING, notify Admin
     yldb.update_macrodroid_notif_status(notif_hash, "AMBIGUOUS", "")
