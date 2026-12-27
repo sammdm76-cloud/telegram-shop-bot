@@ -8180,6 +8180,7 @@ def start_health_server() -> None:
                                     "price": float(t.get("buy_price") or 0),
                                     "delivery_mode": t.get("buy_delivery_mode", "INSTANT"),
                                     "description": t.get("description", ""),
+                                    "dynamic_fields": brdb.list_tool_fields(t["id"], scope="BUY", include_skip=False),
                                 }
                                 for t in buy_tools
                             ],
@@ -8202,6 +8203,7 @@ def start_health_server() -> None:
                                     ),
                                     "stock": 1 if t.get("is_available", 1) else 0,
                                     "description": t.get("description", ""),
+                                    "dynamic_fields": brdb.list_tool_fields(t["id"], scope="RENT", include_skip=False),
                                 }
                                 for t in tools
                             ],
@@ -8447,7 +8449,7 @@ def start_health_server() -> None:
                     return
 
                 if parsed.path == "/webapp/api/br_buy":
-                    import buy_rent_db as brdb
+                    import buy_rent_db as brdb, buy_rent_module as brm
                     tid = int(data.get("tool_id", 0) or 0)
                     it = brdb.get_tool(tid)
                     if not it or not it.get("buy_enabled") or not it.get("is_available", 1):
@@ -8457,6 +8459,19 @@ def start_health_server() -> None:
                     if total <= 0:
                         _send_json(self, 400, {"ok": False, "error": "តម្លៃមិនត្រឹមត្រូវ"})
                         return
+                    dyn_defs = brdb.list_tool_fields(tid, scope="BUY", include_skip=False)
+                    raw_df = data.get("dynamic_fields") or {}
+                    if not isinstance(raw_df, dict):
+                        raw_df = {}
+                    clean_df: dict[str, str] = {}
+                    for fd in dyn_defs:
+                        fn = str(fd.get("field_name") or "")
+                        val = str(raw_df.get(fn) or "").strip()[:300]
+                        err = brm.validate_dynamic_field_value(fd.get("field_type", "TEXT"), fn, fd.get("mode", "REQUIRED"), val)
+                        if err:
+                            _send_json(self, 400, {"ok": False, "error": err})
+                            return
+                        clean_df[fn] = val
                     if not db.deduct_user_credit(uid, total):
                         _send_json(self, 402, {"ok": False, "error": "Credit មិនគ្រប់គ្រាន់ទេ សូមដាក់ប្រាក់បន្ថែម!"})
                         return
@@ -8481,12 +8496,10 @@ def start_health_server() -> None:
                         cust_username=cust_u,
                         cust_gmail=cust_g,
                         cust_phone=cust_p,
+                        dynamic_fields=clean_df,
                     )
-                    cust_info_block = (
-                        f"\n👤 Username: <code>{html.escape(cust_u or 'Not Provided')}</code>"
-                        f"\n📧 Gmail: <code>{html.escape(cust_g or 'Not Provided')}</code>"
-                        f"\n📞 Phone: <code>{html.escape(cust_p or 'Not Provided')}</code>"
-                    )
+                    df_html = brm.format_dynamic_fields_html(order, for_admin=True)
+                    cust_info_block = f"\n{df_html}" if df_html else ""
                     import order_notifier
                     delivered_txt = ""
                     if mode == "INSTANT":
@@ -8558,6 +8571,20 @@ def start_health_server() -> None:
                     picked = next((x for x in dur_opts if x[0] == req_dur), dur_opts[0])
                     dur_key, unit_price = picked
                     total = round(unit_price * qty, 2)
+                    import buy_rent_module as brm
+                    dyn_defs = brdb.list_tool_fields(tid, scope="RENT", include_skip=False)
+                    raw_df = data.get("dynamic_fields") or {}
+                    if not isinstance(raw_df, dict):
+                        raw_df = {}
+                    clean_df: dict[str, str] = {}
+                    for fd in dyn_defs:
+                        fn = str(fd.get("field_name") or "")
+                        val = str(raw_df.get(fn) or "").strip()[:300]
+                        err = brm.validate_dynamic_field_value(fd.get("field_type", "TEXT"), fn, fd.get("mode", "REQUIRED"), val)
+                        if err:
+                            _send_json(self, 400, {"ok": False, "error": err})
+                            return
+                        clean_df[fn] = val
                     if not db.deduct_user_credit(uid, total):
                         _send_json(self, 402, {"ok": False, "error": "Credit មិនគ្រប់គ្រាន់ទេ សូមដាក់ប្រាក់បន្ថែម!"})
                         return
@@ -8575,7 +8602,10 @@ def start_health_server() -> None:
                         delivery_mode=str(it.get("rent_delivery_mode") or "MANUAL"),
                         payment_tx_ref=f"wa_rent:{uid}:{tid}:{int(time.time() * 1000)}",
                         initial_status="PENDING",
+                        dynamic_fields=clean_df,
                     )
+                    df_html = brm.format_dynamic_fields_html(order, for_admin=True)
+                    df_suffix = f"\n{df_html}" if df_html else ""
                     import order_notifier
                     order_id = order["id"]
                     order_notifier.notify_customer_order_sync(
@@ -8597,7 +8627,7 @@ def start_health_server() -> None:
                             f"📦 ឈ្មោះ៖ <b>{html.escape(str(it['name']))}</b> ({dur_key})\n"
                             f"💵 សរុប៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួច)\n"
                             f"👤 ភ្ញៀវ៖ {html.escape(str(cname))} ({html.escape(uname)})\n"
-                            f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(note)}</code>",
+                            f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(note)}</code>{df_suffix}",
                             {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"br_adm:ord_view:{order_id}", "style": "primary"}]]},
                         ),
                         daemon=True,

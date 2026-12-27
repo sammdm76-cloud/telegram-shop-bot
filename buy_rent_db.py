@@ -5,6 +5,7 @@ without modifying any existing User, Credit, Payment, Bakong, or Refund tables.
 """
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime
 from typing import Any
@@ -93,6 +94,19 @@ def init_br_db() -> None:
                     created_at TEXT NOT NULL
                 )
                 """,
+                """
+                CREATE TABLE IF NOT EXISTS tool_dynamic_fields (
+                    id SERIAL PRIMARY KEY,
+                    tool_id INTEGER NOT NULL,
+                    scope TEXT NOT NULL DEFAULT 'BOTH',
+                    field_name TEXT NOT NULL,
+                    field_desc TEXT NOT NULL DEFAULT '',
+                    field_type TEXT NOT NULL DEFAULT 'TEXT',
+                    mode TEXT NOT NULL DEFAULT 'REQUIRED',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                )
+                """,
             ]
             for sql in stmts:
                 conn.execute(sql)
@@ -165,9 +179,21 @@ def init_br_db() -> None:
                     note TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS tool_dynamic_fields (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tool_id INTEGER NOT NULL,
+                    scope TEXT NOT NULL DEFAULT 'BOTH',
+                    field_name TEXT NOT NULL,
+                    field_desc TEXT NOT NULL DEFAULT '',
+                    field_type TEXT NOT NULL DEFAULT 'TEXT',
+                    mode TEXT NOT NULL DEFAULT 'REQUIRED',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
-        # Safe backward-compatible migration for optional customer info columns
+        # Safe backward-compatible migration for optional customer info & dynamic fields columns
         for col in ("cust_username", "cust_gmail", "cust_phone"):
             try:
                 if getattr(conn, "is_postgres", False):
@@ -176,6 +202,13 @@ def init_br_db() -> None:
                     conn.execute(f"ALTER TABLE br_orders ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
             except Exception:
                 pass
+        try:
+            if getattr(conn, "is_postgres", False):
+                conn.execute("ALTER TABLE br_orders ADD COLUMN IF NOT EXISTS dynamic_fields_json TEXT NOT NULL DEFAULT '{}'")
+            else:
+                conn.execute("ALTER TABLE br_orders ADD COLUMN dynamic_fields_json TEXT NOT NULL DEFAULT '{}'")
+        except Exception:
+            pass
         # Clear legacy tool_rentals stock so old items never appear in Broadcast or Mini App
         try:
             conn.execute("DELETE FROM tool_rentals")
@@ -315,6 +348,115 @@ def soft_delete_tool(tool_id: int) -> bool:
         return getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) > 0
 
 
+def list_tool_fields(
+    tool_id: int,
+    scope: str | None = None,
+    include_skip: bool = True,
+) -> list[dict[str, Any]]:
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM tool_dynamic_fields WHERE tool_id = ? ORDER BY sort_order ASC, id ASC",
+            (int(tool_id),),
+        ).fetchall()
+    out = []
+    sc = str(scope or "").upper()
+    for r in rows:
+        d = dict(r)
+        if not include_skip and str(d.get("mode", "")).upper() == "SKIP":
+            continue
+        fscope = str(d.get("scope", "BOTH")).upper()
+        if sc and fscope != "BOTH" and fscope != sc:
+            continue
+        out.append(d)
+    return out
+
+
+def get_tool_field(field_id: int) -> dict[str, Any] | None:
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT * FROM tool_dynamic_fields WHERE id = ?", (int(field_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def add_tool_field(
+    tool_id: int,
+    field_name: str,
+    field_desc: str = "",
+    field_type: str = "TEXT",
+    mode: str = "REQUIRED",
+    scope: str = "BOTH",
+) -> int:
+    now = _now()
+    with db.get_conn() as conn:
+        row = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM tool_dynamic_fields WHERE tool_id = ?",
+            (int(tool_id),),
+        ).fetchone()
+        nxt_order = int((row["m"] if row else 0) or 0) + 1
+        params = (
+            int(tool_id),
+            str(scope or "BOTH").upper(),
+            str(field_name).strip()[:80],
+            str(field_desc or "").strip()[:200],
+            str(field_type or "TEXT").upper(),
+            str(mode or "REQUIRED").upper(),
+            nxt_order,
+            now,
+        )
+        if getattr(conn, "is_postgres", False):
+            cur = conn.execute(
+                """
+                INSERT INTO tool_dynamic_fields (tool_id, scope, field_name, field_desc, field_type, mode, sort_order, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """,
+                params,
+            )
+            return int(cur.fetchone()[0])
+        cur = conn.execute(
+            """
+            INSERT INTO tool_dynamic_fields (tool_id, scope, field_name, field_desc, field_type, mode, sort_order, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            params,
+        )
+        return int(cur.lastrowid)
+
+
+def update_tool_field_meta(field_id: int, **kwargs: Any) -> bool:
+    allowed = {"field_name", "field_desc", "field_type", "mode", "scope", "sort_order"}
+    updates = [(k, v) for k, v in kwargs.items() if k in allowed]
+    if not updates:
+        return False
+    sets = ", ".join(f"{k} = ?" for k, _ in updates)
+    vals = [v for _, v in updates] + [int(field_id)]
+    with db.get_conn() as conn:
+        conn.execute(f"UPDATE tool_dynamic_fields SET {sets} WHERE id = ?", tuple(vals))
+        return True
+
+
+def delete_tool_field(field_id: int) -> bool:
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM tool_dynamic_fields WHERE id = ?", (int(field_id),))
+        return True
+
+
+def move_tool_field(field_id: int, direction: str) -> bool:
+    f = get_tool_field(field_id)
+    if not f:
+        return False
+    fields = list_tool_fields(int(f["tool_id"]), include_skip=True)
+    idx = next((i for i, x in enumerate(fields) if int(x["id"]) == int(field_id)), -1)
+    if idx < 0:
+        return False
+    swap_idx = idx - 1 if direction == "up" else idx + 1
+    if swap_idx < 0 or swap_idx >= len(fields):
+        return False
+    other = fields[swap_idx]
+    with db.get_conn() as conn:
+        conn.execute("UPDATE tool_dynamic_fields SET sort_order = ? WHERE id = ?", (int(other["sort_order"]), int(f["id"])))
+        conn.execute("UPDATE tool_dynamic_fields SET sort_order = ? WHERE id = ?", (int(f["sort_order"]), int(other["id"])))
+    return True
+
+
 def create_br_order(
     user_id: int,
     username: str | None,
@@ -330,12 +472,14 @@ def create_br_order(
     cust_username: str = "",
     cust_gmail: str = "",
     cust_phone: str = "",
+    dynamic_fields: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     now = _now()
     code = f"HU{int(time.time() * 1000) % 100000000}"
     cu = str(cust_username or "").strip()[:120]
     cg = str(cust_gmail or "").strip()[:160]
     cp = str(cust_phone or "").strip()[:60]
+    df_json = json.dumps(dynamic_fields or {}, ensure_ascii=False)
     with db.get_conn() as conn:
         existing = conn.execute(
             "SELECT * FROM br_orders WHERE payment_tx_ref = ?", (payment_tx_ref,)
@@ -359,6 +503,7 @@ def create_br_order(
             cu,
             cg,
             cp,
+            df_json,
             now,
             now,
         )
@@ -369,10 +514,10 @@ def create_br_order(
                     order_code, user_id, username, customer_name,
                     tool_id, tool_name, order_type, rental_duration,
                     amount_paid, delivery_mode, status, payment_tx_ref,
-                    cust_username, cust_gmail, cust_phone,
+                    cust_username, cust_gmail, cust_phone, dynamic_fields_json,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """,
                 params,
@@ -385,10 +530,10 @@ def create_br_order(
                     order_code, user_id, username, customer_name,
                     tool_id, tool_name, order_type, rental_duration,
                     amount_paid, delivery_mode, status, payment_tx_ref,
-                    cust_username, cust_gmail, cust_phone,
+                    cust_username, cust_gmail, cust_phone, dynamic_fields_json,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 params,
             )

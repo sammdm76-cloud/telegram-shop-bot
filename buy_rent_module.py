@@ -6,7 +6,9 @@ Admin auth (is_admin), and Customer Support/Refund system without modifying them
 from __future__ import annotations
 
 import html
+import json
 import logging
+import re
 from typing import Callable
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -69,6 +71,54 @@ MD_LINK, MD_FILE, MD_INSTR, MD_ACT = range(221, 225)
 SO_QUERY = 225
 ST_QUERY = 226
 CB_USERNAME, CB_GMAIL, CB_PHONE, CB_CONFIRM = range(227, 231)
+DF_INPUT, DF_CONFIRM = range(231, 233)
+ADM_DF_NAME, ADM_DF_DESC, ADM_DF_TYPE, ADM_DF_MODE, ADM_DF_SCOPE, ADM_DF_EDIT_TXT = range(233, 239)
+
+FIELD_TYPES = ("TEXT", "EMAIL", "USERNAME", "PHONE", "PASSWORD", "NUMBER")
+FIELD_MODES = ("REQUIRED", "OPTIONAL", "SKIP")
+FIELD_SCOPES = ("BOTH", "BUY", "RENT")
+
+
+def validate_dynamic_field_value(field_type: str, field_name: str, mode: str, raw_val: str) -> str | None:
+    """Validate a single dynamic field value by mode & field_type. Returns error string or None."""
+    val = str(raw_val or "").strip()
+    m = str(mode or "REQUIRED").upper()
+    ft = str(field_type or "TEXT").upper()
+    if m == "REQUIRED" and not val:
+        return f"⚠️ {field_name} ត្រូវតែបំពេញ!"
+    if not val:
+        return None
+    if len(val) > 300:
+        return f"⚠️ {field_name} វែងពេក (អតិបរមា 300 តួអក្សរ)!"
+    if ft == "EMAIL" and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", val):
+        return f"⚠️ សូមវាយបញ្ចូល {field_name} ជា Email ត្រឹមត្រូវ (ឧ. name@gmail.com)!"
+    if ft == "PHONE" and not re.match(r"^[+\d\s().-]{6,20}$", val):
+        return f"⚠️ សូមវាយបញ្ចូល {field_name} ជាលេខទូរស័ព្ទត្រឹមត្រូវ!"
+    if ft == "NUMBER" and not re.match(r"^-?\d+(?:\.\d+)?$", val.replace(" ", "")):
+        return f"⚠️ សូមវាយបញ្ចូល {field_name} ជាលេខត្រឹមត្រូវ!"
+    if ft == "USERNAME" and (" " in val or len(val) < 2):
+        return f"⚠️ {field_name} មិនត្រូវមានដកឃ្លាទេ (យ៉ាងតិច ២ តួអក្សរ)!"
+    return None
+
+
+def format_dynamic_fields_html(o: dict, for_admin: bool = True) -> str:
+    """Format dynamic_fields_json (and fallback legacy cust_* fields) cleanly for Admin/Customer."""
+    raw = o.get("dynamic_fields_json") or "{}"
+    try:
+        df = json.loads(raw) if isinstance(raw, str) else (raw if isinstance(raw, dict) else {})
+    except Exception:
+        df = {}
+    if isinstance(df, dict) and df:
+        lines = []
+        for k, v in df.items():
+            if v is None or str(v) == "":
+                lines.append(f"🔹 {html.escape(str(k))}: <i>Skipped (Optional)</i>")
+            else:
+                lines.append(f"🔹 {html.escape(str(k))}: <code>{html.escape(str(v))}</code>")
+        return "\n".join(lines)
+    if o.get("order_type") == "BUY" or o.get("cust_username") or o.get("cust_gmail") or o.get("cust_phone"):
+        return _cust_info_html(o)
+    return ""
 
 
 def _cust_info_html(o: dict) -> str:
@@ -290,6 +340,7 @@ def register_buy_rent_handlers(
         cust_username: str = "",
         cust_gmail: str = "",
         cust_phone: str = "",
+        dynamic_fields: dict | None = None,
     ) -> None:
         q = update.callback_query
         user = update.effective_user
@@ -329,9 +380,10 @@ def register_buy_rent_handlers(
                 cust_username=cust_username,
                 cust_gmail=cust_gmail,
                 cust_phone=cust_phone,
+                dynamic_fields=dynamic_fields,
             )
             await q.answer("✅ បង់ប្រាក់ជោគជ័យ!", show_alert=False)
-            info_block = _cust_info_html(order)
+            info_block = format_dynamic_fields_html(order, for_admin=True)
 
             if mode == "INSTANT":
                 ok, err = await _deliver_order_to_customer(
@@ -388,7 +440,135 @@ def register_buy_rent_handlers(
         finally:
             _IN_FLIGHT.discard(lock_key)
 
-    # ---------------- OPTIONAL CUSTOMER INFO BUY FLOW ----------------
+    # ---------------- OPTIONAL & DYNAMIC CUSTOMER INFO FLOW ----------------
+    async def _df_ask_next(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        draft = context.user_data.get("br_df_draft") or {}
+        fields = draft.get("fields") or []
+        idx = int(draft.get("idx") or 0)
+        if idx >= len(fields):
+            return await _df_show_summary(update, context)
+        f = fields[idx]
+        fname = str(f.get("field_name") or f"Field {idx + 1}")
+        fdesc = str(f.get("field_desc") or "").strip()
+        ftype = str(f.get("field_type") or "TEXT").upper()
+        fmode = str(f.get("mode") or "REQUIRED").upper()
+        kb_rows = []
+        if fmode == "OPTIONAL":
+            kb_rows.append([InlineKeyboardButton("⏭️ Skip (Optional)", callback_data="br:df_skip", style="primary")])
+        kb_rows.append([InlineKeyboardButton("🔙 Cancel", callback_data="br:df_cancel", style="danger")])
+        msg = (
+            f"📝 <b>បំពេញព័ត៌មាន ({idx + 1}/{len(fields)})</b>\n\n"
+            f"🔹 <b>{html.escape(fname)}</b> ({ftype}) — "
+            + ("<b>REQUIRED</b>" if fmode == "REQUIRED" else "<i>OPTIONAL</i>")
+            + (f"\nℹ️ {html.escape(fdesc)}" if fdesc else "")
+            + "\n\n👇 សូមវាយបញ្ចូលព័ត៌មានខាងក្រោម៖"
+        )
+        if update.callback_query:
+            await _edit_or_send(update, msg, InlineKeyboardMarkup(kb_rows))
+        else:
+            await update.message.reply_text(msg, reply_markup=InlineKeyboardMarkup(kb_rows), parse_mode="HTML")
+        return DF_INPUT
+
+    async def df_input_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        draft = context.user_data.get("br_df_draft")
+        if not draft:
+            return ConversationHandler.END
+        fields = draft.get("fields") or []
+        idx = int(draft.get("idx") or 0)
+        if idx >= len(fields):
+            return await _df_show_summary(update, context)
+        f = fields[idx]
+        val = (update.message.text or "").strip()
+        err = validate_dynamic_field_value(f.get("field_type", "TEXT"), f.get("field_name", ""), f.get("mode", "REQUIRED"), val)
+        if err:
+            await update.message.reply_text(err)
+            return DF_INPUT
+        draft["values"][str(f["field_name"])] = val
+        draft["idx"] = idx + 1
+        return await _df_ask_next(update, context)
+
+    async def df_skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        draft = context.user_data.get("br_df_draft")
+        if not draft:
+            await q.answer()
+            return ConversationHandler.END
+        fields = draft.get("fields") or []
+        idx = int(draft.get("idx") or 0)
+        if idx < len(fields) and str(fields[idx].get("mode", "")).upper() == "REQUIRED":
+            await q.answer("⚠️ Field នេះជា REQUIRED មិនអាច Skip បានទេ!", show_alert=True)
+            return DF_INPUT
+        await q.answer()
+        if idx < len(fields):
+            draft["values"][str(fields[idx]["field_name"])] = ""
+        draft["idx"] = idx + 1
+        return await _df_ask_next(update, context)
+
+    async def _df_show_summary(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        draft = context.user_data.get("br_df_draft") or {}
+        tid = int(draft.get("tid") or 0)
+        otype = str(draft.get("order_type") or "BUY")
+        dur = str(draft.get("dur") or "")
+        t = brdb.get_tool(tid)
+        if not t:
+            return ConversationHandler.END
+        if otype == "RENT":
+            pmap = {"HOURLY": t["rent_hourly_price"], "DAILY": t["rent_daily_price"], "MONTHLY": t["rent_monthly_price"], "YEARLY": t["rent_yearly_price"]}
+            price = round(float(pmap.get(dur, 0) or 0), 2)
+        else:
+            price = round(float(t.get("buy_price") or 0), 2)
+        vals = draft.get("values") or {}
+        val_lines = "\n".join(
+            f"• {html.escape(k)}: " + (f"<code>{html.escape(str(v))}</code>" if v else "<i>Skipped (Optional)</i>")
+            for k, v in vals.items()
+        ) or "<i>(No fields)</i>"
+        dur_line = f"⏱️ Duration: <b>{DUR_LABELS.get(dur, dur)}</b>\n" if otype == "RENT" else ""
+        msg = (
+            f"📋 <b>សង្ខេបការកម្ម៉ង់ ({otype})</b>\n\n"
+            f"🛠️ Product: <b>{html.escape(t['name'])}</b>\n"
+            f"{dur_line}"
+            f"💵 Amount: <b>{_fmt(price, currency)}</b>\n\n"
+            f"📝 <b>Submitted Info:</b>\n{val_lines}\n\n"
+            "👇 ចុច Confirm ដើម្បីបន្តបង់ប្រាក់៖"
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton(f"✅ Confirm & Pay ({_fmt(price, currency)})", callback_data="br:df_pay", style="success")],
+                [InlineKeyboardButton("🔙 Cancel", callback_data="br:df_cancel", style="danger")],
+            ]
+        )
+        if update.callback_query:
+            await _edit_or_send(update, msg, kb)
+        else:
+            await update.message.reply_text(msg, reply_markup=kb, parse_mode="HTML")
+        return DF_CONFIRM
+
+    async def df_pay_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        draft = context.user_data.pop("br_df_draft", None) or {}
+        tid = int(draft.get("tid") or 0)
+        otype = str(draft.get("order_type") or "BUY")
+        dur = str(draft.get("dur") or "")
+        vals = draft.get("values") or {}
+        if otype == "RENT":
+            await execute_rent(update, context, tid, dur, dynamic_fields=vals)
+        else:
+            await execute_buy(update, context, tid, dynamic_fields=vals)
+        return ConversationHandler.END
+
+    async def df_cancel_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        await q.answer()
+        draft = context.user_data.pop("br_df_draft", None) or {}
+        tid = int(draft.get("tid") or 0)
+        otype = str(draft.get("order_type") or "BUY")
+        if tid and otype == "RENT":
+            await show_rent_detail(update, context, tid)
+        elif tid:
+            await show_buy_detail(update, context, tid)
+        else:
+            await show_customer_menu(update, context)
+        return ConversationHandler.END
+
     async def cb_buy_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         q = update.callback_query
         tid = int(q.data.rsplit(":", 1)[1])
@@ -396,6 +576,11 @@ def register_buy_rent_handlers(
         if not t or not t["buy_enabled"] or not t["is_available"]:
             await q.answer("⚠️ Tool នេះមិនអាចទិញបានទេ!", show_alert=True)
             return ConversationHandler.END
+        dyn_fields = brdb.list_tool_fields(tid, scope="BUY", include_skip=False)
+        if dyn_fields:
+            await q.answer()
+            context.user_data["br_df_draft"] = {"tid": tid, "order_type": "BUY", "dur": "", "fields": dyn_fields, "idx": 0, "values": {}}
+            return await _df_ask_next(update, context)
         await q.answer()
         context.user_data["br_buy_info"] = {"tid": tid, "username": "", "gmail": "", "phone": ""}
         kb = InlineKeyboardMarkup(
@@ -605,7 +790,26 @@ def register_buy_rent_handlers(
         )
         await _edit_or_send(update, txt, kb)
 
-    async def execute_rent(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int, dur: str) -> None:
+    async def cb_rent_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        _, _, tid_s, dur = q.data.split(":", 3)
+        tid = int(tid_s)
+        dyn_fields = brdb.list_tool_fields(tid, scope="RENT", include_skip=False)
+        if dyn_fields:
+            await q.answer()
+            context.user_data["br_df_draft"] = {"tid": tid, "order_type": "RENT", "dur": dur, "fields": dyn_fields, "idx": 0, "values": {}}
+            return await _df_ask_next(update, context)
+        await q.answer()
+        await show_rent_confirm(update, context, tid, dur)
+        return ConversationHandler.END
+
+    async def execute_rent(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+        tid: int,
+        dur: str,
+        dynamic_fields: dict | None = None,
+    ) -> None:
         q = update.callback_query
         user = update.effective_user
         lock_key = (user.id, f"rent:{tid}:{dur}")
@@ -644,8 +848,11 @@ def register_buy_rent_handlers(
                 delivery_mode=mode,
                 payment_tx_ref=tx_ref,
                 initial_status="PENDING",
+                dynamic_fields=dynamic_fields,
             )
             await q.answer("✅ បង់ប្រាក់ជោគជ័យ!", show_alert=False)
+            df_block = format_dynamic_fields_html(order, for_admin=True)
+            df_suffix = f"\n\n{df_block}" if df_block else ""
 
             if mode == "INSTANT":
                 # IMPORTANT TIMER RULE: No parallel timer; source tool starts its own timer on login.
@@ -671,7 +878,7 @@ def register_buy_rent_handlers(
                     )
                     await _notify_admins(
                         context.bot,
-                        f"⏳ <b>New Instant Rent #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))}\n🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • ✅ COMPLETED",
+                        f"⏳ <b>New Instant Rent #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))}\n🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • ✅ COMPLETED{df_suffix}",
                     )
                 else:
                     await _edit_or_send(
@@ -698,7 +905,7 @@ def register_buy_rent_handlers(
                     context.bot,
                     f"⏳ <b>New Manual Rent Order #{order['order_code']}</b>\n"
                     f"👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n"
-                    f"🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • ⏳ PENDING",
+                    f"🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • ⏳ PENDING{df_suffix}",
                     InlineKeyboardMarkup([[InlineKeyboardButton("📦 Open Order", callback_data=f"br_adm:ord_view:{order['id']}", style="primary")]]),
                 )
         finally:
@@ -744,8 +951,9 @@ def register_buy_rent_handlers(
             f"🕒 Order Date: <code>{o['created_at']}</code>",
             f"📊 Status: <b>{STATUS_BADGES.get(o['status'], o['status'])}</b>",
         ]
-        if o.get("order_type") == "BUY" or o.get("cust_username") or o.get("cust_gmail") or o.get("cust_phone"):
-            lines.append("\n" + _cust_info_html(o))
+        df_block = format_dynamic_fields_html(o, for_admin=False)
+        if df_block:
+            lines.append("\n" + df_block)
         if d and o["status"] == "COMPLETED":
             lines.append("\n🎁 <b>Delivery Information:</b>")
             if d.get("rental_activation_info"):
@@ -863,6 +1071,9 @@ def register_buy_rent_handlers(
                     InlineKeyboardButton("📋 Instructions", callback_data=f"br_adm:ef:{tid}:login_instructions"),
                 ],
                 [
+                    InlineKeyboardButton("🧩 Dynamic Fields Manager", callback_data=f"br_adm:df_menu:{tid}", style="primary"),
+                ],
+                [
                     InlineKeyboardButton("🗑️ Delete Tool", callback_data=f"br_adm:del_ask:{tid}", style="danger"),
                     InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu"),
                 ],
@@ -910,8 +1121,9 @@ def register_buy_rent_handlers(
             f"📊 Status: <b>{STATUS_BADGES.get(o['status'], o['status'])}</b>\n"
             f"🕒 Created: <code>{o['created_at']}</code>"
         )
-        if o.get("order_type") == "BUY" or o.get("cust_username") or o.get("cust_gmail") or o.get("cust_phone"):
-            txt += "\n\n" + _cust_info_html(o)
+        df_block = format_dynamic_fields_html(o, for_admin=True)
+        if df_block:
+            txt += "\n\n" + df_block
         if d and d.get("error_message"):
             txt += f"\n⚠️ Last Error: <code>{html.escape(d['error_message'])}</code>"
         rows = []
@@ -1428,6 +1640,246 @@ def register_buy_rent_handlers(
             ok, err = await _deliver_order_to_customer(context.bot, o, link, fid, instr, act, delivered_by=uid)
             await q.answer("✅ Retry Succeeded!" if ok else f"⚠️ Failed: {err}", show_alert=True)
             await show_admin_order_detail(update, context, oid)
+        elif data.startswith("br_adm:df_menu:"):
+            await q.answer()
+            await show_admin_df_menu(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br_adm:df_view:"):
+            await q.answer()
+            await show_admin_df_detail(update, context, int(data.rsplit(":", 1)[1]))
+        elif data.startswith("br_adm:df_mode:"):
+            _, _, fid_s, new_mode = data.split(":", 3)
+            fid = int(fid_s)
+            brdb.update_tool_field_meta(fid, mode=new_mode)
+            await q.answer(f"✅ Mode -> {new_mode}")
+            await show_admin_df_detail(update, context, fid)
+        elif data.startswith("br_adm:df_type:"):
+            _, _, fid_s, new_type = data.split(":", 3)
+            fid = int(fid_s)
+            brdb.update_tool_field_meta(fid, field_type=new_type)
+            await q.answer(f"✅ Type -> {new_type}")
+            await show_admin_df_detail(update, context, fid)
+        elif data.startswith("br_adm:df_scope:"):
+            _, _, fid_s, new_sc = data.split(":", 3)
+            fid = int(fid_s)
+            brdb.update_tool_field_meta(fid, scope=new_sc)
+            await q.answer(f"✅ Scope -> {new_sc}")
+            await show_admin_df_detail(update, context, fid)
+        elif data.startswith("br_adm:df_mv:"):
+            _, _, fid_s, direction = data.split(":", 3)
+            fid = int(fid_s)
+            f = brdb.get_tool_field(fid)
+            brdb.move_tool_field(fid, direction)
+            await q.answer("↕️ Reordered")
+            if f:
+                await show_admin_df_menu(update, context, int(f["tool_id"]))
+        elif data.startswith("br_adm:df_del:"):
+            fid = int(data.rsplit(":", 1)[1])
+            f = brdb.get_tool_field(fid)
+            tid = int(f["tool_id"]) if f else 0
+            brdb.delete_tool_field(fid)
+            await q.answer("🗑️ Deleted Field")
+            if tid:
+                await show_admin_df_menu(update, context, tid)
+            else:
+                await show_admin_menu(update, context)
+
+    # ---------------- ADMIN DYNAMIC FIELDS MANAGER ----------------
+    async def show_admin_df_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
+        if not is_admin_fn(update.effective_user.id):
+            return
+        t = brdb.get_tool(tid)
+        if not t:
+            await show_admin_menu(update, context)
+            return
+        fields = brdb.list_tool_fields(tid, include_skip=True)
+        rows = []
+        for idx, f in enumerate(fields, 1):
+            badge = {"REQUIRED": "🔴 REQ", "OPTIONAL": "🟡 OPT", "SKIP": "⚪ SKIP"}.get(f["mode"], f["mode"])
+            rows.append([
+                InlineKeyboardButton(
+                    f"{idx}. {badge} • {f['field_name'][:20]} ({f['field_type']})",
+                    callback_data=f"br_adm:df_view:{f['id']}",
+                )
+            ])
+        rows.append([InlineKeyboardButton("➕ Add New Field", callback_data=f"br_adm:df_add:{tid}", style="success")])
+        rows.append([InlineKeyboardButton("🔙 Back to Tool", callback_data=f"br_adm:tool_view:{tid}", style="danger")])
+        txt = (
+            f"🧩 <b>Dynamic Fields Manager — {html.escape(t['name'])}</b>\n\n"
+            f"• Total Fields: <b>{len(fields)}</b>\n"
+            "• <b>REQ</b> = ភ្ញៀវត្រូវតែបំពេញ | <b>OPT</b> = អាច Skip បាន | <b>SKIP</b> = លាក់មិនបង្ហាញ\n"
+            "👇 ចុចលើ Field ដើម្បីកែ ឬផ្លាស់ប្តូរលំដាប់៖"
+        )
+        await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
+
+    async def show_admin_df_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, fid: int) -> None:
+        if not is_admin_fn(update.effective_user.id):
+            return
+        f = brdb.get_tool_field(fid)
+        if not f:
+            await show_admin_menu(update, context)
+            return
+        tid = int(f["tool_id"])
+        txt = (
+            f"🧩 <b>Field: {html.escape(f['field_name'])}</b>\n"
+            f"📝 Desc: <i>{html.escape(f.get('field_desc') or '-')}</i>\n"
+            f"🏷️ Type: <b>{f['field_type']}</b>\n"
+            f"⚙️ Mode: <b>{f['mode']}</b>\n"
+            f"📌 Applies To: <b>{f['scope']}</b>"
+        )
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("✏️ Edit Name", callback_data=f"br_adm:df_edit:{fid}:field_name"),
+                    InlineKeyboardButton("📝 Edit Desc", callback_data=f"br_adm:df_edit:{fid}:field_desc"),
+                ],
+                [
+                    InlineKeyboardButton("✅ REQUIRED" if f["mode"] == "REQUIRED" else "REQUIRED", callback_data=f"br_adm:df_mode:{fid}:REQUIRED", style="success" if f["mode"] == "REQUIRED" else "primary"),
+                    InlineKeyboardButton("✅ OPTIONAL" if f["mode"] == "OPTIONAL" else "OPTIONAL", callback_data=f"br_adm:df_mode:{fid}:OPTIONAL", style="success" if f["mode"] == "OPTIONAL" else "primary"),
+                    InlineKeyboardButton("✅ SKIP" if f["mode"] == "SKIP" else "SKIP", callback_data=f"br_adm:df_mode:{fid}:SKIP", style="success" if f["mode"] == "SKIP" else "primary"),
+                ],
+                [
+                    InlineKeyboardButton("TEXT", callback_data=f"br_adm:df_type:{fid}:TEXT"),
+                    InlineKeyboardButton("EMAIL", callback_data=f"br_adm:df_type:{fid}:EMAIL"),
+                    InlineKeyboardButton("USER", callback_data=f"br_adm:df_type:{fid}:USERNAME"),
+                ],
+                [
+                    InlineKeyboardButton("PHONE", callback_data=f"br_adm:df_type:{fid}:PHONE"),
+                    InlineKeyboardButton("PASS", callback_data=f"br_adm:df_type:{fid}:PASSWORD"),
+                    InlineKeyboardButton("NUM", callback_data=f"br_adm:df_type:{fid}:NUMBER"),
+                ],
+                [
+                    InlineKeyboardButton("BOTH", callback_data=f"br_adm:df_scope:{fid}:BOTH"),
+                    InlineKeyboardButton("BUY Only", callback_data=f"br_adm:df_scope:{fid}:BUY"),
+                    InlineKeyboardButton("RENT Only", callback_data=f"br_adm:df_scope:{fid}:RENT"),
+                ],
+                [
+                    InlineKeyboardButton("⬆️ Move Up", callback_data=f"br_adm:df_mv:{fid}:up"),
+                    InlineKeyboardButton("⬇️ Move Down", callback_data=f"br_adm:df_mv:{fid}:down"),
+                ],
+                [
+                    InlineKeyboardButton("🗑️ Delete Field", callback_data=f"br_adm:df_del:{fid}", style="danger"),
+                    InlineKeyboardButton("🔙 Back", callback_data=f"br_adm:df_menu:{tid}"),
+                ],
+            ]
+        )
+        await _edit_or_send(update, txt, kb)
+
+    async def adm_df_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        if not is_admin_fn(update.effective_user.id):
+            return ConversationHandler.END
+        q = update.callback_query
+        tid = int(q.data.rsplit(":", 1)[1])
+        await q.answer()
+        context.user_data["adm_df_new"] = {"tool_id": tid}
+        await _edit_or_send(
+            update,
+            "🧩 <b>Add Dynamic Field (1/5)</b>\n\nសូមវាយបញ្ចូល <b>Field Name</b> (ឧ. <code>UltraViewer ID</code>, <code>Gmail</code>, <code>Username</code>)៖",
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"br_adm:df_menu:{tid}", style="danger")]]),
+        )
+        return ADM_DF_NAME
+
+    async def adm_df_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        txt = (update.message.text or "").strip()[:80]
+        if not txt:
+            await update.message.reply_text("⚠️ សូមវាយ Field Name៖")
+            return ADM_DF_NAME
+        context.user_data["adm_df_new"]["field_name"] = txt
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⏭️ Skip Description", callback_data="br_adm:df_skip_desc")]])
+        await update.message.reply_text("🧩 <b>(2/5) Description / Hint</b> (ឬចុច Skip)៖", reply_markup=kb, parse_mode="HTML")
+        return ADM_DF_DESC
+
+    async def adm_df_desc_skip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await update.callback_query.answer()
+        context.user_data["adm_df_new"]["field_desc"] = ""
+        return await _adm_df_ask_type(update, context)
+
+    async def adm_df_desc_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data["adm_df_new"]["field_desc"] = (update.message.text or "").strip()[:200]
+        return await _adm_df_ask_type(update, context)
+
+    async def _adm_df_ask_type(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("📝 Text", callback_data="br_adm:df_nt:TEXT"), InlineKeyboardButton("📧 Email", callback_data="br_adm:df_nt:EMAIL")],
+                [InlineKeyboardButton("👤 Username", callback_data="br_adm:df_nt:USERNAME"), InlineKeyboardButton("📞 Phone", callback_data="br_adm:df_nt:PHONE")],
+                [InlineKeyboardButton("🔑 Password", callback_data="br_adm:df_nt:PASSWORD"), InlineKeyboardButton("🔢 Number", callback_data="br_adm:df_nt:NUMBER")],
+            ]
+        )
+        msg = "🧩 <b>(3/5) Select Field Type៖</b>"
+        if update.callback_query:
+            await _edit_or_send(update, msg, kb)
+        else:
+            await update.message.reply_text(msg, reply_markup=kb, parse_mode="HTML")
+        return ADM_DF_TYPE
+
+    async def adm_df_type(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        await q.answer()
+        context.user_data["adm_df_new"]["field_type"] = q.data.rsplit(":", 1)[1]
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🔴 REQUIRED", callback_data="br_adm:df_nm:REQUIRED", style="danger")],
+                [InlineKeyboardButton("🟡 OPTIONAL", callback_data="br_adm:df_nm:OPTIONAL", style="primary")],
+                [InlineKeyboardButton("⚪ SKIP (Hidden)", callback_data="br_adm:df_nm:SKIP")],
+            ]
+        )
+        await _edit_or_send(update, "🧩 <b>(4/5) Select Field Mode៖</b>", kb)
+        return ADM_DF_MODE
+
+    async def adm_df_mode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        await q.answer()
+        context.user_data["adm_df_new"]["mode"] = q.data.rsplit(":", 1)[1]
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🔄 BOTH (Buy & Rent)", callback_data="br_adm:df_ns:BOTH", style="success")],
+                [InlineKeyboardButton("🛒 BUY Only", callback_data="br_adm:df_ns:BUY"), InlineKeyboardButton("⏳ RENT Only", callback_data="br_adm:df_ns:RENT")],
+            ]
+        )
+        await _edit_or_send(update, "🧩 <b>(5/5) Applies To៖</b>", kb)
+        return ADM_DF_SCOPE
+
+    async def adm_df_scope(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        q = update.callback_query
+        await q.answer("✅ Field Added!")
+        data_new = context.user_data.pop("adm_df_new", {}) or {}
+        scope = q.data.rsplit(":", 1)[1]
+        tid = int(data_new.get("tool_id") or 0)
+        if tid and data_new.get("field_name"):
+            brdb.add_tool_field(
+                tool_id=tid,
+                field_name=data_new["field_name"],
+                field_desc=data_new.get("field_desc", ""),
+                field_type=data_new.get("field_type", "TEXT"),
+                mode=data_new.get("mode", "REQUIRED"),
+                scope=scope,
+            )
+        await show_admin_df_menu(update, context, tid)
+        return ConversationHandler.END
+
+    async def adm_df_edit_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        if not is_admin_fn(update.effective_user.id):
+            return ConversationHandler.END
+        q = update.callback_query
+        _, _, fid_s, col = q.data.split(":", 3)
+        fid = int(fid_s)
+        await q.answer()
+        context.user_data["adm_df_edit"] = (fid, col)
+        await _edit_or_send(
+            update,
+            f"✏️ សូមវាយតម្លៃថ្មីសម្រាប់ <b>{col}</b>៖",
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Cancel", callback_data=f"br_adm:df_view:{fid}", style="danger")]]),
+        )
+        return ADM_DF_EDIT_TXT
+
+    async def adm_df_edit_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        fid, col = context.user_data.pop("adm_df_edit", (0, ""))
+        val = (update.message.text or "").strip()[:200]
+        if fid and col in ("field_name", "field_desc") and (col == "field_desc" or val):
+            brdb.update_tool_field_meta(fid, **{col: val})
+            await update.message.reply_text("✅ Updated!")
+        await show_admin_df_detail(update, context, fid)
+        return ConversationHandler.END
 
     # Register conversations BEFORE the generic br:/br_adm: callback router
     app.add_handler(
@@ -1495,7 +1947,31 @@ def register_buy_rent_handlers(
     )
     app.add_handler(
         ConversationHandler(
-            entry_points=[CallbackQueryHandler(cb_buy_start, pattern="^br:buy_start:\\d+$")],
+            entry_points=[
+                CallbackQueryHandler(adm_df_add_start, pattern="^br_adm:df_add:\\d+$"),
+                CallbackQueryHandler(adm_df_edit_start, pattern="^br_adm:df_edit:\\d+:"),
+            ],
+            states={
+                ADM_DF_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, adm_df_name)],
+                ADM_DF_DESC: [
+                    CallbackQueryHandler(adm_df_desc_skip, pattern="^br_adm:df_skip_desc$"),
+                    MessageHandler(filters.TEXT & ~filters.COMMAND, adm_df_desc_txt),
+                ],
+                ADM_DF_TYPE: [CallbackQueryHandler(adm_df_type, pattern="^br_adm:df_nt:")],
+                ADM_DF_MODE: [CallbackQueryHandler(adm_df_mode, pattern="^br_adm:df_nm:")],
+                ADM_DF_SCOPE: [CallbackQueryHandler(adm_df_scope, pattern="^br_adm:df_ns:")],
+                ADM_DF_EDIT_TXT: [MessageHandler(filters.TEXT & ~filters.COMMAND, adm_df_edit_save)],
+            },
+            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:")],
+            allow_reentry=True,
+        )
+    )
+    app.add_handler(
+        ConversationHandler(
+            entry_points=[
+                CallbackQueryHandler(cb_buy_start, pattern="^br:buy_start:\\d+$"),
+                CallbackQueryHandler(cb_rent_start, pattern="^br:rent_pick:\\d+:"),
+            ],
             states={
                 CB_USERNAME: [
                     CallbackQueryHandler(cb_buy_skip, pattern="^br:buy_skip:(username|all)$"),
@@ -1512,8 +1988,18 @@ def register_buy_rent_handlers(
                 CB_CONFIRM: [
                     CallbackQueryHandler(cb_buy_pay, pattern="^br:buy_pay:(use|skip)$"),
                 ],
+                DF_INPUT: [
+                    CallbackQueryHandler(df_skip_cb, pattern="^br:df_skip$"),
+                    MessageHandler(filters.TEXT & ~filters.COMMAND, df_input_txt),
+                ],
+                DF_CONFIRM: [
+                    CallbackQueryHandler(df_pay_cb, pattern="^br:df_pay$"),
+                ],
             },
-            fallbacks=[CallbackQueryHandler(cb_buy_cancel, pattern="^br:buy_cancel$")],
+            fallbacks=[
+                CallbackQueryHandler(cb_buy_cancel, pattern="^br:buy_cancel$"),
+                CallbackQueryHandler(df_cancel_cb, pattern="^br:df_cancel$"),
+            ],
             allow_reentry=True,
         )
     )
