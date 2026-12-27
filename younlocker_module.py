@@ -909,7 +909,42 @@ def register_younlocker_handlers(
         )
         await _edit_or_send(update, "🌐 <b>YounLocker Management (Admin)</b>\nសូមជ្រើសរើសមុខងារគ្រប់គ្រងខាងក្រោម៖", kb)
 
+    async def _render_adm_search_results(update: Update, context: ContextTypes.DEFAULT_TYPE, kw: str) -> None:
+        context.user_data["yl_adm_last_ctx"] = ("search", kw)
+        svcs = [
+            s
+            for s in yldb.list_services(enabled_only=False)
+            if kw in str(s.get("service_name", "")).lower() or kw in str(s.get("group_name", "")).lower()
+        ]
+        rows = []
+        for s in svcs[:12]:
+            st = "🟢" if s["is_enabled"] else "🔴"
+            rows.append([
+                InlineKeyboardButton(_btn_svc_label(s["service_name"], s["selling_price"], currency, st), callback_data=f"yl_adm:stog:{s['service_id']}"),
+                InlineKeyboardButton("💵 Price", callback_data=f"yl_adm:setp:{s['service_id']}"),
+            ])
+        rows.append([InlineKeyboardButton("🔎 ស្វែងរកផ្សេង", callback_data="yl_adm:search", style="success")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")])
+        txt = f"🔎 លទ្ធផល Admin «<b>{html.escape(kw)}</b>» ({len(svcs)}) — ចុចឈ្មោះដើម្បី Enable/Disable ឬ 💵 Price៖"
+        if update.callback_query:
+            await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
+        else:
+            await update.message.reply_text(txt, reply_markup=InlineKeyboardMarkup(rows), parse_mode="HTML")
+
+    async def _return_to_last_adm_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        last = context.user_data.get("yl_adm_last_ctx")
+        if isinstance(last, tuple) and len(last) == 2:
+            kind, val = last
+            if kind == "search":
+                await _render_adm_search_results(update, context, str(val))
+                return
+            if kind in ("prices", "manage"):
+                await show_admin_services(update, context, int(val), mode=kind)
+                return
+        await show_admin_menu(update, context)
+
     async def show_admin_services(update: Update, context: ContextTypes.DEFAULT_TYPE, page: int = 0, mode: str = "manage") -> None:
+        context.user_data["yl_adm_last_ctx"] = (mode, page)
         svcs = yldb.list_services(enabled_only=False)
         per_page = 8
         total = len(svcs)
@@ -956,7 +991,7 @@ def register_younlocker_handlers(
             f"• API Price: <b>{_fmt(s['provider_price'], currency)}</b>\n"
             f"• Selling Price បច្ចុប្បន្ន: <b>{_fmt(s['selling_price'], currency)}</b>\n\n"
             "សូមវាយបញ្ចូលតម្លៃលក់ថ្មី (ឧ. <code>5.50</code>) ឬភាគរយ Profit (ឧ. <code>+20%</code>)៖",
-            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 បោះបង់", callback_data="yl_adm:menu", style="danger")]]),
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 បោះបង់", callback_data="yl_adm:back_list", style="danger")]]),
         )
         return YL_ADM_SET_PRICE
 
@@ -987,7 +1022,7 @@ def register_younlocker_handlers(
             yldb.set_service_price(sid, val)
             await update.message.reply_text(f"✅ បានកំណត់ Selling Price: <b>{_fmt(val, currency)}</b>", parse_mode="HTML")
         context.user_data.pop("yl_price_sid", None)
-        await show_admin_menu(update, context)
+        await _return_to_last_adm_list(update, context)
         return ConversationHandler.END
 
     async def show_my_payments(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1221,6 +1256,14 @@ def register_younlocker_handlers(
         elif data.startswith("yl_adm:prices:"):
             await q.answer()
             await show_admin_services(update, context, int(data.rsplit(":", 1)[1]), mode="prices")
+        elif data == "yl_adm:back_list":
+            await q.answer()
+            await _return_to_last_adm_list(update, context)
+        elif data.startswith("yl_adm:stog:"):
+            sid = data.split("yl_adm:stog:", 1)[1]
+            nxt = yldb.toggle_service(sid)
+            await q.answer("✅ Enabled" if nxt else "🔴 Disabled")
+            await _return_to_last_adm_list(update, context)
         elif data.startswith("yl_adm:tog:"):
             _, _, sid, pg = data.split(":", 3)
             nxt = yldb.toggle_service(sid)
@@ -1346,7 +1389,7 @@ def register_younlocker_handlers(
             states={
                 YL_ADM_SET_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, adm_set_price_save)],
             },
-            fallbacks=[CallbackQueryHandler(yl_callback_router, pattern="^yl_adm:menu$")],
+            fallbacks=[CallbackQueryHandler(yl_callback_router, pattern="^yl_adm:(menu|back_list)$")],
             allow_reentry=True,
         )
     )
@@ -1392,20 +1435,7 @@ def register_younlocker_handlers(
         if not is_admin_fn(update.effective_user.id):
             return ConversationHandler.END
         kw = (update.message.text or "").strip().lower()
-        svcs = [s for s in yldb.list_services(enabled_only=False) if kw in str(s.get("service_name", "")).lower() or kw in str(s.get("group_name", "")).lower()]
-        rows = []
-        for s in svcs[:12]:
-            st = "🟢" if s["is_enabled"] else "🔴"
-            rows.append([
-                InlineKeyboardButton(_btn_svc_label(s["service_name"], s["selling_price"], currency, st), callback_data=f"yl_adm:tog:{s['service_id']}:0"),
-                InlineKeyboardButton("💵 Price", callback_data=f"yl_adm:setp:{s['service_id']}"),
-            ])
-        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")])
-        await update.message.reply_text(
-            f"🔎 លទ្ធផល Admin «<b>{html.escape(kw)}</b>» ({len(svcs)}) — ចុចឈ្មោះដើម្បី Enable/Disable ឬ 💵 Price៖",
-            reply_markup=InlineKeyboardMarkup(rows),
-            parse_mode="HTML",
-        )
+        await _render_adm_search_results(update, context, kw)
         return ConversationHandler.END
 
     app.add_handler(
@@ -1420,7 +1450,7 @@ def register_younlocker_handlers(
         ConversationHandler(
             entry_points=[CallbackQueryHandler(yl_adm_search_start, pattern="^yl_adm:search$")],
             states={YL_ADM_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, yl_adm_search_run)]},
-            fallbacks=[CallbackQueryHandler(yl_callback_router, pattern="^yl_adm:menu$")],
+            fallbacks=[CallbackQueryHandler(yl_callback_router, pattern="^yl_adm:(menu|back_list)$")],
             allow_reentry=True,
         )
     )
