@@ -8128,6 +8128,25 @@ def start_health_server() -> None:
                                 ],
                             }
                         )
+                    import younlocker_db as yldb
+                    for yo in yldb.get_user_orders(uid, limit=15):
+                        rich_orders.append(
+                            {
+                                "id": yo["order_code"],
+                                "order_type": "INSTANT_SOURCE",
+                                "total_amount": float(yo["amount_paid"]),
+                                "status": yo["api_status"],
+                                "payment_method": "Bakong KHQR",
+                                "created_at": yo["created_at"],
+                                "items": [
+                                    {
+                                        "name": f"⚡ {yo['service_name']}" + (f" (Ref: {yo['api_reference_id']})" if yo.get("api_reference_id") else ""),
+                                        "qty": 1,
+                                        "price": float(yo["amount_paid"]),
+                                    }
+                                ],
+                            }
+                        )
                     rich_orders.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
                     _send_json(
                         self,
@@ -8205,6 +8224,17 @@ def start_health_server() -> None:
                                 for ph in aiodb.list_mobile_phones(available_only=False)
                             ],
                             "promotions": aiodb.list_promotions(active_only=True),
+                            "yl_services": [
+                                {
+                                    "service_id": ys["service_id"],
+                                    "group_name": ys.get("group_name", "General"),
+                                    "service_name": ys["service_name"],
+                                    "price": float(ys.get("selling_price") or 0),
+                                    "delivery_time": ys.get("delivery_time", ""),
+                                    "requires_custom": json.loads(ys.get("requires_custom_json") or "[]"),
+                                }
+                                for ys in yldb.list_services(enabled_only=True)
+                            ],
                             "resources": [
                                 _serialize_free_resource(r)
                                 for r in (db.get_free_resources() if hasattr(db, "get_free_resources") else [])
@@ -8643,6 +8673,112 @@ def start_health_server() -> None:
                         _send_json(self, 200, {"ok": True, "paid": True, "new_balance": new_bal})
                         return
                     _send_json(self, 200, {"ok": True, "paid": False, "message": f"នៅ PENDING ({reason[:60]})"})
+                    return
+
+                if parsed.path == "/webapp/api/yl_order":
+                    import younlocker_db as yldb
+                    sid = str(data.get("service_id") or "").strip()
+                    s = yldb.get_service(sid)
+                    if not s or not s.get("is_enabled"):
+                        _send_json(self, 404, {"ok": False, "error": "សេវាកម្មនេះមិនអាចប្រើបានទេ"})
+                        return
+                    amount = round(float(s.get("selling_price") or 0), 2)
+                    if amount <= 0:
+                        _send_json(self, 400, {"ok": False, "error": "តម្លៃមិនត្រឹមត្រូវ"})
+                        return
+                    raw_cf = data.get("custom_fields") or {}
+                    if not isinstance(raw_cf, dict):
+                        raw_cf = {}
+                    try:
+                        req_list = json.loads(s.get("requires_custom_json") or "[]")
+                    except Exception:
+                        req_list = []
+                    clean_cf: dict[str, str] = {}
+                    for cf in req_list:
+                        fn = str(cf.get("fieldname") or "").strip()
+                        if not fn:
+                            continue
+                        val = str(raw_cf.get(fn) or "").strip()[:200]
+                        if cf.get("required") and not val:
+                            _send_json(self, 400, {"ok": False, "error": f"សូមបំពេញ {fn}!"})
+                            return
+                        if val:
+                            clean_cf[fn] = val
+                    khqr_res = _create_bakong_qr(amount, f"WYL{uid}{int(time.time()) % 100000}")
+                    if not khqr_res:
+                        _send_json(self, 503, {"ok": False, "error": "មិនអាចបង្កើត Bakong KHQR បានទេ"})
+                        return
+                    png_bytes, md5 = khqr_res
+                    order = yldb.create_order_with_payment(
+                        user_id=uid,
+                        username=tg_user.get("username"),
+                        customer_name=tg_user.get("first_name") or "Customer",
+                        service_id=sid,
+                        service_name=s["service_name"],
+                        amount_paid=amount,
+                        custom_fields=clean_cf,
+                        md5=md5,
+                        to_account=_get_bakong_account(),
+                    )
+                    yldb.log_audit(uid, "YL_MINIAPP_CREATED", order["order_code"], f"svc={sid} amt={amount}")
+                    _send_json(
+                        self,
+                        200,
+                        {
+                            "ok": True,
+                            "order_id": order["order_code"],
+                            "md5": md5,
+                            "amount": amount,
+                            "qr_base64": base64.b64encode(png_bytes).decode("ascii"),
+                        },
+                    )
+                    return
+
+                if parsed.path == "/webapp/api/yl_check":
+                    import younlocker_db as yldb, younlocker_module as ylm
+                    md5 = str(data.get("md5") or "").strip()
+                    ord_row = yldb.get_order_by_md5(md5)
+                    if not ord_row or int(ord_row["user_id"]) != uid:
+                        _send_json(self, 404, {"ok": False, "paid": False, "message": "រកមិនឃើញវិក្កយបត្រ"})
+                        return
+                    if ord_row["payment_status"] == "PAID":
+                        _send_json(
+                            self,
+                            200,
+                            {
+                                "ok": True,
+                                "paid": True,
+                                "order_id": ord_row["order_code"],
+                                "api_status": ord_row["api_status"],
+                                "reference_id": ord_row.get("api_reference_id") or "",
+                            },
+                        )
+                        return
+                    paid, tx_id, reason = _check_bakong_paid(
+                        md5, float(ord_row["amount_paid"]), "USD", _get_bakong_account()
+                    )
+                    if not paid:
+                        _send_json(self, 200, {"ok": True, "paid": False, "message": f"នៅ PENDING ({reason[:60]})"})
+                        return
+                    claimed, claimed_ord = yldb.claim_paid_order(md5, tx_id or md5, matched_by="MINIAPP+BAKONG")
+                    if claimed and claimed_ord:
+                        yldb.log_audit(uid, "YL_MINIAPP_PAID", claimed_ord["order_code"], f"tx={tx_id or md5}")
+                        ok_sub, ref_or_err = ylm.submit_younlocker_order_sync(
+                            claimed_ord, bot_token=BOT_TOKEN, admin_ids=list(ADMIN_IDS), currency=CURRENCY
+                        )
+                        _send_json(
+                            self,
+                            200,
+                            {
+                                "ok": True,
+                                "paid": True,
+                                "order_id": claimed_ord["order_code"],
+                                "api_status": "SUBMITTED" if ok_sub else "MANUAL_REVIEW",
+                                "reference_id": ref_or_err if ok_sub else "",
+                            },
+                        )
+                        return
+                    _send_json(self, 200, {"ok": True, "paid": True, "order_id": ord_row["order_code"]})
                     return
 
                 if parsed.path == "/webapp/api/send_resource":
