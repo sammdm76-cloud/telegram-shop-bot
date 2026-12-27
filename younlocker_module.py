@@ -317,14 +317,30 @@ def register_younlocker_handlers(
                 pass
 
     # ---------------- CUSTOMER FLOW ----------------
-    async def show_customer_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        groups = yldb.list_groups(enabled_only=True)
+    async def show_customer_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, page: int = 0) -> None:
+        svcs = yldb.list_services(enabled_only=True)
+        per_page = 10
+        total = len(svcs)
+        max_page = max(0, (total - 1) // per_page)
+        page = max(0, min(page, max_page))
+        chunk = svcs[page * per_page : (page + 1) * per_page]
         rows = [
-            [InlineKeyboardButton(f"📂 {g}", callback_data=f"yl:grp:{i}:0", style="primary")]
-            for i, g in enumerate(groups[:20])
+            [
+                InlineKeyboardButton(
+                    f"⚡ {s['service_name'][:34]} • {_fmt(s['selling_price'], currency)}",
+                    callback_data=f"yl:svc:{s['service_id']}",
+                    style="primary",
+                )
+            ]
+            for s in chunk
         ]
-        # Store group index map in bot_data for short callback_data
-        context.bot_data["yl_groups_pub"] = groups
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"yl:all:{page - 1}"))
+        if page < max_page:
+            nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"yl:all:{page + 1}"))
+        if nav:
+            rows.append(nav)
         rows.append([
             InlineKeyboardButton("📦 My Orders", callback_data="yl:my_orders:0", style="success"),
             InlineKeyboardButton("💳 Payment History", callback_data="yl:my_payments:0", style="primary"),
@@ -334,8 +350,8 @@ def register_younlocker_handlers(
             InlineKeyboardButton("🔙 Back to Main Menu", callback_data="menu:home", style="danger"),
         ])
         msg = (
-            "🌐 <b>YounLocker Services</b>\n\n"
-            + ("សូមជ្រើសរើសប្រភេទសេវាកម្មខាងក្រោម៖" if groups else "<i>មិនទាន់មានសេវាកម្មដែលបានបើកដំណើរការនៅឡើយទេ។</i>")
+            f"🌐 <b>YounLocker Services</b> ({total})\n\n"
+            + (f"សូមជ្រើសរើសសេវាកម្មខាងក្រោម (ទំព័រ {page + 1}/{max_page + 1})៖" if svcs else "<i>មិនទាន់មានសេវាកម្មដែលបានបើកដំណើរការនៅឡើយទេ។</i>")
         )
         await _edit_or_send(update, msg, InlineKeyboardMarkup(rows))
 
@@ -1115,7 +1131,10 @@ def register_younlocker_handlers(
 
         if data == "yl:menu":
             await q.answer()
-            await show_customer_menu(update, context)
+            await show_customer_menu(update, context, 0)
+        elif data.startswith("yl:all:"):
+            await q.answer()
+            await show_customer_menu(update, context, int(data.rsplit(":", 1)[1]))
         elif data.startswith("yl:grp:"):
             await q.answer()
             _, _, gi, pg = data.split(":", 3)
