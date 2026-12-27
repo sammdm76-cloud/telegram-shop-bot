@@ -330,7 +330,39 @@ def register_younlocker_handlers(
                 pass
 
     # ---------------- CUSTOMER FLOW ----------------
+    async def _render_pub_search_results(update: Update, context: ContextTypes.DEFAULT_TYPE, kw: str) -> None:
+        context.user_data["yl_pub_last_ctx"] = ("search", kw)
+        svcs = [
+            s
+            for s in yldb.list_services(enabled_only=True)
+            if kw in str(s.get("service_name", "")).lower() or kw in str(s.get("group_name", "")).lower()
+        ]
+        rows = [
+            [InlineKeyboardButton(_btn_svc_label(s["service_name"], s["selling_price"], currency, "⚡"), callback_data=f"yl:svc:{s['service_id']}", style="primary")]
+            for s in svcs[:15]
+        ]
+        rows.append([InlineKeyboardButton("🔎 ស្វែងរកម្តងទៀត", callback_data="yl:search", style="success")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl:menu", style="danger")])
+        txt = f"🔎 លទ្ធផលស្វែងរក «<b>{html.escape(kw)}</b>» ({len(svcs)})៖"
+        if update.callback_query:
+            await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
+        else:
+            await update.message.reply_text(txt, reply_markup=InlineKeyboardMarkup(rows), parse_mode="HTML")
+
+    async def _return_to_last_pub_list(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        last = context.user_data.get("yl_pub_last_ctx")
+        if isinstance(last, tuple) and len(last) == 2:
+            kind, val = last
+            if kind == "search":
+                await _render_pub_search_results(update, context, str(val))
+                return
+            if kind == "all":
+                await show_customer_menu(update, context, int(val))
+                return
+        await show_customer_menu(update, context, 0)
+
     async def show_customer_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, page: int = 0) -> None:
+        context.user_data["yl_pub_last_ctx"] = ("all", page)
         svcs = yldb.list_services(enabled_only=True)
         per_page = 10
         total = len(svcs)
@@ -429,7 +461,7 @@ def register_younlocker_handlers(
         kb = InlineKeyboardMarkup(
             [
                 [InlineKeyboardButton(f"🛒 Order Now ({_fmt(s['selling_price'], currency)})", callback_data=f"yl:order:{sid}", style="success")],
-                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl:menu", style="danger")],
+                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl:back_list", style="danger")],
             ]
         )
         await _edit_or_send(update, txt, kb)
@@ -1184,6 +1216,9 @@ def register_younlocker_handlers(
         if data == "yl:menu":
             await q.answer()
             await show_customer_menu(update, context, 0)
+        elif data == "yl:back_list":
+            await q.answer()
+            await _return_to_last_pub_list(update, context)
         elif data.startswith("yl:all:"):
             await q.answer()
             await show_customer_menu(update, context, int(data.rsplit(":", 1)[1]))
@@ -1372,53 +1407,19 @@ def register_younlocker_handlers(
                 InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu")]]),
             )
 
-    app.add_handler(
-        ConversationHandler(
-            entry_points=[CallbackQueryHandler(yl_order_start, pattern="^yl:order:")],
-            states={
-                YL_CUSTOM_INPUT: [
-                    CallbackQueryHandler(yl_custom_skip, pattern="^yl:cf_skip$"),
-                    MessageHandler(filters.TEXT & ~filters.COMMAND, yl_custom_input_txt),
-                ],
-            },
-            fallbacks=[CallbackQueryHandler(yl_custom_cancel, pattern="^yl:cf_cancel$")],
-            allow_reentry=True,
-        )
-    )
-    app.add_handler(
-        ConversationHandler(
-            entry_points=[CallbackQueryHandler(adm_set_price_start, pattern="^yl_adm:setp:")],
-            states={
-                YL_ADM_SET_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, adm_set_price_save)],
-            },
-            fallbacks=[CallbackQueryHandler(yl_callback_router, pattern="^yl_adm:(menu|back_list)$")],
-            allow_reentry=True,
-        )
-    )
     async def yl_pub_search_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         q = update.callback_query
         await q.answer()
         await _edit_or_send(
             update,
             "🔎 <b>ស្វែងរកសេវាកម្ម Instant Source</b>\n\nសូមវាយបញ្ចូលឈ្មោះផលិតផល (ឧ. <code>UnlockTool</code>, <code>Android</code>, <code>EFT</code>)៖",
-            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl:menu", style="danger")]]),
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl:back_list", style="danger")]]),
         )
         return YL_PUB_SEARCH
 
     async def yl_pub_search_run(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         kw = (update.message.text or "").strip().lower()
-        svcs = [s for s in yldb.list_services(enabled_only=True) if kw in str(s.get("service_name", "")).lower() or kw in str(s.get("group_name", "")).lower()]
-        rows = [
-            [InlineKeyboardButton(_btn_svc_label(s["service_name"], s["selling_price"], currency, "⚡"), callback_data=f"yl:svc:{s['service_id']}", style="primary")]
-            for s in svcs[:15]
-        ]
-        rows.append([InlineKeyboardButton("🔎 ស្វែងរកម្តងទៀត", callback_data="yl:search", style="success")])
-        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl:menu", style="danger")])
-        await update.message.reply_text(
-            f"🔎 លទ្ធផលស្វែងរក «<b>{html.escape(kw)}</b>» ({len(svcs)})៖",
-            reply_markup=InlineKeyboardMarkup(rows),
-            parse_mode="HTML",
-        )
+        await _render_pub_search_results(update, context, kw)
         return ConversationHandler.END
 
     async def yl_adm_search_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -1429,7 +1430,7 @@ def register_younlocker_handlers(
         await _edit_or_send(
             update,
             "🔎 <b>ស្វែងរក Service (Admin)</b>\n\nសូមវាយបញ្ចូលឈ្មោះ Service ដើម្បី Enable/Disable ឬកំណត់តម្លៃ៖",
-            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")]]),
+            InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:back_list", style="danger")]]),
         )
         return YL_ADM_SEARCH
 
@@ -1440,19 +1441,45 @@ def register_younlocker_handlers(
         await _render_adm_search_results(update, context, kw)
         return ConversationHandler.END
 
+    async def yl_end_conv_and_route(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data.pop("yl_price_sid", None)
+        context.user_data.pop("yl_draft", None)
+        await yl_callback_router(update, context)
+        return ConversationHandler.END
+
     app.add_handler(
         ConversationHandler(
-            entry_points=[CallbackQueryHandler(yl_pub_search_start, pattern="^yl:search$")],
-            states={YL_PUB_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, yl_pub_search_run)]},
-            fallbacks=[CallbackQueryHandler(yl_callback_router, pattern="^yl:menu$")],
+            entry_points=[
+                CallbackQueryHandler(yl_order_start, pattern="^yl:order:"),
+                CallbackQueryHandler(yl_pub_search_start, pattern="^yl:search$"),
+            ],
+            states={
+                YL_CUSTOM_INPUT: [
+                    CallbackQueryHandler(yl_custom_skip, pattern="^yl:cf_skip$"),
+                    MessageHandler(filters.TEXT & ~filters.COMMAND, yl_custom_input_txt),
+                ],
+                YL_PUB_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, yl_pub_search_run)],
+            },
+            fallbacks=[
+                CallbackQueryHandler(yl_custom_cancel, pattern="^yl:cf_cancel$"),
+                CallbackQueryHandler(yl_end_conv_and_route, pattern="^yl:"),
+            ],
             allow_reentry=True,
         )
     )
     app.add_handler(
         ConversationHandler(
-            entry_points=[CallbackQueryHandler(yl_adm_search_start, pattern="^yl_adm:search$")],
-            states={YL_ADM_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, yl_adm_search_run)]},
-            fallbacks=[CallbackQueryHandler(yl_callback_router, pattern="^yl_adm:(menu|back_list)$")],
+            entry_points=[
+                CallbackQueryHandler(adm_set_price_start, pattern="^yl_adm:setp:"),
+                CallbackQueryHandler(yl_adm_search_start, pattern="^yl_adm:search$"),
+            ],
+            states={
+                YL_ADM_SET_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, adm_set_price_save)],
+                YL_ADM_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, yl_adm_search_run)],
+            },
+            fallbacks=[
+                CallbackQueryHandler(yl_end_conv_and_route, pattern="^yl_adm:"),
+            ],
             allow_reentry=True,
         )
     )
