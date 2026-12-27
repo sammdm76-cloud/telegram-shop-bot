@@ -1668,6 +1668,28 @@ def register_younlocker_handlers(
         try:
             if yldb.list_pending_api_orders():
                 await _sync_pending_orders(context.bot)
+            import buy_rent_db as brdb
+            br_pending = brdb.list_pending_provider_br_orders()
+            if br_pending:
+                ids = [str(o["api_reference_id"]) for o in br_pending if o.get("api_reference_id")]
+                res = await asyncio.to_thread(ylapi.get_imei_order_bulk, ids)
+                if res.get("ok"):
+                    statuses = res.get("statuses") or {}
+                    for bo in br_pending:
+                        rid = str(bo.get("api_reference_id") or "")
+                        st_obj = statuses.get(rid)
+                        if not isinstance(st_obj, dict):
+                            continue
+                        raw_code = str(st_obj.get("STATUS") or st_obj.get("status") or "").strip()
+                        code_txt = str(st_obj.get("CODE") or st_obj.get("code") or st_obj.get("REPLY") or st_obj.get("reply") or "").strip()
+                        mapped = _map_yl_status(raw_code)
+                        if mapped == "COMPLETED":
+                            brdb.save_order_delivery(bo["id"], login_instructions=code_txt, delivered_by=0)
+                            brdb.update_br_order_status(bo["id"], "COMPLETED", changed_by=0, note=f"YounLocker Ref {rid} Completed")
+                            await send_customer_delivery(context.bot, int(bo["user_id"]), str(bo["order_code"]), str(bo["tool_name"]), code_txt)
+                        elif mapped == "REJECTED":
+                            brdb.update_br_order_status(bo["id"], "CANCELLED", changed_by=0, note=f"YounLocker Rejected: {code_txt}")
+                            await _notify_admins(context.bot, f"❌ <b>Imported YL Order REJECTED #{html.escape(bo['order_code'])}</b>\nRef: <code>{html.escape(rid)}</code>\n<code>{html.escape(code_txt)}</code>")
         except Exception as exc:
             logger.warning("YounLocker auto-poll error: %s", exc)
 

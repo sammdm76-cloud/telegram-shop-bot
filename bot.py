@@ -8634,8 +8634,18 @@ def start_health_server() -> None:
                     df_suffix = f"\n{df_html}" if df_html else ""
                     import order_notifier, younlocker_db as yldb, younlocker_module as ylm
                     imp = yldb.get_imported_by_tool_id(tid)
+                    yl_note = ""
+                    rent_status = "PENDING"
+                    deliv_info = ""
                     if imp:
-                        ylm.submit_imported_br_order_sync(order, str(imp["service_id"]))
+                        ok_yl, ref_or_err = ylm.submit_imported_br_order_sync(order, str(imp["service_id"]))
+                        if ok_yl:
+                            rent_status = "PROCESSING"
+                            deliv_info = f"🔖 Provider Ref: {ref_or_err}"
+                            yl_note = f"\n🌐 <b>YounLocker Ref:</b> <code>{html.escape(ref_or_err)}</code>"
+                        else:
+                            brdb.mark_delivery_failed(order["id"], ref_or_err)
+                            yl_note = f"\n⚠️ <b>YounLocker Error:</b> <code>{html.escape(ref_or_err)}</code>"
                     order_id = order["id"]
                     order_notifier.notify_customer_order_sync(
                         user_id=uid,
@@ -8644,7 +8654,8 @@ def start_health_server() -> None:
                         amount=total,
                         order_type="TOOL_RENT",
                         delivery_mode=str(it.get("rent_delivery_mode") or "MANUAL"),
-                        status="PENDING",
+                        status=rent_status,
+                        delivery_info=deliv_info,
                         duration=dur_key,
                         currency=CURRENCY,
                         bot_token=BOT_TOKEN,
@@ -8656,7 +8667,7 @@ def start_health_server() -> None:
                             f"📦 ឈ្មោះ៖ <b>{html.escape(str(it['name']))}</b> ({dur_key})\n"
                             f"💵 សរុប៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួច)\n"
                             f"👤 ភ្ញៀវ៖ {html.escape(str(cname))} ({html.escape(uname)})\n"
-                            f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(note)}</code>{df_suffix}",
+                            f"📝 ព័ត៌មានភ្ញៀវ៖ <code>{html.escape(note)}</code>{df_suffix}{yl_note}",
                             {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"br_adm:ord_view:{order_id}", "style": "primary"}]]},
                         ),
                         daemon=True,

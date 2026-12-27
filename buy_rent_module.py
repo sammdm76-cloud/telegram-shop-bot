@@ -1184,9 +1184,15 @@ def register_buy_rent_handlers(
         df_block = format_dynamic_fields_html(o, for_admin=True)
         if df_block:
             txt += "\n\n" + df_block
+        if o.get("api_reference_id"):
+            txt += f"\n🔖 YounLocker Ref: <code>{html.escape(str(o['api_reference_id']))}</code>"
         if d and d.get("error_message"):
             txt += f"\n⚠️ Last Error: <code>{html.escape(d['error_message'])}</code>"
         rows = []
+        import younlocker_db as yldb
+        imp_tool = yldb.get_imported_by_tool_id(int(o["tool_id"]))
+        if imp_tool and not o.get("api_reference_id") and o["status"] in ("PENDING", "DELIVERY_FAILED"):
+            rows.append([InlineKeyboardButton("🚀 Submit to YounLocker Now", callback_data=f"br_adm:yl_retry:{oid}", style="success")])
         if o["status"] in ("PENDING", "PROCESSING"):
             if o["status"] == "PENDING":
                 rows.append([InlineKeyboardButton("⚙️ Mark PROCESSING", callback_data=f"br_adm:mark_proc:{oid}", style="primary")])
@@ -1685,6 +1691,21 @@ def register_buy_rent_handlers(
                 for h in hist
             ]
             await _edit_or_send(update, "\n".join(lines), InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data=f"br_adm:ord_view:{oid}")]]))
+        elif data.startswith("br_adm:yl_retry:"):
+            oid = int(data.rsplit(":", 1)[1])
+            o = brdb.get_br_order(oid)
+            import younlocker_db as yldb, younlocker_module as ylm
+            imp_tool = yldb.get_imported_by_tool_id(int(o["tool_id"])) if o else None
+            if not o or not imp_tool or o.get("api_reference_id"):
+                await q.answer("⚠️ Order នេះមិនអាច Submit ម្តងទៀតបានទេ!", show_alert=True)
+                return
+            ok_yl, ref_or_err = await asyncio.to_thread(ylm.submit_imported_br_order_sync, o, str(imp_tool["service_id"]))
+            if ok_yl:
+                await q.answer(f"✅ Submitted! Ref: {ref_or_err}", show_alert=True)
+            else:
+                brdb.mark_delivery_failed(oid, ref_or_err)
+                await q.answer(f"⚠️ Error: {ref_or_err[:120]}", show_alert=True)
+            await show_admin_order_detail(update, context, oid)
         elif data.startswith("br_adm:retry:"):
             oid = int(data.rsplit(":", 1)[1])
             o = brdb.get_br_order(oid)
