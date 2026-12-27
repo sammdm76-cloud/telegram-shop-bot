@@ -328,7 +328,7 @@ def sync_services(services: list[dict[str, Any]], synced_by: str = "admin") -> t
                 conn.execute(
                     """
                     UPDATE yl_imported_services
-                    SET supplier_price = ?, profit = ROUND(selling_price - ?, 2), raw_api_info = ?, updated_at = ?
+                    SET supplier_price = ?, profit = (selling_price - ?), raw_api_info = ?, updated_at = ?
                     WHERE provider_id = 'younlocker' AND service_id = ?
                     """,
                     (pprice, pprice, raw_json, now, sid),
@@ -469,14 +469,15 @@ def import_service(service_id: str, destination: str, admin_id: int = 0) -> dict
                 """,
                 (svc["service_name"], cat, buy_en, sprice, rent_en, sprice, now, tid),
             )
+            ex_profit = round(float(ex.get("selling_price") or sprice) - pprice, 2)
             conn.execute(
                 """
                 UPDATE yl_imported_services
-                SET destination = ?, original_name = ?, supplier_price = ?, profit = ROUND(selling_price - ?, 2),
+                SET destination = ?, original_name = ?, supplier_price = ?, profit = ?,
                     category = ?, raw_api_info = ?, is_active = 1, is_hidden = 0, updated_at = ?
                 WHERE id = ?
                 """,
-                (dest, svc["service_name"], pprice, pprice, cat, svc.get("raw_info_json") or "{}", now, int(ex["id"])),
+                (dest, svc["service_name"], pprice, ex_profit, cat, svc.get("raw_info_json") or "{}", now, int(ex["id"])),
             )
             row = conn.execute("SELECT * FROM yl_imported_services WHERE id = ?", (int(ex["id"]),)).fetchone()
             return dict(row)
