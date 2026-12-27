@@ -873,7 +873,7 @@ def main_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton("🔑 Reseller API", callback_data="reseller:menu", style="primary"),
-                InlineKeyboardButton("🌐 YounLocker Services", callback_data="yl:menu", style="success"),
+                InlineKeyboardButton("⚡ Instant Source", callback_data="yl:menu", style="success"),
             ],
         ]
     )

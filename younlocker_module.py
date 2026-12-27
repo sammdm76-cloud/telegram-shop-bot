@@ -362,7 +362,7 @@ def register_younlocker_handlers(
             InlineKeyboardButton("🔙 Back to Main Menu", callback_data="menu:home", style="danger"),
         ])
         msg = (
-            f"🌐 <b>YounLocker Services</b> ({total})\n\n"
+            f"⚡ <b>Instant Source</b> ({total})\n\n"
             + (f"សូមជ្រើសរើសសេវាកម្មខាងក្រោម (ទំព័រ {page + 1}/{max_page + 1})៖" if svcs else "<i>មិនទាន់មានសេវាកម្មដែលបានបើកដំណើរការនៅឡើយទេ។</i>")
         )
         await _edit_or_send(update, msg, InlineKeyboardMarkup(rows))
@@ -1398,7 +1398,7 @@ def register_younlocker_handlers(
         await q.answer()
         await _edit_or_send(
             update,
-            "🔎 <b>ស្វែងរកសេវាកម្ម YounLocker</b>\n\nសូមវាយបញ្ចូលឈ្មោះផលិតផល (ឧ. <code>UnlockTool</code>, <code>Android</code>, <code>EFT</code>)៖",
+            "🔎 <b>ស្វែងរកសេវាកម្ម Instant Source</b>\n\nសូមវាយបញ្ចូលឈ្មោះផលិតផល (ឧ. <code>UnlockTool</code>, <code>Android</code>, <code>EFT</code>)៖",
             InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl:menu", style="danger")]]),
         )
         return YL_PUB_SEARCH
