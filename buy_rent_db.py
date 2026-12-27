@@ -347,12 +347,19 @@ def update_tool_field(tool_id: int, field: str, value: Any) -> bool:
 
 
 def soft_delete_tool(tool_id: int) -> bool:
-    """Safely archive a tool so historical orders remain intact."""
+    """Safely archive a tool so historical orders remain intact, and restore YounLocker import visibility."""
     with db.get_conn() as conn:
         cur = conn.execute(
             "UPDATE tools SET is_deleted = 1, is_available = 0, updated_at = ? WHERE id = ?",
             (_now(), tool_id),
         )
+        try:
+            conn.execute(
+                "UPDATE yl_imported_services SET is_active = 0, updated_at = ? WHERE tool_id = ?",
+                (_now(), tool_id),
+            )
+        except Exception:
+            pass
         return getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) > 0
 
 

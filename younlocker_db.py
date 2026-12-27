@@ -389,7 +389,8 @@ def list_groups(enabled_only: bool = True) -> list[str]:
                 WHERE s.is_enabled = 1 AND s.is_available = 1
                   AND NOT EXISTS (
                       SELECT 1 FROM yl_imported_services imp
-                      WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1
+                      JOIN tools t ON t.id = imp.tool_id
+                      WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1 AND t.is_deleted = 0
                   )
                 ORDER BY group_name ASC
                 """
@@ -410,7 +411,7 @@ def list_services(group_name: str | None = None, enabled_only: bool = True) -> l
             conds.append("s.is_enabled = 1")
             conds.append("s.is_available = 1")
             conds.append(
-                "NOT EXISTS (SELECT 1 FROM yl_imported_services imp WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1)"
+                "NOT EXISTS (SELECT 1 FROM yl_imported_services imp JOIN tools t ON t.id = imp.tool_id WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1 AND t.is_deleted = 0)"
             )
         if group_name:
             conds.append("s.group_name = ?")
@@ -419,8 +420,8 @@ def list_services(group_name: str | None = None, enabled_only: bool = True) -> l
         rows = conn.execute(
             f"""
             SELECT s.*,
-                   (SELECT imp.destination FROM yl_imported_services imp WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1 LIMIT 1) AS imported_dest,
-                   (SELECT imp.tool_id FROM yl_imported_services imp WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1 LIMIT 1) AS imported_tool_id
+                   (SELECT imp.destination FROM yl_imported_services imp JOIN tools t ON t.id = imp.tool_id WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1 AND t.is_deleted = 0 LIMIT 1) AS imported_dest,
+                   (SELECT imp.tool_id FROM yl_imported_services imp JOIN tools t ON t.id = imp.tool_id WHERE imp.provider_id = 'younlocker' AND imp.service_id = s.service_id AND imp.is_active = 1 AND t.is_deleted = 0 LIMIT 1) AS imported_tool_id
             FROM yl_services s
             {where}
             ORDER BY s.group_name ASC, s.service_name ASC
