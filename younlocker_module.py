@@ -1275,7 +1275,8 @@ def register_younlocker_handlers(
             rows.append([InlineKeyboardButton("🗑️ Remove Import (Restore Original)", callback_data=f"yl_adm:imp_rm:{imp_id}", style="danger")])
         else:
             rows.append([InlineKeyboardButton("♻️ Restore Import", callback_data=f"yl_adm:imp_res:{imp_id}", style="success")])
-        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:imported:0")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់ទៅបញ្ជីមុន", callback_data="yl_adm:back_list", style="primary")])
+        rows.append([InlineKeyboardButton("📦 All Imported", callback_data="yl_adm:imported:0")])
         await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
 
     async def show_admin_order_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, oid: int) -> None:
@@ -1420,8 +1421,8 @@ def register_younlocker_handlers(
             if not imp:
                 await q.answer("⚠️ Import failed", show_alert=True)
                 return
-            await q.answer(f"✅ Imported to {dest}!")
-            await show_admin_imported_detail(update, context, int(imp["id"]))
+            await q.answer(f"✅ Imported to {dest}!", show_alert=True)
+            await _return_to_last_adm_list(update, context)
         elif data.startswith("yl_adm:imported:"):
             await q.answer()
             await show_admin_imported_list(update, context, int(data.rsplit(":", 1)[1]))
