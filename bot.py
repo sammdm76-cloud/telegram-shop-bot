@@ -7423,6 +7423,11 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     )
             if query.message and not query.message.photo:
                 await show_admin_orders(update, context)
+    if data.startswith(("br:", "br_adm:")):
+        br_router = context.bot_data.get("_br_callback_router")
+        if br_router:
+            await br_router(update, context)
+        return
 
 
 async def quick_reply_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:

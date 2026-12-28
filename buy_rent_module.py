@@ -602,36 +602,44 @@ def register_buy_rent_handlers(
 
     async def cb_buy_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         q = update.callback_query
-        tid = int(q.data.rsplit(":", 1)[1])
-        t = brdb.get_tool(tid)
-        if not t or not t["buy_enabled"] or not t["is_available"]:
-            await q.answer("⚠️ Tool នេះមិនអាចទិញបានទេ!", show_alert=True)
-            return ConversationHandler.END
-        dyn_fields = brdb.list_tool_fields(tid, scope="BUY", include_skip=False)
-        if dyn_fields:
+        try:
+            tid = int(q.data.rsplit(":", 1)[1])
+            t = brdb.get_tool(tid)
+            if not t or not t["buy_enabled"] or not t["is_available"]:
+                await q.answer("⚠️ Tool នេះមិនអាចទិញបានទេ!", show_alert=True)
+                return ConversationHandler.END
+            dyn_fields = brdb.list_tool_fields(tid, scope="BUY", include_skip=False)
+            if dyn_fields:
+                await q.answer()
+                context.user_data["br_df_draft"] = {"tid": tid, "order_type": "BUY", "dur": "", "fields": dyn_fields, "idx": 0, "values": {}}
+                return await _df_ask_next(update, context)
             await q.answer()
-            context.user_data["br_df_draft"] = {"tid": tid, "order_type": "BUY", "dur": "", "fields": dyn_fields, "idx": 0, "values": {}}
-            return await _df_ask_next(update, context)
-        await q.answer()
-        context.user_data["br_buy_info"] = {"tid": tid, "username": "", "gmail": "", "phone": ""}
-        kb = InlineKeyboardMarkup(
-            [
+            context.user_data["br_buy_info"] = {"tid": tid, "username": "", "gmail": "", "phone": ""}
+            kb = InlineKeyboardMarkup(
                 [
-                    InlineKeyboardButton("⏭️ Skip", callback_data="br:buy_skip:username", style="primary"),
-                    InlineKeyboardButton("✅ Continue & Pay Now", callback_data="br:buy_skip:all", style="success"),
-                ],
-                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_cancel", style="danger")],
-            ]
-        )
-        await _edit_or_send(
-            update,
-            f"👤 <b>ព័ត៌មានអតិថិជន (Optional — 1/3)</b>\n"
-            f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n\n"
-            "សូមវាយបញ្ចូល <b>Username</b> (ប្រសិនបើ Tool ត្រូវការបើកដំណើរការ)\n"
-            "ឬចុច <b>Skip</b> ដើម្បីរំលង៖",
-            kb,
-        )
-        return CB_USERNAME
+                    [
+                        InlineKeyboardButton("⏭️ Skip", callback_data="br:buy_skip:username", style="primary"),
+                        InlineKeyboardButton("✅ Continue & Pay Now", callback_data="br:buy_skip:all", style="success"),
+                    ],
+                    [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_cancel", style="danger")],
+                ]
+            )
+            await _edit_or_send(
+                update,
+                f"👤 <b>ព័ត៌មានអតិថិជន (Optional — 1/3)</b>\n"
+                f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n\n"
+                "សូមវាយបញ្ចូល <b>Username</b> (ប្រសិនបើ Tool ត្រូវការបើកដំណើរការ)\n"
+                "ឬចុច <b>Skip</b> ដើម្បីរំលង៖",
+                kb,
+            )
+            return CB_USERNAME
+        except Exception:
+            logger.exception("cb_buy_start failed")
+            try:
+                await q.answer("⚠️ មានបញ្ហា សូមសាកល្បងម្តងទៀត!", show_alert=True)
+            except Exception:
+                pass
+            return ConversationHandler.END
 
     async def cb_buy_username_txt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         info = context.user_data.setdefault("br_buy_info", {})
@@ -1962,6 +1970,17 @@ def register_buy_rent_handlers(
         await show_admin_df_detail(update, context, fid)
         return ConversationHandler.END
 
+    app.bot_data["_br_callback_router"] = br_callback_router
+
+    async def _br_end_conv_and_route(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        await br_callback_router(update, context)
+        return ConversationHandler.END
+
+    _br_nav_fallback = CallbackQueryHandler(
+        _br_end_conv_and_route,
+        pattern="^(br:(menu|buy_list:|rent_list:|buy_view:|rent_view:|my_orders:|ord_view:)|br_adm:)",
+    )
+
     # Register conversations BEFORE the generic br:/br_adm: callback router
     app.add_handler(
         ConversationHandler(
@@ -1985,7 +2004,7 @@ def register_buy_rent_handlers(
                 AT_INSTR: [CallbackQueryHandler(at_instr_skip, pattern="^br_adm:at_skip_instr$"), MessageHandler(filters.TEXT & ~filters.COMMAND, at_instr_txt)],
                 AT_AVAIL: [CallbackQueryHandler(at_finish, pattern="^br_adm:at_avail:[01]$")],
             },
-            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            fallbacks=[_br_nav_fallback],
             allow_reentry=True,
         )
     )
@@ -1993,7 +2012,7 @@ def register_buy_rent_handlers(
         ConversationHandler(
             entry_points=[CallbackQueryHandler(et_start, pattern="^br_adm:ef:\\d+:")],
             states={ET_VAL: [MessageHandler(filters.TEXT & ~filters.COMMAND, et_save)]},
-            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            fallbacks=[_br_nav_fallback],
             allow_reentry=True,
         )
     )
@@ -2006,7 +2025,7 @@ def register_buy_rent_handlers(
                 MD_INSTR: [CallbackQueryHandler(md_instr_skip, pattern="^br_adm:md_skip_instr$"), MessageHandler(filters.TEXT & ~filters.COMMAND, md_instr_txt)],
                 MD_ACT: [CallbackQueryHandler(md_act_skip, pattern="^br_adm:md_skip_act$"), MessageHandler(filters.TEXT & ~filters.COMMAND, md_act_txt)],
             },
-            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            fallbacks=[_br_nav_fallback],
             allow_reentry=True,
         )
     )
@@ -2014,7 +2033,7 @@ def register_buy_rent_handlers(
         ConversationHandler(
             entry_points=[CallbackQueryHandler(so_start, pattern="^br_adm:search_ord$")],
             states={SO_QUERY: [MessageHandler(filters.TEXT & ~filters.COMMAND, so_run)]},
-            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            fallbacks=[_br_nav_fallback],
             allow_reentry=True,
         )
     )
@@ -2022,7 +2041,7 @@ def register_buy_rent_handlers(
         ConversationHandler(
             entry_points=[CallbackQueryHandler(st_start, pattern="^br_adm:search_tool$")],
             states={ST_QUERY: [MessageHandler(filters.TEXT & ~filters.COMMAND, st_run)]},
-            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:menu$")],
+            fallbacks=[_br_nav_fallback],
             allow_reentry=True,
         )
     )
@@ -2043,7 +2062,7 @@ def register_buy_rent_handlers(
                 ADM_DF_SCOPE: [CallbackQueryHandler(adm_df_scope, pattern="^br_adm:df_ns:")],
                 ADM_DF_EDIT_TXT: [MessageHandler(filters.TEXT & ~filters.COMMAND, adm_df_edit_save)],
             },
-            fallbacks=[CallbackQueryHandler(br_callback_router, pattern="^br_adm:")],
+            fallbacks=[_br_nav_fallback],
             allow_reentry=True,
         )
     )
@@ -2080,6 +2099,7 @@ def register_buy_rent_handlers(
             fallbacks=[
                 CallbackQueryHandler(cb_buy_cancel, pattern="^br:buy_cancel$"),
                 CallbackQueryHandler(df_cancel_cb, pattern="^br:df_cancel$"),
+                _br_nav_fallback,
             ],
             allow_reentry=True,
         )

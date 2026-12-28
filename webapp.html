@@ -716,7 +716,12 @@ async function api(path, body = null) {
   };
   if (body) opts.body = JSON.stringify(body);
   const r = await fetch(path, opts);
-  return await r.json();
+  const txt = await r.text();
+  try {
+    return JSON.parse(txt);
+  } catch (e) {
+    throw new Error(`HTTP ${r.status}`);
+  }
 }
 function applyInitData(res) {
   if (!res || !res.ok) return;
@@ -1570,6 +1575,8 @@ async function confirmToolOrder() {
       await loadData(false);
       toast(t(`✅ កក់/ទិញ ${res.tool_name} x${res.qty} ជោគជ័យ! សូមពិនិត្យឆាត Telegram`, `✅ Ordered ${res.tool_name} x${res.qty}! Check Telegram chat`));
     }
+  } catch (err) {
+    toast("⚠️ " + (err && err.message ? err.message : t("បរាជ័យក្នុងការភ្ជាប់ Server", "Connection error")));
   } finally {
     btn.disabled = false;
     setToolQty(curToolQty);
@@ -1615,6 +1622,8 @@ async function confirmBuy(skipOptInfo = false) {
         toast(t(`✅ ទិញជោគជ័យ #${res.order_id}! សូមពិនិត្យឆាត Telegram`, `✅ Order #${res.order_id} placed! Check Telegram chat`));
       }
     }
+  } catch (err) {
+    toast("⚠️ " + (err && err.message ? err.message : t("បរាជ័យក្នុងការភ្ជាប់ Server", "Connection error")));
   } finally {
     btn.disabled = false;
     setQty(curQty);
