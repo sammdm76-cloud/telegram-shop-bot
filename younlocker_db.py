@@ -679,6 +679,24 @@ def toggle_service(service_id: str) -> bool | None:
         return bool(nxt)
 
 
+def _sync_imported_price_in_conn(conn, service_id: str, sprice: float, now: str) -> None:
+    """Keep yl_imported_services and linked Buy/Rent tools in sync when Admin edits price."""
+    conn.execute(
+        "UPDATE yl_imported_services SET selling_price = ?, profit = ROUND(? - supplier_price, 2), updated_at = ? WHERE service_id = ? AND is_active = 1",
+        (sprice, sprice, now, str(service_id)),
+    )
+    rows = conn.execute(
+        "SELECT tool_id FROM yl_imported_services WHERE service_id = ? AND is_active = 1 AND tool_id IS NOT NULL",
+        (str(service_id),),
+    ).fetchall()
+    for r in rows:
+        tid = int(r["tool_id"])
+        conn.execute(
+            "UPDATE tools SET buy_price = CASE WHEN buy_enabled = 1 THEN ? ELSE buy_price END, rent_daily_price = CASE WHEN rent_enabled = 1 THEN ? ELSE rent_daily_price END, updated_at = ? WHERE id = ?",
+            (sprice, sprice, now, tid),
+        )
+
+
 def set_service_price(service_id: str, selling_price: float) -> bool:
     with db.get_conn() as conn:
         row = conn.execute("SELECT provider_price FROM yl_services WHERE service_id = ?", (str(service_id),)).fetchone()
@@ -687,10 +705,12 @@ def set_service_price(service_id: str, selling_price: float) -> bool:
         pprice = float(row["provider_price"] or 0)
         sprice = round(float(selling_price), 2)
         margin = round(sprice - pprice, 2)
+        now = _now()
         conn.execute(
             "UPDATE yl_services SET selling_price = ?, profit_margin = ?, updated_at = ? WHERE service_id = ?",
-            (sprice, margin, _now(), str(service_id)),
+            (sprice, margin, now, str(service_id)),
         )
+        _sync_imported_price_in_conn(conn, str(service_id), sprice, now)
         return True
 
 
@@ -702,10 +722,12 @@ def set_service_margin_pct(service_id: str, pct: float) -> float | None:
         pprice = float(row["provider_price"] or 0)
         sprice = round(pprice * (1.0 + float(pct) / 100.0), 2)
         margin = round(sprice - pprice, 2)
+        now = _now()
         conn.execute(
             "UPDATE yl_services SET selling_price = ?, profit_margin = ?, updated_at = ? WHERE service_id = ?",
-            (sprice, margin, _now(), str(service_id)),
+            (sprice, margin, now, str(service_id)),
         )
+        _sync_imported_price_in_conn(conn, str(service_id), sprice, now)
         return sprice
 
 
