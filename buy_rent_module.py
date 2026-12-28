@@ -789,11 +789,15 @@ def register_buy_rent_handlers(
             ("MONTHLY", t["rent_monthly_price"]),
             ("YEARLY", t["rent_yearly_price"]),
         ]
-        rows = [
-            [InlineKeyboardButton(f"{DUR_LABELS[d]} • {_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")]
-            for d, p in durs
-            if float(p or 0) > 0
-        ]
+        hrs_lbl = str(t.get("rent_hours_label") or "").strip()
+        active_durs = [(d, p) for d, p in durs if float(p or 0) > 0]
+        rows = []
+        for d, p in active_durs:
+            if hrs_lbl and (d == "HOURLY" or (len(active_durs) == 1 and d == "DAILY")):
+                btn_lbl = f"⏱️ {hrs_lbl}"
+            else:
+                btn_lbl = DUR_LABELS[d]
+            rows.append([InlineKeyboardButton(f"{btn_lbl} • {_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")])
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:rent_list:0", style="danger")])
         mode_lbl = "⚡ Instant Delivery" if t["rent_delivery_mode"] == "INSTANT" else "👨‍💻 Manual Delivery"
         txt = (
@@ -1128,6 +1132,7 @@ def register_buy_rent_handlers(
             f"🛒 Buy: <b>{'ON' if t['buy_enabled'] else 'OFF'}</b> • {_fmt(t['buy_price'], currency)} • <b>{t['buy_delivery_mode']}</b>\n"
             f"⏳ Rent: <b>{'ON' if t['rent_enabled'] else 'OFF'}</b> • <b>{t['rent_delivery_mode']}</b>\n"
             f"   • H: {_fmt(t['rent_hourly_price'], currency)} | D: {_fmt(t['rent_daily_price'], currency)} | M: {_fmt(t['rent_monthly_price'], currency)} | Y: {_fmt(t['rent_yearly_price'], currency)}\n"
+            f"   • Hourly Label: <b>{html.escape(str(t.get('rent_hours_label') or '-'))}</b>\n"
             f"🔗 Link: <code>{html.escape(t.get('access_link') or '-')}</code>\n"
             f"📎 File: <b>{'Yes' if t.get('file_id') else 'No'}</b>\n"
             f"🕒 Updated: <code>{t['updated_at']}</code>"
@@ -1140,18 +1145,21 @@ def register_buy_rent_handlers(
                 ],
                 [
                     InlineKeyboardButton("💵 Set Buy Price", callback_data=f"br_adm:ef:{tid}:buy_price"),
+                    InlineKeyboardButton("💵 Set Rent Price", callback_data=f"br_adm:ef:{tid}:rent_price"),
+                ],
+                [
                     InlineKeyboardButton("⚡ Buy Mode", callback_data=f"br_adm:toggle_mode:{tid}:buy"),
-                ],
-                [
-                    InlineKeyboardButton("⏱️ Hourly", callback_data=f"br_adm:ef:{tid}:rent_hourly_price"),
-                    InlineKeyboardButton("📅 Daily", callback_data=f"br_adm:ef:{tid}:rent_daily_price"),
-                ],
-                [
-                    InlineKeyboardButton("🗓️ Monthly", callback_data=f"br_adm:ef:{tid}:rent_monthly_price"),
-                    InlineKeyboardButton("📆 Yearly", callback_data=f"br_adm:ef:{tid}:rent_yearly_price"),
-                ],
-                [
                     InlineKeyboardButton("⚡ Rent Mode", callback_data=f"br_adm:toggle_mode:{tid}:rent"),
+                ],
+                [
+                    InlineKeyboardButton("⏱️ Hourly (ចំនួនម៉ោង)", callback_data=f"br_adm:ef:{tid}:rent_hours_label"),
+                    InlineKeyboardButton("📅 Daily Price", callback_data=f"br_adm:ef:{tid}:rent_daily_price"),
+                ],
+                [
+                    InlineKeyboardButton("🗓️ Monthly Price", callback_data=f"br_adm:ef:{tid}:rent_monthly_price"),
+                    InlineKeyboardButton("📆 Yearly Price", callback_data=f"br_adm:ef:{tid}:rent_yearly_price"),
+                ],
+                [
                     InlineKeyboardButton("🔄 Toggle Avail", callback_data=f"br_adm:toggle_avail:{tid}"),
                 ],
                 [
@@ -1475,13 +1483,48 @@ def register_buy_rent_handlers(
         _, _, tid_s, field = update.callback_query.data.split(":", 3)
         context.user_data["et_tid"] = int(tid_s)
         context.user_data["et_field"] = field
-        await _edit_or_send(update, f"✏️ សូមវាយតម្លៃថ្មីសម្រាប់ <b>{html.escape(field)}</b>៖")
+        if field == "rent_hours_label":
+            prompt = "⏱️ សូមវាយបញ្ចូល <b>ចំនួនម៉ោង</b> សម្រាប់ Hourly (ឧ. <code>5 ម៉ោង</code>, <code>6h</code>, <code>12 Hours</code> ឬ <code>0</code> ដើម្បីលុប)៖"
+        elif field == "rent_price":
+            prompt = "💵 សូមវាយបញ្ចូល <b>Rent Price ($)</b> ថ្មី (ឧ. <code>1.5</code> ឬ <code>2</code>)៖"
+        else:
+            prompt = f"✏️ សូមវាយតម្លៃថ្មីសម្រាប់ <b>{html.escape(field)}</b>៖"
+        await _edit_or_send(update, prompt)
         return ET_VAL
 
     async def et_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         tid = int(context.user_data.get("et_tid", 0) or 0)
         field = str(context.user_data.get("et_field", ""))
         raw = update.message.text.strip()
+        if field == "rent_price":
+            try:
+                val_f = float(raw.replace("$", ""))
+                if val_f <= 0:
+                    raise ValueError
+            except ValueError:
+                await update.message.reply_text("⚠️ សូមវាយ Rent Price ជាលេខ > 0៖")
+                return ET_VAL
+            context.user_data.pop("et_tid", None)
+            context.user_data.pop("et_field", None)
+            brdb.set_tool_rent_price(tid, val_f)
+            await update.message.reply_text(f"✅ បានកំណត់ Rent Price: <b>{_fmt(val_f, currency)}</b>", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 View Tool", callback_data=f"br_adm:tool_view:{tid}")]]), parse_mode="HTML")
+            return ConversationHandler.END
+        if field == "rent_hours_label":
+            context.user_data.pop("et_tid", None)
+            context.user_data.pop("et_field", None)
+            if raw in ("0", "-", "clear", "none"):
+                lbl = ""
+            elif raw.isdigit():
+                lbl = f"{raw} ម៉ោង"
+            else:
+                lbl = raw[:40]
+            brdb.update_tool_field(tid, "rent_hours_label", lbl)
+            await update.message.reply_text(
+                f"✅ បានកំណត់ចំនួនម៉ោង: <b>{html.escape(lbl or 'Cleared')}</b>",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 View Tool", callback_data=f"br_adm:tool_view:{tid}")]]),
+                parse_mode="HTML",
+            )
+            return ConversationHandler.END
         if field.endswith("_price"):
             try:
                 val: object = float(raw.replace("$", ""))

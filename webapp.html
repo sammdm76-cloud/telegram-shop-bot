@@ -1527,9 +1527,10 @@ function openToolModal(tid) {
   selectedTool = (state.tools || []).find(x => x.id === tid);
   if (!selectedTool) return;
   curToolQty = 1;
+  const hrsLbl = (selectedTool.rent_hours_label || "").trim();
   const durs = [
-    ["HOURLY", "⏱️ Hourly", Number(selectedTool.rent_hourly_price || 0)],
-    ["DAILY", "📅 Daily", Number(selectedTool.rent_daily_price || 0)],
+    ["HOURLY", hrsLbl ? ("⏱️ " + hrsLbl) : "⏱️ Hourly", Number(selectedTool.rent_hourly_price || 0)],
+    ["DAILY", hrsLbl && Number(selectedTool.rent_hourly_price || 0) <= 0 ? ("⏱️ " + hrsLbl) : "📅 Daily", Number(selectedTool.rent_daily_price || 0)],
     ["MONTHLY", "🗓️ Monthly", Number(selectedTool.rent_monthly_price || 0)],
     ["YEARLY", "📆 Yearly", Number(selectedTool.rent_yearly_price || 0)],
   ].filter(x => x[2] > 0);

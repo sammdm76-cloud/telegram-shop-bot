@@ -8195,10 +8195,11 @@ def start_health_server() -> None:
                                     "name": t["name"],
                                     "category": t.get("category", "Tool"),
                                     "deal_type": "rent",
-                                    "duration": next(
+                                    "duration": str(t.get("rent_hours_label") or "").strip() or next(
                                         (lbl for k, lbl in [("rent_hourly_price", "Hourly"), ("rent_daily_price", "Daily"), ("rent_monthly_price", "Monthly"), ("rent_yearly_price", "Yearly")] if float(t.get(k) or 0) > 0),
                                         "",
                                     ),
+                                    "rent_hours_label": str(t.get("rent_hours_label") or "").strip(),
                                     "rent_hourly_price": float(t.get("rent_hourly_price") or 0),
                                     "rent_daily_price": float(t.get("rent_daily_price") or 0),
                                     "rent_monthly_price": float(t.get("rent_monthly_price") or 0),

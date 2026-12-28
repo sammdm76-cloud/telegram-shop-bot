@@ -217,6 +217,13 @@ def init_br_db() -> None:
                     conn.execute(f"ALTER TABLE br_orders ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
             except Exception:
                 pass
+        try:
+            if getattr(conn, "is_postgres", False):
+                conn.execute("ALTER TABLE tools ADD COLUMN IF NOT EXISTS rent_hours_label TEXT NOT NULL DEFAULT ''")
+            else:
+                conn.execute("ALTER TABLE tools ADD COLUMN rent_hours_label TEXT NOT NULL DEFAULT ''")
+        except Exception:
+            pass
         # Clear legacy tool_rentals stock so old items never appear in Broadcast or Mini App
         try:
             conn.execute("DELETE FROM tool_rentals")
@@ -327,6 +334,7 @@ _ALLOWED_TOOL_FIELDS = {
     "rent_daily_price",
     "rent_monthly_price",
     "rent_yearly_price",
+    "rent_hours_label",
     "rent_delivery_mode",
     "access_link",
     "file_id",
@@ -344,6 +352,54 @@ def update_tool_field(tool_id: int, field: str, value: Any) -> bool:
             (value, _now(), tool_id),
         )
         return getattr(cur._cur if hasattr(cur, "_cur") else cur, "rowcount", 1) > 0
+
+
+def set_tool_rent_price(tool_id: int, price: float) -> bool:
+    """Update active rent price columns for a tool and sync linked YounLocker service price."""
+    p = round(float(price), 2)
+    now = _now()
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT * FROM tools WHERE id = ? AND is_deleted = 0", (int(tool_id),)).fetchone()
+        if not row:
+            return False
+        t = dict(row)
+        has_any = any(float(t.get(c) or 0) > 0 for c in ("rent_hourly_price", "rent_daily_price", "rent_monthly_price", "rent_yearly_price"))
+        h = p if float(t.get("rent_hourly_price") or 0) > 0 else 0.0
+        d = p if (float(t.get("rent_daily_price") or 0) > 0 or not has_any) else 0.0
+        m = p if float(t.get("rent_monthly_price") or 0) > 0 else 0.0
+        y = p if float(t.get("rent_yearly_price") or 0) > 0 else 0.0
+        conn.execute(
+            """
+            UPDATE tools
+            SET rent_enabled = 1,
+                rent_hourly_price = ?,
+                rent_daily_price = ?,
+                rent_monthly_price = ?,
+                rent_yearly_price = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (h, d, m, y, now, int(tool_id)),
+        )
+        try:
+            imp = conn.execute(
+                "SELECT id, service_id, supplier_price FROM yl_imported_services WHERE tool_id = ? AND is_active = 1",
+                (int(tool_id),),
+            ).fetchone()
+            if imp:
+                sup = float(imp["supplier_price"] or 0)
+                prof = round(p - sup, 2)
+                conn.execute(
+                    "UPDATE yl_imported_services SET selling_price = ?, profit = ?, updated_at = ? WHERE id = ?",
+                    (p, prof, now, int(imp["id"])),
+                )
+                conn.execute(
+                    "UPDATE yl_services SET selling_price = ?, profit_margin = ROUND(? - provider_price, 2), updated_at = ? WHERE service_id = ?",
+                    (p, p, now, str(imp["service_id"])),
+                )
+        except Exception:
+            pass
+        return True
 
 
 def soft_delete_tool(tool_id: int) -> bool:
