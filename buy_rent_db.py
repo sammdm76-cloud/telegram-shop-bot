@@ -394,12 +394,28 @@ def set_tool_rent_price(tool_id: int, price: float) -> bool:
                     (p, prof, now, int(imp["id"])),
                 )
                 conn.execute(
-                    "UPDATE yl_services SET selling_price = ?, profit_margin = ROUND(? - provider_price, 2), updated_at = ? WHERE service_id = ?",
+                    "UPDATE yl_services SET selling_price = ?, profit_margin = (? - provider_price), updated_at = ? WHERE service_id = ?",
                     (p, p, now, str(imp["service_id"])),
                 )
         except Exception:
             pass
         return True
+
+
+def set_tool_common_price(tool_id: int, price: float) -> bool:
+    """Set unified price across active Buy and/or Rent modes for a tool."""
+    p = round(float(price), 2)
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT buy_enabled, rent_enabled FROM tools WHERE id = ? AND is_deleted = 0", (int(tool_id),)).fetchone()
+        if not row:
+            return False
+        buy_en = bool(row["buy_enabled"])
+        rent_en = bool(row["rent_enabled"])
+    if buy_en:
+        update_tool_field(tool_id, "buy_price", p)
+    if rent_en or not buy_en:
+        set_tool_rent_price(tool_id, p)
+    return True
 
 
 def soft_delete_tool(tool_id: int) -> bool:

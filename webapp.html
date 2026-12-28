@@ -1543,9 +1543,12 @@ function openToolModal(tid) {
   document.getElementById("tNote").style.display = hasRentDyn ? "none" : "block";
   const durRow = document.getElementById("tDurRow");
   if (durRow) {
-    durRow.innerHTML = durs.map(([k, lbl, p]) =>
-      `<button class="chip ${selectedToolDur === k ? "active" : ""}" onclick="pickToolDur('${k}', ${p})">${lbl} (${fmt(p)})</button>`
-    ).join("");
+    durRow.innerHTML = durs.map(([k, lbl, p]) => {
+      const chipTxt = (hrsLbl && (k === "HOURLY" || (durs.length === 1 && k === "DAILY")))
+        ? `⏱️ ${esc(hrsLbl)}/${fmt(p)}`
+        : `${lbl} (${fmt(p)})`;
+      return `<button class="chip ${selectedToolDur === k ? "active" : ""}" onclick="pickToolDur('${k}', ${p})">${chipTxt}</button>`;
+    }).join("");
   }
   pickToolDur(selectedToolDur, durs.length ? durs[0][2] : Number(selectedTool.price || 0));
   document.getElementById("toolModal").classList.add("open");
