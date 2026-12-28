@@ -682,7 +682,7 @@ def toggle_service(service_id: str) -> bool | None:
 def _sync_imported_price_in_conn(conn, service_id: str, sprice: float, now: str) -> None:
     """Keep yl_imported_services and linked Buy/Rent tools in sync when Admin edits price."""
     conn.execute(
-        "UPDATE yl_imported_services SET selling_price = ?, profit = ROUND(? - supplier_price, 2), updated_at = ? WHERE service_id = ? AND is_active = 1",
+        "UPDATE yl_imported_services SET selling_price = ?, profit = (? - supplier_price), updated_at = ? WHERE service_id = ? AND is_active = 1",
         (sprice, sprice, now, str(service_id)),
     )
     rows = conn.execute(
