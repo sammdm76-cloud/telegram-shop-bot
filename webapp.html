@@ -1573,7 +1573,14 @@ async function confirmToolOrder() {
     } else {
       closeToolModal();
       await loadData(false);
-      toast(t(`✅ កក់/ទិញ ${res.tool_name} x${res.qty} ជោគជ័យ! សូមពិនិត្យឆាត Telegram`, `✅ Ordered ${res.tool_name} x${res.qty}! Check Telegram chat`));
+      if (res.delivered_data) {
+        document.getElementById("rTitle").textContent = `${t("🎁 ទទួលបានទំនិញ", "🎁 Order Delivered")} (#${res.order_id})`;
+        document.getElementById("rBody").textContent = res.delivered_data;
+        document.getElementById("resultModal").classList.add("open");
+        syncBackButton();
+      } else {
+        toast(t(`✅ កក់/ទិញ ${res.tool_name} x${res.qty} ជោគជ័យ! សូមពិនិត្យឆាត Telegram`, `✅ Ordered ${res.tool_name} x${res.qty}! Check Telegram chat`));
+      }
     }
   } catch (err) {
     toast("⚠️ " + (err && err.message ? err.message : t("បរាជ័យក្នុងការភ្ជាប់ Server", "Connection error")));

@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.request
 from typing import Any, Callable
@@ -115,6 +116,43 @@ def submit_imported_br_order_sync(order: dict[str, Any], service_id: str) -> tup
         brdb.update_br_order_status(order["id"], "PROCESSING", changed_by=0, note=f"YounLocker Ref: {ref_id}")
         return True, ref_id
     return False, str(api_res.get("error") or "YounLocker API error")
+
+
+def poll_single_imported_br_order_sync(order_id: int, bot_token: str = "", wait_sec: float = 2.5) -> tuple[bool, str]:
+    """Quickly check an imported YounLocker br_order and deliver immediately if already completed."""
+    import buy_rent_db as brdb
+    if wait_sec > 0:
+        time.sleep(wait_sec)
+    o = brdb.get_br_order(int(order_id))
+    if not o or not o.get("api_reference_id") or o.get("status") == "COMPLETED":
+        return False, ""
+    rid = str(o["api_reference_id"])
+    res = ylapi.get_imei_order_bulk([rid])
+    if not res.get("ok"):
+        return False, ""
+    st_obj = (res.get("statuses") or {}).get(rid)
+    if not isinstance(st_obj, dict):
+        return False, ""
+    raw_code = str(st_obj.get("STATUS") or st_obj.get("status") or "").strip()
+    code_txt = str(st_obj.get("CODE") or st_obj.get("code") or st_obj.get("REPLY") or st_obj.get("reply") or "").strip()
+    mapped = _map_yl_status(raw_code)
+    if mapped == "COMPLETED":
+        brdb.save_order_delivery(o["id"], login_instructions=code_txt, delivered_by=0)
+        brdb.update_br_order_status(o["id"], "COMPLETED", changed_by=0, note=f"YounLocker Ref {rid} Completed")
+        tok = bot_token or os.getenv("BOT_TOKEN", "")
+        if tok:
+            _send_tg_sync(
+                tok,
+                int(o["user_id"]),
+                f"✅ <b>YounLocker Order Completed!</b>\n\n"
+                f"🧾 Order: <b>#{html.escape(str(o['order_code']))}</b>\n"
+                f"🛠️ Product: <b>{html.escape(str(o['tool_name']))}</b>\n"
+                f"🎁 Result:\n<code>{html.escape(code_txt or 'Completed')}</code>",
+            )
+        return True, code_txt
+    if mapped == "REJECTED":
+        brdb.update_br_order_status(o["id"], "CANCELLED", changed_by=0, note=f"YounLocker Rejected: {code_txt}")
+    return False, ""
 
 
 def _send_tg_sync(token: str, chat_id: int, text: str, reply_markup: dict | None = None) -> None:
@@ -1664,34 +1702,96 @@ def register_younlocker_handlers(
     )
     app.add_handler(CallbackQueryHandler(yl_callback_router, pattern="^(yl:|yl_adm:)"))
 
+    def _sync_imported_br_orders_sync(bot_token: str) -> None:
+        import buy_rent_db as brdb
+        br_pending = brdb.list_pending_provider_br_orders()
+        if not br_pending:
+            return
+        ids = [str(o["api_reference_id"]) for o in br_pending if o.get("api_reference_id")]
+        if not ids:
+            return
+        res = ylapi.get_imei_order_bulk(ids)
+        if not res.get("ok"):
+            return
+        statuses = res.get("statuses") or {}
+        for bo in br_pending:
+            rid = str(bo.get("api_reference_id") or "")
+            st_obj = statuses.get(rid)
+            if not isinstance(st_obj, dict):
+                continue
+            raw_code = str(st_obj.get("STATUS") or st_obj.get("status") or "").strip()
+            code_txt = str(st_obj.get("CODE") or st_obj.get("code") or st_obj.get("REPLY") or st_obj.get("reply") or "").strip()
+            mapped = _map_yl_status(raw_code)
+            if mapped == "COMPLETED":
+                brdb.save_order_delivery(bo["id"], login_instructions=code_txt, delivered_by=0)
+                brdb.update_br_order_status(bo["id"], "COMPLETED", changed_by=0, note=f"YounLocker Ref {rid} Completed")
+                _send_tg_sync(
+                    bot_token,
+                    int(bo["user_id"]),
+                    f"✅ <b>YounLocker Order Completed!</b>\n\n"
+                    f"🧾 Order: <b>#{html.escape(str(bo['order_code']))}</b>\n"
+                    f"🛠️ Product: <b>{html.escape(str(bo['tool_name']))}</b>\n"
+                    f"🎁 Result:\n<code>{html.escape(code_txt or 'Completed')}</code>",
+                )
+            elif mapped == "REJECTED":
+                brdb.update_br_order_status(bo["id"], "CANCELLED", changed_by=0, note=f"YounLocker Rejected: {code_txt}")
+                for aid in admin_ids:
+                    _send_tg_sync(
+                        bot_token,
+                        aid,
+                        f"❌ <b>Imported YL Order REJECTED #{html.escape(bo['order_code'])}</b>\nRef: <code>{html.escape(rid)}</code>\n<code>{html.escape(code_txt)}</code>",
+                    )
+
     async def _yl_auto_poll_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         try:
             if yldb.list_pending_api_orders():
                 await _sync_pending_orders(context.bot)
-            import buy_rent_db as brdb
-            br_pending = brdb.list_pending_provider_br_orders()
-            if br_pending:
-                ids = [str(o["api_reference_id"]) for o in br_pending if o.get("api_reference_id")]
-                res = await asyncio.to_thread(ylapi.get_imei_order_bulk, ids)
-                if res.get("ok"):
-                    statuses = res.get("statuses") or {}
-                    for bo in br_pending:
-                        rid = str(bo.get("api_reference_id") or "")
-                        st_obj = statuses.get(rid)
-                        if not isinstance(st_obj, dict):
-                            continue
-                        raw_code = str(st_obj.get("STATUS") or st_obj.get("status") or "").strip()
-                        code_txt = str(st_obj.get("CODE") or st_obj.get("code") or st_obj.get("REPLY") or st_obj.get("reply") or "").strip()
-                        mapped = _map_yl_status(raw_code)
-                        if mapped == "COMPLETED":
-                            brdb.save_order_delivery(bo["id"], login_instructions=code_txt, delivered_by=0)
-                            brdb.update_br_order_status(bo["id"], "COMPLETED", changed_by=0, note=f"YounLocker Ref {rid} Completed")
-                            await send_customer_delivery(context.bot, int(bo["user_id"]), str(bo["order_code"]), str(bo["tool_name"]), code_txt)
-                        elif mapped == "REJECTED":
-                            brdb.update_br_order_status(bo["id"], "CANCELLED", changed_by=0, note=f"YounLocker Rejected: {code_txt}")
-                            await _notify_admins(context.bot, f"❌ <b>Imported YL Order REJECTED #{html.escape(bo['order_code'])}</b>\nRef: <code>{html.escape(rid)}</code>\n<code>{html.escape(code_txt)}</code>")
+            await asyncio.to_thread(_sync_imported_br_orders_sync, getattr(context.bot, "token", "") or os.getenv("BOT_TOKEN", ""))
         except Exception as exc:
             logger.warning("YounLocker auto-poll error: %s", exc)
 
     if getattr(app, "job_queue", None) is not None:
         app.job_queue.run_repeating(_yl_auto_poll_job, interval=60, first=20, name="yl_auto_poll")
+    else:
+        def _yl_thread_poller() -> None:
+            tok = getattr(app.bot, "token", "") or os.getenv("BOT_TOKEN", "")
+            time.sleep(15)
+            while True:
+                try:
+                    _sync_imported_br_orders_sync(tok)
+                    pending = yldb.list_pending_api_orders()
+                    if pending:
+                        ids = [str(o["api_reference_id"]) for o in pending if o.get("api_reference_id")]
+                        if ids:
+                            res = ylapi.get_imei_order_bulk(ids)
+                            if res.get("ok"):
+                                statuses = res.get("statuses") or {}
+                                for o in pending:
+                                    rid = str(o.get("api_reference_id") or "")
+                                    st_obj = statuses.get(rid)
+                                    if not isinstance(st_obj, dict):
+                                        continue
+                                    raw_code = str(st_obj.get("STATUS") or st_obj.get("status") or "").strip()
+                                    code_txt = str(st_obj.get("CODE") or st_obj.get("code") or st_obj.get("REPLY") or st_obj.get("reply") or "").strip()
+                                    mapped = _map_yl_status(raw_code)
+                                    if mapped == "COMPLETED" and o["api_status"] != "COMPLETED":
+                                        yldb.update_order_api_result(o["id"], "COMPLETED", response_code=raw_code, result_text=code_txt)
+                                        _send_tg_sync(
+                                            tok,
+                                            int(o["user_id"]),
+                                            f"✅ <b>YounLocker Order Completed!</b>\n\n"
+                                            f"🧾 Order: <b>#{html.escape(str(o['order_code']))}</b>\n"
+                                            f"🛠️ Product: <b>{html.escape(str(o['service_name']))}</b>\n"
+                                            f"🎁 Result:\n<code>{html.escape(code_txt or 'Completed')}</code>",
+                                        )
+                                        yldb.update_order_delivery_status(o["id"], "DELIVERED")
+                                    elif mapped == "REJECTED" and o["api_status"] != "REJECTED":
+                                        yldb.update_order_api_result(o["id"], "REJECTED", response_code=raw_code, result_text=code_txt)
+                                    elif mapped == "IN_PROGRESS" and o["api_status"] != "IN_PROGRESS":
+                                        yldb.update_order_api_result(o["id"], "IN_PROGRESS", response_code=raw_code, result_text=code_txt)
+                except Exception as exc:
+                    logger.warning("YounLocker thread poller error: %s", exc)
+                time.sleep(20)
+
+        threading.Thread(target=_yl_thread_poller, daemon=True, name="yl_thread_poller").start()
+        logger.info("Started YounLocker background thread poller (every 20s)")

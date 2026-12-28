@@ -8519,23 +8519,27 @@ def start_health_server() -> None:
                     imp = yldb.get_imported_by_tool_id(tid)
                     if imp:
                         ok_yl, ref_or_err = ylm.submit_imported_br_order_sync(order, str(imp["service_id"]))
-                        deliv_msg = f"🔖 Provider Ref: {ref_or_err}\n⏳ កំពុងដំណើរការ..." if ok_yl else ""
-                        order_notifier.notify_customer_order_sync(
-                            user_id=uid,
-                            order_id=order["order_code"],
-                            item_name=str(it["name"]),
-                            amount=total,
-                            order_type="TOOL_BUY",
-                            delivery_mode="MANUAL",
-                            status="PROCESSING" if ok_yl else "PENDING",
-                            delivery_info=deliv_msg,
-                            currency=CURRENCY,
-                            bot_token=BOT_TOKEN,
-                        )
+                        done_now, code_now = (False, "")
+                        if ok_yl:
+                            done_now, code_now = ylm.poll_single_imported_br_order_sync(order["id"], BOT_TOKEN)
+                        deliv_msg = (code_now or "Completed") if done_now else (f"🔖 Provider Ref: {ref_or_err}\n⏳ កំពុងដំណើរការ..." if ok_yl else "")
+                        if not done_now:
+                            order_notifier.notify_customer_order_sync(
+                                user_id=uid,
+                                order_id=order["order_code"],
+                                item_name=str(it["name"]),
+                                amount=total,
+                                order_type="TOOL_BUY",
+                                delivery_mode="MANUAL",
+                                status="PROCESSING" if ok_yl else "PENDING",
+                                delivery_info=deliv_msg,
+                                currency=CURRENCY,
+                                bot_token=BOT_TOKEN,
+                            )
                         threading.Thread(
                             target=_notify_admins_sync,
                             args=(
-                                f"🌐 <b>Mini App Imported YL Buy #{order['order_code']}</b>\n👤 {html.escape(str(cname))} ({html.escape(uname)})\n🛠️ {html.escape(str(it['name']))}\n💵 {fmt_price(total)} • {'Ref: ' + html.escape(ref_or_err) if ok_yl else 'FAILED: ' + html.escape(ref_or_err)}{cust_info_block}",
+                                f"🌐 <b>Mini App Imported YL Buy #{order['order_code']}</b>\n👤 {html.escape(str(cname))} ({html.escape(uname)})\n🛠️ {html.escape(str(it['name']))}\n💵 {fmt_price(total)} • {'✅ COMPLETED' if done_now else ('Ref: ' + html.escape(ref_or_err) if ok_yl else 'FAILED: ' + html.escape(ref_or_err))}{cust_info_block}",
                                 {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"br_adm:ord_view:{order['id']}", "style": "primary"}]]},
                             ),
                             daemon=True,
@@ -8652,29 +8656,37 @@ def start_health_server() -> None:
                     yl_note = ""
                     rent_status = "PENDING"
                     deliv_info = ""
+                    done_now = False
                     if imp:
                         ok_yl, ref_or_err = ylm.submit_imported_br_order_sync(order, str(imp["service_id"]))
                         if ok_yl:
-                            rent_status = "PROCESSING"
-                            deliv_info = f"🔖 Provider Ref: {ref_or_err}"
-                            yl_note = f"\n🌐 <b>YounLocker Ref:</b> <code>{html.escape(ref_or_err)}</code>"
+                            done_now, code_now = ylm.poll_single_imported_br_order_sync(order["id"], BOT_TOKEN)
+                            if done_now:
+                                rent_status = "COMPLETED"
+                                deliv_info = code_now or "Completed"
+                                yl_note = f"\n🌐 <b>YounLocker Ref:</b> <code>{html.escape(ref_or_err)}</code>\n✅ <b>Result:</b> <code>{html.escape(deliv_info)}</code>"
+                            else:
+                                rent_status = "PROCESSING"
+                                deliv_info = f"🔖 Provider Ref: {ref_or_err}"
+                                yl_note = f"\n🌐 <b>YounLocker Ref:</b> <code>{html.escape(ref_or_err)}</code>"
                         else:
                             brdb.mark_delivery_failed(order["id"], ref_or_err)
                             yl_note = f"\n⚠️ <b>YounLocker Error:</b> <code>{html.escape(ref_or_err)}</code>"
                     order_id = order["id"]
-                    order_notifier.notify_customer_order_sync(
-                        user_id=uid,
-                        order_id=order["order_code"],
-                        item_name=str(it["name"]),
-                        amount=total,
-                        order_type="TOOL_RENT",
-                        delivery_mode=str(it.get("rent_delivery_mode") or "MANUAL"),
-                        status=rent_status,
-                        delivery_info=deliv_info,
-                        duration=dur_key,
-                        currency=CURRENCY,
-                        bot_token=BOT_TOKEN,
-                    )
+                    if not done_now:
+                        order_notifier.notify_customer_order_sync(
+                            user_id=uid,
+                            order_id=order["order_code"],
+                            item_name=str(it["name"]),
+                            amount=total,
+                            order_type="TOOL_RENT",
+                            delivery_mode=str(it.get("rent_delivery_mode") or "MANUAL"),
+                            status=rent_status,
+                            delivery_info=deliv_info,
+                            duration=dur_key,
+                            currency=CURRENCY,
+                            bot_token=BOT_TOKEN,
+                        )
                     threading.Thread(
                         target=_notify_admins_sync,
                         args=(
@@ -8693,7 +8705,8 @@ def start_health_server() -> None:
                         {
                             "ok": True,
                             "order_id": order['order_code'],
-                            "status": "PENDING",
+                            "status": rent_status,
+                            "delivered_data": deliv_info if rent_status == "COMPLETED" else "",
                             "tool_name": it["name"],
                             "qty": qty,
                             "total": total,

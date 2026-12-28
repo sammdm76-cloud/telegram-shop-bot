@@ -390,15 +390,27 @@ def register_buy_rent_handlers(
             if imp:
                 ok_yl, ref_or_err = await asyncio.to_thread(ylm.submit_imported_br_order_sync, order, str(imp["service_id"]))
                 if ok_yl:
-                    await _edit_or_send(
-                        update,
-                        f"✅ <b>បង់ប្រាក់ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
-                        f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
-                        f"🔖 Provider Ref: <code>{html.escape(ref_or_err)}</code>\n"
-                        f"📊 Status: <b>⚙️ PROCESSING</b>\n\n"
-                        f"{info_block}",
-                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
-                    )
+                    done_now, code_now = await asyncio.to_thread(ylm.poll_single_imported_br_order_sync, order["id"], getattr(context.bot, "token", ""))
+                    if done_now:
+                        await _edit_or_send(
+                            update,
+                            f"✅ <b>ទិញ Tool ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                            f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
+                            f"🔖 Provider Ref: <code>{html.escape(ref_or_err)}</code>\n"
+                            f"📊 Status: <b>✅ COMPLETED</b>\n"
+                            f"🎁 Result:\n<code>{html.escape(code_now or 'Completed')}</code>",
+                            InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                        )
+                    else:
+                        await _edit_or_send(
+                            update,
+                            f"✅ <b>បង់ប្រាក់ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                            f"🛠️ Tool: <b>{html.escape(t['name'])}</b>\n"
+                            f"🔖 Provider Ref: <code>{html.escape(ref_or_err)}</code>\n"
+                            f"📊 Status: <b>⚙️ PROCESSING</b>\n\n"
+                            f"{info_block}",
+                            InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                        )
                     await _notify_admins(
                         context.bot,
                         f"🌐 <b>Imported YounLocker Buy #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n🛠️ {html.escape(t['name'])}\n💵 {_fmt(price, currency)} • Ref: <code>{html.escape(ref_or_err)}</code>\n\n{info_block}",
@@ -897,14 +909,26 @@ def register_buy_rent_handlers(
             if imp:
                 ok_yl, ref_or_err = await asyncio.to_thread(ylm.submit_imported_br_order_sync, order, str(imp["service_id"]))
                 if ok_yl:
-                    await _edit_or_send(
-                        update,
-                        f"✅ <b>បង់ប្រាក់ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
-                        f"🛠️ Tool: <b>{html.escape(t['name'])}</b> ({DUR_LABELS.get(dur, dur)})\n"
-                        f"🔖 Provider Ref: <code>{html.escape(ref_or_err)}</code>\n"
-                        f"📊 Status: <b>⚙️ PROCESSING</b>{df_suffix}",
-                        InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
-                    )
+                    done_now, code_now = await asyncio.to_thread(ylm.poll_single_imported_br_order_sync, order["id"], getattr(context.bot, "token", ""))
+                    if done_now:
+                        await _edit_or_send(
+                            update,
+                            f"✅ <b>ជួល Tool ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                            f"🛠️ Tool: <b>{html.escape(t['name'])}</b> ({DUR_LABELS.get(dur, dur)})\n"
+                            f"🔖 Provider Ref: <code>{html.escape(ref_or_err)}</code>\n"
+                            f"📊 Status: <b>✅ COMPLETED</b>\n"
+                            f"🎁 Result:\n<code>{html.escape(code_now or 'Completed')}</code>",
+                            InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                        )
+                    else:
+                        await _edit_or_send(
+                            update,
+                            f"✅ <b>បង់ប្រាក់ជោគជ័យ! Order #{order['order_code']}</b>\n\n"
+                            f"🛠️ Tool: <b>{html.escape(t['name'])}</b> ({DUR_LABELS.get(dur, dur)})\n"
+                            f"🔖 Provider Ref: <code>{html.escape(ref_or_err)}</code>\n"
+                            f"📊 Status: <b>⚙️ PROCESSING</b>{df_suffix}",
+                            InlineKeyboardMarkup([[InlineKeyboardButton("📦 My Orders", callback_data="br:my_orders:0", style="primary")], [InlineKeyboardButton("🔙 Menu", callback_data="br:menu")]]),
+                        )
                     await _notify_admins(
                         context.bot,
                         f"🌐 <b>Imported YounLocker Rent #{order['order_code']}</b>\n👤 {html.escape(user.first_name or str(user.id))} (ID: <code>{user.id}</code>)\n🛠️ {html.escape(t['name'])} ({dur})\n💵 {_fmt(price, currency)} • Ref: <code>{html.escape(ref_or_err)}</code>{df_suffix}",
