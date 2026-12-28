@@ -1916,6 +1916,7 @@ function openToolModal(tid) {
       else if (dayLbl && k === "DAILY") chipTxt = `📅 ${esc(dayLbl)}/${fmt(p)}`;
       else if (monLbl && k === "MONTHLY") chipTxt = `🗓️ ${esc(monLbl)}/${fmt(p)}`;
       else if (yrLbl && k === "YEARLY") chipTxt = `📆 ${esc(yrLbl)}/${fmt(p)}`;
+      else if (durs.length === 1 && k === "DAILY") chipTxt = `⏳ Rent • ${fmt(p)}`;
       return `<button class="chip ${selectedToolDur === k ? "active" : ""}" onclick="pickToolDur('${k}', ${p})">${chipTxt}</button>`;
     }).join("");
   }

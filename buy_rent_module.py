@@ -820,6 +820,8 @@ def register_buy_rent_handlers(
                 rows.append([InlineKeyboardButton(f"🗓️ {mon_lbl}/{_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")])
             elif yr_lbl and d == "YEARLY":
                 rows.append([InlineKeyboardButton(f"📆 {yr_lbl}/{_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")])
+            elif len(active_durs) == 1 and d == "DAILY":
+                rows.append([InlineKeyboardButton(f"⏳ Rent • {_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")])
             else:
                 rows.append([InlineKeyboardButton(f"{DUR_LABELS[d]} • {_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")])
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:rent_list:0", style="danger")])
