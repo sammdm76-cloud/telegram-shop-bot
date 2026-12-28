@@ -217,13 +217,14 @@ def init_br_db() -> None:
                     conn.execute(f"ALTER TABLE br_orders ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
             except Exception:
                 pass
-        try:
-            if getattr(conn, "is_postgres", False):
-                conn.execute("ALTER TABLE tools ADD COLUMN IF NOT EXISTS rent_hours_label TEXT NOT NULL DEFAULT ''")
-            else:
-                conn.execute("ALTER TABLE tools ADD COLUMN rent_hours_label TEXT NOT NULL DEFAULT ''")
-        except Exception:
-            pass
+        for col in ("rent_hours_label", "rent_daily_label", "rent_monthly_label", "rent_yearly_label"):
+            try:
+                if getattr(conn, "is_postgres", False):
+                    conn.execute(f"ALTER TABLE tools ADD COLUMN IF NOT EXISTS {col} TEXT NOT NULL DEFAULT ''")
+                else:
+                    conn.execute(f"ALTER TABLE tools ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            except Exception:
+                pass
         # Clear legacy tool_rentals stock so old items never appear in Broadcast or Mini App
         try:
             conn.execute("DELETE FROM tool_rentals")
@@ -335,6 +336,9 @@ _ALLOWED_TOOL_FIELDS = {
     "rent_monthly_price",
     "rent_yearly_price",
     "rent_hours_label",
+    "rent_daily_label",
+    "rent_monthly_label",
+    "rent_yearly_label",
     "rent_delivery_mode",
     "access_link",
     "file_id",

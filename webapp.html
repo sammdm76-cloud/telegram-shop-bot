@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="km">
+
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
@@ -27,7 +28,11 @@
       --shadow-card: 0 6px 18px rgba(59, 130, 246, 0.07);
     }
 
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
     body {
       margin: 0;
       padding: 0 0 84px 0;
@@ -46,106 +51,212 @@
 
     /* Glass Header */
     .header {
-      position: sticky; top: 0; z-index: 30;
+      position: sticky;
+      top: 0;
+      z-index: 30;
       background: rgba(255, 255, 255, 0.78);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
       border-bottom: 1px solid rgba(148, 163, 184, 0.22);
       padding: 12px 14px;
-      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
       box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
     }
-    .brand-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+    .brand-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
     .brand-logo {
-      width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      flex-shrink: 0;
       background: linear-gradient(145deg, #ffffff 0%, #e0f2fe 45%, #ede9fe 100%);
       border: 1px solid rgba(255, 255, 255, 0.95);
       box-shadow: 0 4px 12px rgba(59, 130, 246, 0.16), inset 0 1px 0 #ffffff;
-      display: flex; align-items: center; justify-content: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
+
     .chrome-title {
-      font-weight: 800; font-size: 17px; letter-spacing: -0.1px; line-height: 1.65;
+      font-weight: 800;
+      font-size: 17px;
+      letter-spacing: -0.1px;
+      line-height: 1.65;
       color: #0f172a;
       text-shadow: 0 1px 0 rgba(255, 255, 255, 0.95);
-      white-space: nowrap; overflow-x: hidden; text-overflow: ellipsis;
+      white-space: nowrap;
+      overflow-x: hidden;
+      text-overflow: ellipsis;
       padding: 2px 0;
     }
-    .user-sub { font-size: 13px; color: var(--muted-ink); font-weight: 600; line-height: 1.45; }
 
-    .header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .user-sub {
+      font-size: 13px;
+      color: var(--muted-ink);
+      font-weight: 600;
+      line-height: 1.45;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
     .icon-btn {
-      width: 36px; height: 36px; border-radius: 11px; border: 1px solid rgba(148, 163, 184, 0.25);
-      background: var(--glass-strong); color: var(--text); font-size: 15px; cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: var(--glass-strong);
+      color: var(--text);
+      font-size: 15px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       box-shadow: 0 3px 8px rgba(15, 23, 42, 0.06), inset 0 1px 0 #fff;
       transition: transform .15s ease;
     }
-    .icon-btn:active { transform: scale(0.95); }
+
+    .icon-btn:active {
+      transform: scale(0.95);
+    }
 
     .credit-pill {
       background: linear-gradient(145deg, #fef3c7 0%, #fde68a 100%);
       color: var(--gold-text);
       border: 1px solid var(--gold-border);
-      padding: 7px 12px; border-radius: 999px; font-weight: 800; font-size: 13px;
-      display: flex; align-items: center; gap: 5px; cursor: pointer;
+      padding: 7px 12px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
       box-shadow: 0 4px 12px rgba(217, 119, 6, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
       transition: transform .15s ease;
     }
-    .credit-pill:active { transform: translateY(1px); }
+
+    .credit-pill:active {
+      transform: translateY(1px);
+    }
 
     /* Hero + Announcement */
-    .section { padding: 10px 14px 4px; }
+    .section {
+      padding: 10px 14px 4px;
+    }
+
     .hero-card {
-      background: linear-gradient(135deg, rgba(255,255,255,0.88) 0%, rgba(224,242,254,0.78) 55%, rgba(237,233,254,0.82) 100%);
-      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.88) 0%, rgba(224, 242, 254, 0.78) 55%, rgba(237, 233, 254, 0.82) 100%);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
       border: 1px solid var(--glass-border);
-      border-radius: 20px; padding: 14px;
+      border-radius: 20px;
+      padding: 14px;
       box-shadow: var(--shadow-soft);
     }
-    .hero-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+
+    .hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
     .hero-badge {
-      display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
-      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800;
-      background: linear-gradient(135deg, #fef3c7, #fde68a); color: #78350f;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+      background: linear-gradient(135deg, #fef3c7, #fde68a);
+      color: #78350f;
       border: 1px solid var(--gold-border);
     }
-    .hero-sub { font-size: 13.5px; color: var(--subtext); font-weight: 600; margin-top: 8px; line-height: 1.65; }
+
+    .hero-sub {
+      font-size: 13.5px;
+      color: var(--subtext);
+      font-weight: 600;
+      margin-top: 8px;
+      line-height: 1.65;
+    }
 
     .promo-banner {
-      margin-top: 10px; padding: 11px 13px; border-radius: 14px;
+      margin-top: 10px;
+      padding: 11px 13px;
+      border-radius: 14px;
       background: linear-gradient(135deg, rgba(254, 243, 199, 0.88), rgba(255, 255, 255, 0.94));
       border: 1px solid var(--gold-border);
-      color: #451a03; font-size: 13.5px; font-weight: 700; line-height: 1.65;
+      color: #451a03;
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.65;
       display: none;
     }
 
     /* Sub-view Back Header */
     .sub-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
       margin-bottom: 2px;
     }
+
     .back-btn {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 8px 13px; border-radius: 12px;
-      background: var(--glass-strong); color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 13px;
+      border-radius: 12px;
+      background: var(--glass-strong);
+      color: var(--text);
       border: 1px solid rgba(148, 163, 184, 0.35);
-      font-size: 13px; font-weight: 700; line-height: 1.4; cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.4;
+      cursor: pointer;
       box-shadow: 0 3px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 #fff;
     }
-    .back-btn:active { transform: translateY(1px); }
-    .sub-title { font-weight: 800; font-size: 15px; color: var(--text); }
+
+    .back-btn:active {
+      transform: translateY(1px);
+    }
+
+    .sub-title {
+      font-weight: 800;
+      font-size: 15px;
+      color: var(--text);
+    }
 
     /* Highlight Marquee Ticker */
     .ticker-wrap {
       margin: 8px 14px 2px;
       padding: 6px 8px;
       border-radius: 14px;
-      background: linear-gradient(135deg, rgba(255,255,255,0.88), rgba(224,242,254,0.75), rgba(254,243,199,0.72));
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.88), rgba(224, 242, 254, 0.75), rgba(254, 243, 199, 0.72));
       border: 1px solid var(--gold-border);
       box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05), inset 0 1px 0 #fff;
       overflow: hidden;
       display: none;
     }
+
     .ticker-track {
       display: inline-flex;
       align-items: center;
@@ -154,196 +265,410 @@
       will-change: transform;
       animation: tickerPingPong 36s linear infinite alternate;
     }
+
     .ticker-wrap:hover .ticker-track,
     .ticker-wrap:active .ticker-track {
       animation-play-state: paused;
     }
+
     @keyframes tickerPingPong {
-      0% { transform: translateX(0); }
-      100% { transform: translateX(calc(-100% + 280px)); }
+      0% {
+        transform: translateX(0);
+      }
+
+      100% {
+        transform: translateX(calc(-100% + 280px));
+      }
     }
+
     .ticker-item {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 5px 11px; border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
       background: rgba(255, 255, 255, 0.94);
       border: 1px solid rgba(59, 130, 246, 0.25);
-      color: var(--text); font-size: 12.5px; font-weight: 700; line-height: 1.4;
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 700;
+      line-height: 1.4;
       cursor: pointer;
       box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
     }
+
     .ticker-price {
-      color: var(--emerald); font-weight: 800;
+      color: var(--emerald);
+      font-weight: 800;
     }
 
     /* Search + Categories */
-    .search-wrap { padding: 10px 14px 4px; }
+    .search-wrap {
+      padding: 10px 14px 4px;
+    }
+
     .search-input {
-      width: 100%; padding: 11px 14px; border-radius: 14px;
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 14px;
       border: 1px solid rgba(148, 163, 184, 0.35);
-      background: var(--glass-strong); color: var(--text);
-      font-size: 14.5px; font-weight: 500; line-height: 1.5; outline: none;
+      background: var(--glass-strong);
+      color: var(--text);
+      font-size: 14.5px;
+      font-weight: 500;
+      line-height: 1.5;
+      outline: none;
       box-shadow: inset 0 2px 4px rgba(15, 23, 42, 0.03), 0 4px 12px rgba(15, 23, 42, 0.04);
     }
-    .search-input::placeholder { color: #334155; opacity: 1; font-weight: 500; }
 
-    .cats { display: flex; gap: 8px; overflow-x: auto; padding: 8px 14px; scrollbar-width: none; }
-    .cats::-webkit-scrollbar { display: none; }
+    .search-input::placeholder {
+      color: #334155;
+      opacity: 1;
+      font-weight: 500;
+    }
+
+    .cats {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 8px 14px;
+      scrollbar-width: none;
+    }
+
+    .cats::-webkit-scrollbar {
+      display: none;
+    }
+
     .chip {
-      flex: 0 0 auto; padding: 8px 14px; border-radius: 999px;
-      background: var(--glass-strong); color: var(--subtext);
+      flex: 0 0 auto;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--glass-strong);
+      color: var(--subtext);
       border: 1px solid rgba(148, 163, 184, 0.28);
-      font-size: 13px; font-weight: 700; line-height: 1.45; cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.45;
+      cursor: pointer;
       box-shadow: 0 3px 8px rgba(15, 23, 42, 0.04), inset 0 1px 0 #fff;
       transition: all .15s ease;
     }
+
     .chip.active {
       background: linear-gradient(145deg, #60a5fa 0%, #2563eb 100%);
-      color: #ffffff; border-color: transparent;
-      box-shadow: 0 5px 14px rgba(37, 99, 235, 0.28), inset 0 1px 0 rgba(255,255,255,0.45);
+      color: #ffffff;
+      border-color: transparent;
+      box-shadow: 0 5px 14px rgba(37, 99, 235, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
     }
 
     /* Glass Product Cards */
-    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 8px 14px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      padding: 8px 14px;
+    }
+
     .card {
       background: var(--glass);
-      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
       border: 1px solid var(--glass-border);
-      border-radius: 18px; padding: 12px;
-      display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+      border-radius: 18px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
       box-shadow: var(--shadow-card), inset 0 1px 0 #ffffff;
       animation: fadeUp .22s ease;
     }
-    @keyframes fadeUp { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+    @keyframes fadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(4px);
+      }
+
+      to {
+        opacity: 1;
+        transform: none;
+      }
+    }
 
     .prod-cat {
-      font-size: 10.5px; font-weight: 700; color: #4f46e5;
-      background: rgba(237, 233, 254, 0.9); display: inline-block;
-      padding: 2px 8px; border-radius: 999px; margin-bottom: 4px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #4f46e5;
+      background: rgba(237, 233, 254, 0.9);
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 4px;
     }
+
     .prod-name {
-      font-weight: 700; font-size: 13.5px; line-height: 1.45; color: var(--text);
-      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      font-weight: 700;
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: var(--text);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
     }
-    .prod-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 2px; }
-    .price { font-weight: 800; font-size: 15.5px; color: var(--emerald); }
+
+    .prod-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 2px;
+    }
+
+    .price {
+      font-weight: 800;
+      font-size: 15.5px;
+      color: var(--emerald);
+    }
+
     .stock {
-      font-size: 11.5px; font-weight: 700; line-height: 1.45; padding: 3px 8px; border-radius: 999px;
-      background: #e0f2fe; color: #0369a1;
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1.45;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #e0f2fe;
+      color: #0369a1;
     }
-    .stock.out { background: #fee2e2; color: #b91c1c; }
+
+    .stock.out {
+      background: #fee2e2;
+      color: #b91c1c;
+    }
 
     /* Glossy 3D Buttons */
     .btn {
-      width: 100%; padding: 10px 12px; border: 0; border-radius: 12px;
+      width: 100%;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: 12px;
       background: linear-gradient(180deg, #60a5fa 0%, #2563eb 100%);
-      color: #ffffff; font-weight: 700; font-size: 13.5px; line-height: 1.45; cursor: pointer;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 13.5px;
+      line-height: 1.45;
+      cursor: pointer;
       box-shadow: 0 5px 14px rgba(37, 99, 235, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.5);
       transition: transform .12s ease, box-shadow .12s ease;
     }
-    .btn:active { transform: translateY(1px); box-shadow: 0 2px 6px rgba(37, 99, 235, 0.2); }
+
+    .btn:active {
+      transform: translateY(1px);
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.2);
+    }
+
     .btn:disabled {
       background: linear-gradient(180deg, #e2e8f0 0%, #cbd5e1 100%);
-      color: #334155; box-shadow: none; cursor: not-allowed;
+      color: #334155;
+      box-shadow: none;
+      cursor: not-allowed;
     }
+
     .btn-gold {
       background: linear-gradient(180deg, #fcd34d 0%, #d97706 100%);
       color: #ffffff;
       box-shadow: 0 5px 14px rgba(217, 119, 6, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.55);
     }
+
     .btn-sec {
       background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
-      color: var(--text); border: 1px solid rgba(148, 163, 184, 0.35);
+      color: var(--text);
+      border: 1px solid rgba(148, 163, 184, 0.35);
       box-shadow: 0 3px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 #fff;
     }
 
-    .list { padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .list {
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
     .row-card {
       background: var(--glass);
-      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
       border: 1px solid var(--glass-border);
-      border-radius: 18px; padding: 14px;
+      border-radius: 18px;
+      padding: 14px;
       box-shadow: var(--shadow-card), inset 0 1px 0 #fff;
     }
 
     /* Glass Bottom Tabbar */
     .tabbar {
-      position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 30;
       background: rgba(255, 255, 255, 0.86);
-      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       border-top: 1px solid rgba(148, 163, 184, 0.24);
-      display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 2px 8px;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      padding: 6px 2px 8px;
       box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.05);
     }
+
     .tab-btn {
       position: relative;
-      background: none; border: 0; color: var(--muted-ink); padding: 6px 2px; margin: 0 3px;
+      background: none;
+      border: 0;
+      color: var(--muted-ink);
+      padding: 6px 2px;
+      margin: 0 3px;
       border-radius: 14px;
-      font-size: 11.5px; font-weight: 700; line-height: 1.4; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1.4;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      cursor: pointer;
       transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.15s ease;
     }
+
     .tab-btn.active {
       color: #1d4ed8;
       background: linear-gradient(180deg, rgba(37, 99, 235, 0.14) 0%, rgba(59, 130, 246, 0.08) 100%);
       box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.24), 0 2px 8px rgba(37, 99, 235, 0.10);
       font-weight: 800;
     }
+
     .tab-btn.active::before {
       content: "";
-      position: absolute; top: 0; left: 26%; right: 26%; height: 3px;
+      position: absolute;
+      top: 0;
+      left: 26%;
+      right: 26%;
+      height: 3px;
       border-radius: 0 0 4px 4px;
       background: #2563eb;
     }
-    .tab-btn.active .tab-icon { transform: translateY(-1px) scale(1.08); transition: transform 0.18s ease; }
-    .tab-icon { font-size: 19px; transition: transform 0.18s ease; }
+
+    .tab-btn.active .tab-icon {
+      transform: translateY(-1px) scale(1.08);
+      transition: transform 0.18s ease;
+    }
+
+    .tab-icon {
+      font-size: 19px;
+      transition: transform 0.18s ease;
+    }
 
     /* Modals */
     .modal-bg {
-      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35);
-      backdrop-filter: blur(4px); z-index: 50;
-      display: none; align-items: flex-end; justify-content: center;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.35);
+      backdrop-filter: blur(4px);
+      z-index: 50;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
     }
-    .modal-bg.open { display: flex; }
+
+    .modal-bg.open {
+      display: flex;
+    }
+
     .modal {
-      width: 100%; max-width: 520px;
+      width: 100%;
+      max-width: 520px;
       background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
-      border-top-left-radius: 24px; border-top-right-radius: 24px;
-      padding: 18px; border-top: 1px solid #fff;
+      border-top-left-radius: 24px;
+      border-top-right-radius: 24px;
+      padding: 18px;
+      border-top: 1px solid #fff;
       box-shadow: 0 -10px 35px rgba(15, 23, 42, 0.14);
-      max-height: 86vh; overflow-y: auto;
+      max-height: 86vh;
+      overflow-y: auto;
     }
-    .qty-row { display: flex; align-items: center; gap: 7px; margin: 14px 0; flex-wrap: wrap; }
+
+    .qty-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 14px 0;
+      flex-wrap: wrap;
+    }
+
     .qty-btn {
-      padding: 8px 13px; border-radius: 11px; border: 1px solid rgba(148, 163, 184, 0.32);
+      padding: 8px 13px;
+      border-radius: 11px;
+      border: 1px solid rgba(148, 163, 184, 0.32);
       background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
-      color: var(--text); font-weight: 700; cursor: pointer;
+      color: var(--text);
+      font-weight: 700;
+      cursor: pointer;
       box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05), inset 0 1px 0 #fff;
     }
-    .topup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
-    .qr-box { text-align: center; margin-top: 12px; }
-    .qr-box img {
-      max-width: 230px; border-radius: 16px; background: #fff; padding: 8px;
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1); border: 1px solid rgba(148, 163, 184, 0.25);
+
+    .topup-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin: 12px 0;
     }
+
+    .qr-box {
+      text-align: center;
+      margin-top: 12px;
+    }
+
+    .qr-box img {
+      max-width: 230px;
+      border-radius: 16px;
+      background: #fff;
+      padding: 8px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+
     .toast {
-      position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 60;
-      background: rgba(15, 23, 42, 0.92); color: #fff; padding: 10px 16px; border-radius: 12px;
-      font-size: 13px; font-weight: 600; display: none; max-width: 90%; text-align: center;
+      position: fixed;
+      top: 68px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      background: rgba(15, 23, 42, 0.92);
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      display: none;
+      max-width: 90%;
+      text-align: center;
       box-shadow: 0 10px 25px rgba(15, 23, 42, 0.22);
     }
   </style>
 </head>
+
 <body>
   <div class="header">
     <div class="brand-wrap">
       <div class="brand-logo" aria-hidden="true">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-          <path d="M7 10V7a5 5 0 0 1 9.8-1.5" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round"/>
-          <rect x="4" y="10" width="16" height="11" rx="3.5" fill="url(#g1)" stroke="#1e293b" stroke-width="1.4"/>
-          <circle cx="12" cy="15.5" r="1.6" fill="#fff"/>
+          <path d="M7 10V7a5 5 0 0 1 9.8-1.5" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" />
+          <rect x="4" y="10" width="16" height="11" rx="3.5" fill="url(#g1)" stroke="#1e293b" stroke-width="1.4" />
+          <circle cx="12" cy="15.5" r="1.6" fill="#fff" />
           <defs>
             <linearGradient id="g1" x1="4" y1="10" x2="20" y2="21" gradientUnits="userSpaceOnUse">
-              <stop stop-color="#60a5fa"/>
-              <stop offset="1" stop-color="#7c3aed"/>
+              <stop stop-color="#60a5fa" />
+              <stop offset="1" stop-color="#7c3aed" />
             </linearGradient>
           </defs>
         </svg>
@@ -354,7 +679,8 @@
       </div>
     </div>
     <div class="header-actions">
-      <button class="icon-btn" id="langBtn" onclick="toggleLang()" title="Language" style="width:auto;padding:0 9px;font-size:12px;font-weight:800;">EN</button>
+      <button class="icon-btn" id="langBtn" onclick="toggleLang()" title="Language"
+        style="width:auto;padding:0 9px;font-size:12px;font-weight:800;">EN</button>
       <button class="icon-btn" onclick="loadData(true)" title="Refresh">🔄</button>
       <div class="credit-pill" onclick="switchTab('topup')">💰 <span id="creditVal">$0</span></div>
     </div>
@@ -368,15 +694,22 @@
             <div class="hero-badge">✨ HomeUnlock Store</div>
             <div class="hero-sub">ទិញ និងជួល Tool រហ័ស ទំនុកចិត្តខ្ពស់ ២៤/៧</div>
           </div>
-          <button class="btn btn-gold" style="width:auto;padding:8px 12px;font-size:12px;" onclick="openContact()">💬 Admin</button>
+          <button class="btn btn-gold" style="width:auto;padding:8px 12px;font-size:12px;" onclick="openContact()">💬
+            Admin</button>
         </div>
         <div class="promo-banner" id="promoBanner"></div>
         <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-top:10px;">
-          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;" onclick="switchTab('phones')">📱 ទូរស័ព្ទ</button>
-          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;background:#ecfdf5;border-color:#10b981;color:#065f46;" onclick="switchTab('instant')">⚡ Instant</button>
-          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;" onclick="switchTab('resources')">📚 ឯកសារ</button>
-          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;" onclick="switchTab('promos')">🎁 ប្រម៉ូសិន</button>
-          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;" onclick="switchTab('account')">👤 គណនី</button>
+          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
+            onclick="switchTab('phones')">📱 ទូរស័ព្ទ</button>
+          <button class="chip"
+            style="padding:7px 2px;font-size:11px;text-align:center;background:#ecfdf5;border-color:#10b981;color:#065f46;"
+            onclick="switchTab('instant')">⚡ Instant</button>
+          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
+            onclick="switchTab('resources')">📚 ឯកសារ</button>
+          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
+            onclick="switchTab('promos')">🎁 ប្រម៉ូសិន</button>
+          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
+            onclick="switchTab('account')">👤 គណនី</button>
         </div>
       </div>
     </div>
@@ -386,7 +719,8 @@
     </div>
 
     <div class="search-wrap">
-      <input class="search-input" id="searchBox" placeholder="🔍 ស្វែងរក Tool ឬសេវាកម្ម..." oninput="renderProducts()" />
+      <input class="search-input" id="searchBox" placeholder="🔍 ស្វែងរក Tool ឬសេវាកម្ម..."
+        oninput="renderProducts()" />
     </div>
     <div class="cats" id="catList"></div>
     <div class="grid" id="prodGrid"></div>
@@ -398,7 +732,8 @@
         <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
         <div class="sub-title">⚡ Instant Source</div>
       </div>
-      <input class="search-input" id="ylSearchBox" placeholder="🔍 ស្វែងរកសេវាកម្ម Instant Source..." oninput="renderInstant()" style="margin-top:8px;" />
+      <input class="search-input" id="ylSearchBox" placeholder="🔍 ស្វែងរកសេវាកម្ម Instant Source..."
+        oninput="renderInstant()" style="margin-top:8px;" />
     </div>
     <div class="grid" id="ylGrid"></div>
   </div>
@@ -409,7 +744,8 @@
         <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
         <div class="sub-title">📱 Mobile Phones</div>
       </div>
-      <input class="search-input" id="phoneSearchBox" placeholder="🔍 ស្វែងរកតាម Brand ឬ Model..." oninput="renderPhones()" style="margin-top:8px;" />
+      <input class="search-input" id="phoneSearchBox" placeholder="🔍 ស្វែងរកតាម Brand ឬ Model..."
+        oninput="renderPhones()" style="margin-top:8px;" />
       <div class="cats" id="phoneBrandList" style="padding:8px 0 0;"></div>
       <div class="cats" style="padding:6px 0 0;">
         <button class="chip active" id="phf-ALL" onclick="setPhoneCond('ALL')">ទាំងអស់</button>
@@ -456,7 +792,8 @@
         <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
         <div class="sub-title">🛒 Buy Tool</div>
       </div>
-      <input class="search-input" id="buyToolSearchBox" placeholder="🔍 ស្វែងរក Buy Tool..." oninput="renderBuyTools()" style="margin-top:8px;" />
+      <input class="search-input" id="buyToolSearchBox" placeholder="🔍 ស្វែងរក Buy Tool..." oninput="renderBuyTools()"
+        style="margin-top:8px;" />
     </div>
     <div class="grid" id="buyToolsGrid"></div>
   </div>
@@ -467,7 +804,8 @@
         <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
         <div class="sub-title">🛠️ ជួល / ទិញ Tool</div>
       </div>
-      <input class="search-input" id="toolSearchBox" placeholder="🔍 ស្វែងរក Tool / Box..." oninput="renderTools()" style="margin-top:8px;" />
+      <input class="search-input" id="toolSearchBox" placeholder="🔍 ស្វែងរក Tool / Box..." oninput="renderTools()"
+        style="margin-top:8px;" />
     </div>
     <div class="grid" id="toolsList"></div>
   </div>
@@ -483,7 +821,8 @@
           <div style="font-weight:800;font-size:15.5px;">💳 ដាក់ប្រាក់ចូលគណនី (Bakong KHQR)</div>
           <div class="stock" id="topupCreditInfo">Credit៖ $0</div>
         </div>
-        <div style="font-size:13px;color:var(--subtext);margin-top:6px;line-height:1.5;">ជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម ឬវាយចំនួនផ្សេងទៀត៖</div>
+        <div style="font-size:13px;color:var(--subtext);margin-top:6px;line-height:1.5;">ជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម
+          ឬវាយចំនួនផ្សេងទៀត៖</div>
         <div class="topup-grid">
           <button class="qty-btn" onclick="createTopup(1)">$1</button>
           <button class="qty-btn" onclick="createTopup(2)">$2</button>
@@ -493,7 +832,8 @@
           <button class="qty-btn" onclick="createTopup(50)">$50</button>
         </div>
         <div style="display:flex;gap:8px;margin-top:8px;">
-          <input id="customAmt" type="number" step="0.01" min="0.1" class="search-input" placeholder="ចំនួនផ្សេងទៀត ($)" />
+          <input id="customAmt" type="number" step="0.01" min="0.1" class="search-input"
+            placeholder="ចំនួនផ្សេងទៀត ($)" />
           <button class="btn" style="width:auto;padding:0 16px;" onclick="createCustomTopup()">បង្កើត QR</button>
         </div>
         <div class="qr-box" id="qrResult"></div>
@@ -512,11 +852,15 @@
   </div>
 
   <div class="tabbar">
-    <button class="tab-btn active" id="tab-shop" onclick="switchTab('shop')"><span class="tab-icon">⚡</span>ទាំងអស់</button>
-    <button class="tab-btn" id="tab-buytools" onclick="switchTab('buytools')"><span class="tab-icon">🛒</span>ទិញ Tool</button>
+    <button class="tab-btn active" id="tab-shop" onclick="switchTab('shop')"><span
+        class="tab-icon">⚡</span>ទាំងអស់</button>
+    <button class="tab-btn" id="tab-buytools" onclick="switchTab('buytools')"><span class="tab-icon">🛒</span>ទិញ
+      Tool</button>
     <button class="tab-btn" id="tab-tools" onclick="switchTab('tools')"><span class="tab-icon">⏳</span>ជួល Tool</button>
-    <button class="tab-btn" id="tab-topup" onclick="switchTab('topup')"><span class="tab-icon">💰</span>ដាក់ប្រាក់</button>
-    <button class="tab-btn" id="tab-orders" onclick="switchTab('orders')"><span class="tab-icon">📦</span>ការកម្ម៉ង់</button>
+    <button class="tab-btn" id="tab-topup" onclick="switchTab('topup')"><span
+        class="tab-icon">💰</span>ដាក់ប្រាក់</button>
+    <button class="tab-btn" id="tab-orders" onclick="switchTab('orders')"><span
+        class="tab-icon">📦</span>ការកម្ម៉ង់</button>
   </div>
 
   <div class="modal-bg" id="buyModal" onclick="if(event.target===this)closeModal()">
@@ -526,11 +870,13 @@
         <button class="chip" onclick="closeModal()">✕</button>
       </div>
       <div style="font-size:13px;color:var(--subtext);margin-top:4px;font-weight:600;" id="mCat"></div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:#f1f5f9;border:1px solid rgba(148,163,184,0.25);">
+      <div
+        style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:#f1f5f9;border:1px solid rgba(148,163,184,0.25);">
         <span style="font-weight:700;color:var(--text);" id="mUnitPrice">តម្លៃ៖ $0</span>
         <span style="font-weight:700;color:var(--gold-text);" id="mCreditInfo">Credit៖ $0</span>
       </div>
-      <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="mDesc"></div>
+      <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="mDesc">
+      </div>
       <div class="qty-row">
         <button class="qty-btn" onclick="setQty(curQty-1)">➖</button>
         <span style="font-weight:800;min-width:52px;text-align:center;" id="mQtyVal">x1</span>
@@ -543,22 +889,29 @@
         <input id="mPhone" class="search-input" style="margin-bottom:8px;" placeholder="📞 លេខទូរស័ព្ទទំនាក់ទំនង..." />
         <input id="mAddress" class="search-input" placeholder="📍 ទីតាំង / អាសយដ្ឋានដឹកជញ្ជូន..." />
       </div>
-      <div id="mBrOptBox" style="display:none;margin-bottom:10px;padding:10px;border-radius:12px;background:#f8fafc;border:1px solid rgba(148,163,184,0.3);">
+      <div id="mBrOptBox"
+        style="display:none;margin-bottom:10px;padding:10px;border-radius:12px;background:#f8fafc;border:1px solid rgba(148,163,184,0.3);">
         <div id="mBrDynFields" style="display:none;flex-direction:column;gap:6px;"></div>
         <div id="mBrLegacyOpt">
-          <div id="mBrOptNote" style="font-size:12px;color:var(--subtext);margin-bottom:8px;line-height:1.45;">💡 សម្រាប់ Tool ដែលតម្រូវឱ្យមាន Username ឬ Gmail ដើម្បីបើកដំណើរការ សូមបំពេញមុនពេលបញ្ជាក់៖</div>
-          <input id="mBrUsername" class="search-input" style="margin-bottom:6px;" placeholder="👤 Username (Optional)" />
+          <div id="mBrOptNote" style="font-size:12px;color:var(--subtext);margin-bottom:8px;line-height:1.45;">💡
+            សម្រាប់ Tool ដែលតម្រូវឱ្យមាន Username ឬ Gmail ដើម្បីបើកដំណើរការ សូមបំពេញមុនពេលបញ្ជាក់៖</div>
+          <input id="mBrUsername" class="search-input" style="margin-bottom:6px;"
+            placeholder="👤 Username (Optional)" />
           <input id="mBrGmail" class="search-input" style="margin-bottom:6px;" placeholder="📧 Gmail (Optional)" />
           <input id="mBrPhone" class="search-input" placeholder="📞 Phone Number (Optional)" />
         </div>
       </div>
-      <div id="mShortageBox" style="display:none;margin-bottom:10px;padding:10px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:700;">
-        ⚠️ Credit មិនគ្រប់គ្រាន់ទេ! <button class="btn btn-gold" style="margin-top:8px;" onclick="closeModal();switchTab('topup');">💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ</button>
+      <div id="mShortageBox"
+        style="display:none;margin-bottom:10px;padding:10px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:700;">
+        ⚠️ Credit មិនគ្រប់គ្រាន់ទេ! <button class="btn btn-gold" style="margin-top:8px;"
+          onclick="closeModal();switchTab('topup');">💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn btn-sec" style="width:auto;padding:10px 14px;" onclick="closeModal()">← ត្រឡប់</button>
-        <button class="btn btn-gold" style="width:auto;padding:10px 14px;" onclick="askProdAdmin()">💬 សួរ Admin</button>
-        <button class="btn btn-sec" id="mBrSkipBtn" style="display:none;width:auto;padding:10px 14px;" onclick="confirmBuy(true)">⏭️ Skip</button>
+        <button class="btn btn-gold" style="width:auto;padding:10px 14px;" onclick="askProdAdmin()">💬 សួរ
+          Admin</button>
+        <button class="btn btn-sec" id="mBrSkipBtn" style="display:none;width:auto;padding:10px 14px;"
+          onclick="confirmBuy(true)">⏭️ Skip</button>
         <button class="btn" id="mBuyBtn" onclick="confirmBuy(false)">⚡ ទិញភ្លាមៗ</button>
       </div>
     </div>
@@ -571,17 +924,20 @@
         <button class="chip" onclick="closePhoneModal()">✕</button>
       </div>
       <div style="font-size:13px;color:var(--subtext);margin-top:4px;font-weight:600;" id="pMeta"></div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:#f1f5f9;border:1px solid rgba(148,163,184,0.25);">
+      <div
+        style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:#f1f5f9;border:1px solid rgba(148,163,184,0.25);">
         <span style="font-weight:700;color:var(--text);" id="pPrice">តម្លៃ៖ $0</span>
         <span style="font-weight:700;" id="pCredit">Credit៖ $0</span>
       </div>
-      <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="pDesc"></div>
+      <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="pDesc">
+      </div>
       <div class="qty-row">
         <button class="qty-btn" onclick="setPhoneQty(curPhoneQty-1)">➖</button>
         <span style="font-weight:800;min-width:52px;text-align:center;" id="pQtyVal">x1</span>
         <button class="qty-btn" onclick="setPhoneQty(curPhoneQty+1)">➕</button>
       </div>
-      <input id="pNote" class="search-input" style="margin:12px 0;" placeholder="📍 លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន..." />
+      <input id="pNote" class="search-input" style="margin:12px 0;"
+        placeholder="📍 លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន..." />
       <div style="display:flex;gap:8px;">
         <button class="btn btn-sec" style="width:auto;padding:10px 14px;" onclick="closePhoneModal()">← ត្រឡប់</button>
         <button class="btn" id="pBuyBtn" onclick="confirmPhoneBuy()">📱 ទិញឥឡូវ</button>
@@ -596,11 +952,13 @@
         <button class="chip" onclick="closeToolModal()">✕</button>
       </div>
       <div style="font-size:13px;color:var(--subtext);margin-top:4px;font-weight:600;" id="tMeta"></div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:#f1f5f9;border:1px solid rgba(148,163,184,0.25);">
+      <div
+        style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:#f1f5f9;border:1px solid rgba(148,163,184,0.25);">
         <span style="font-weight:700;color:var(--text);" id="tUnitPrice">តម្លៃ៖ $0</span>
         <span style="font-weight:700;color:var(--gold-text);" id="tCreditInfo">Credit៖ $0</span>
       </div>
-      <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="tDesc"></div>
+      <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="tDesc">
+      </div>
       <div id="tDurRow" class="qty-row" style="margin-bottom:8px;"></div>
       <div class="qty-row" style="display:none;">
         <button class="qty-btn" onclick="setToolQty(curToolQty-1)">➖</button>
@@ -608,13 +966,17 @@
         <button class="qty-btn" onclick="setToolQty(curToolQty+1)">➕</button>
       </div>
       <div id="tDynFields" style="display:none;flex-direction:column;gap:6px;margin-bottom:10px;"></div>
-      <input id="tNote" class="search-input" style="margin-bottom:12px;" placeholder="📝 ព័ត៌មានភ្ញៀវ (Email / ID / លេខទូរស័ព្ទ...)" />
-      <div id="tShortageBox" style="display:none;margin-bottom:10px;padding:10px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:700;">
-        ⚠️ Credit មិនគ្រប់គ្រាន់ទេ! <button class="btn btn-gold" style="margin-top:8px;" onclick="closeToolModal();switchTab('topup');">💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ</button>
+      <input id="tNote" class="search-input" style="margin-bottom:12px;"
+        placeholder="📝 ព័ត៌មានភ្ញៀវ (Email / ID / លេខទូរស័ព្ទ...)" />
+      <div id="tShortageBox"
+        style="display:none;margin-bottom:10px;padding:10px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:700;">
+        ⚠️ Credit មិនគ្រប់គ្រាន់ទេ! <button class="btn btn-gold" style="margin-top:8px;"
+          onclick="closeToolModal();switchTab('topup');">💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ</button>
       </div>
       <div style="display:flex;gap:8px;">
         <button class="btn btn-sec" style="width:auto;padding:10px 14px;" onclick="closeToolModal()">← ត្រឡប់</button>
-        <button class="btn btn-gold" style="width:auto;padding:10px 14px;" onclick="askToolAdmin()">💬 សួរ Admin</button>
+        <button class="btn btn-gold" style="width:auto;padding:10px 14px;" onclick="askToolAdmin()">💬 សួរ
+          Admin</button>
         <button class="btn" id="tBuyBtn" onclick="confirmToolOrder()">💳 កក់ / ទិញឥឡូវ</button>
       </div>
     </div>
@@ -627,7 +989,8 @@
         <button class="chip" onclick="closeResult()">✕</button>
       </div>
       <div style="font-size:12px;color:var(--subtext);margin-top:4px;">បានផ្ញើចូលឆាត Telegram របស់អ្នកផងដែរ</div>
-      <pre id="rBody" style="background:#f1f5f9;border:1px solid rgba(148,163,184,0.3);border-radius:12px;padding:12px;margin:12px 0;white-space:pre-wrap;word-break:break-all;font-size:13px;color:#0f172a;"></pre>
+      <pre id="rBody"
+        style="background:#f1f5f9;border:1px solid rgba(148,163,184,0.3);border-radius:12px;padding:12px;margin:12px 0;white-space:pre-wrap;word-break:break-all;font-size:13px;color:#0f172a;"></pre>
       <div style="display:flex;gap:8px;">
         <button class="btn" onclick="copyResult()">📋 ចម្លង (Copy)</button>
         <button class="btn btn-sec" onclick="closeResult()">បិទ</button>
@@ -642,7 +1005,8 @@
         <button class="chip" onclick="closeYlModal()">✕</button>
       </div>
       <div style="font-size:13px;color:var(--subtext);margin-top:4px;font-weight:600;" id="ylMeta"></div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:#f1f5f9;border:1px solid rgba(148,163,184,0.25);">
+      <div
+        style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:10px 12px;border-radius:12px;background:#f1f5f9;border:1px solid rgba(148,163,184,0.25);">
         <span style="font-weight:700;color:var(--text);" id="ylPrice">Price: $0</span>
         <span style="font-weight:700;color:#059669;" id="ylPayMethod">💳 Bakong KHQR</span>
       </div>
@@ -657,294 +1021,294 @@
 
   <div class="toast" id="toast"></div>
 
-<script>
-const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-if (tg) {
-  tg.ready();
-  tg.expand();
-  try { tg.setHeaderColor('#f8fafc'); tg.setBackgroundColor('#f8fafc'); } catch (e) {}
-}
-const initData = tg ? tg.initData : "";
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      try { tg.setHeaderColor('#f8fafc'); tg.setBackgroundColor('#f8fafc'); } catch (e) { }
+    }
+    const initData = tg ? tg.initData : "";
 
-let state = { currency: "$", credit: 0, shop_notice: "", contact_url: "", brands: [], products: [], tools: [], orders: [] };
-let activeTab = "shop";
-let activeCat = "ALL";
-let selectedProd = null;
-let curQty = 1;
-let selectedTool = null;
-let curToolQty = 1;
+    let state = { currency: "$", credit: 0, shop_notice: "", contact_url: "", brands: [], products: [], tools: [], orders: [] };
+    let activeTab = "shop";
+    let activeCat = "ALL";
+    let selectedProd = null;
+    let curQty = 1;
+    let selectedTool = null;
+    let curToolQty = 1;
 
-function syncBackButton() {
-  if (!tg || !tg.BackButton) return;
-  const buyOpen = document.getElementById("buyModal").classList.contains("open");
-  const toolOpen = document.getElementById("toolModal").classList.contains("open");
-  const phOpen = document.getElementById("phoneModal").classList.contains("open");
-  const resOpen = document.getElementById("resultModal").classList.contains("open");
-  const ylOpen = document.getElementById("ylModal").classList.contains("open");
-  if (buyOpen || toolOpen || phOpen || resOpen || ylOpen || activeTab !== "shop") tg.BackButton.show();
-  else tg.BackButton.hide();
-}
-if (tg && tg.BackButton) {
-  tg.BackButton.onClick(() => {
-    if (document.getElementById("buyModal").classList.contains("open")) closeModal();
-    else if (document.getElementById("toolModal").classList.contains("open")) closeToolModal();
-    else if (document.getElementById("phoneModal").classList.contains("open")) closePhoneModal();
-    else if (document.getElementById("resultModal").classList.contains("open")) closeResult();
-    else if (activeTab !== "shop") switchTab("shop");
-  });
-}
+    function syncBackButton() {
+      if (!tg || !tg.BackButton) return;
+      const buyOpen = document.getElementById("buyModal").classList.contains("open");
+      const toolOpen = document.getElementById("toolModal").classList.contains("open");
+      const phOpen = document.getElementById("phoneModal").classList.contains("open");
+      const resOpen = document.getElementById("resultModal").classList.contains("open");
+      const ylOpen = document.getElementById("ylModal").classList.contains("open");
+      if (buyOpen || toolOpen || phOpen || resOpen || ylOpen || activeTab !== "shop") tg.BackButton.show();
+      else tg.BackButton.hide();
+    }
+    if (tg && tg.BackButton) {
+      tg.BackButton.onClick(() => {
+        if (document.getElementById("buyModal").classList.contains("open")) closeModal();
+        else if (document.getElementById("toolModal").classList.contains("open")) closeToolModal();
+        else if (document.getElementById("phoneModal").classList.contains("open")) closePhoneModal();
+        else if (document.getElementById("resultModal").classList.contains("open")) closeResult();
+        else if (activeTab !== "shop") switchTab("shop");
+      });
+    }
 
-function esc(s) {
-  return String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
-}
-function fmt(n) {
-  const num = Number(n || 0);
-  return state.currency + (Number.isInteger(num) ? num : num.toFixed(2).replace(/\.?0+$/, ""));
-}
-function toast(msg) {
-  const el = document.getElementById("toast");
-  el.textContent = msg; el.style.display = "block";
-  clearTimeout(window._tTimer);
-  window._tTimer = setTimeout(() => el.style.display = "none", 3200);
-}
-function openContact(prefill = "") {
-  let url = state.contact_url || "https://t.me/";
-  if (prefill) {
-    url += (url.includes("?") ? "&" : "?") + "text=" + encodeURIComponent(prefill);
-  }
-  if (tg && tg.openTelegramLink && url.startsWith("https://t.me/")) tg.openTelegramLink(url);
-  else window.open(url, "_blank");
-}
-function askProdAdmin() {
-  if (!selectedProd) return openContact();
-  openContact(`សួស្តី Admin! ខ្ញុំចង់សួរអំពី ${selectedProd.name} (${fmt(selectedProd.price)})`);
-}
-function askToolAdmin(tid = null) {
-  const t = tid ? (state.tools || []).find(x => x.id === tid) : selectedTool;
-  if (!t) return openContact();
-  openContact(`សួស្តី Admin! ខ្ញុំចង់សួរ/កក់ ${t.name} (${fmt(t.price)})`);
-}
-async function api(path, body = null) {
-  const opts = {
-    method: body ? "POST" : "GET",
-    headers: { "Content-Type": "application/json", "X-Tg-Init-Data": initData },
-  };
-  if (body) opts.body = JSON.stringify(body);
-  const r = await fetch(path, opts);
-  const txt = await r.text();
-  try {
-    return JSON.parse(txt);
-  } catch (e) {
-    throw new Error(`HTTP ${r.status}`);
-  }
-}
-function applyInitData(res) {
-  if (!res || !res.ok) return;
-  state = res;
-  document.getElementById("shopName").textContent = t("សូមស្វាគមន៍", "Welcome");
-  document.getElementById("userLabel").textContent = "👤 " + (res.user_name || "Customer");
-  document.getElementById("creditVal").textContent = fmt(res.credit);
-  const tc = document.getElementById("topupCreditInfo");
-  if (tc) tc.textContent = "Credit៖ " + fmt(res.credit);
-  const pb = document.getElementById("promoBanner");
-  if (res.shop_notice) { pb.textContent = "📢 " + res.shop_notice; pb.style.display = "block"; }
-  else { pb.style.display = "none"; }
-  renderCats();
-  renderTicker();
-  renderProducts();
-  renderBuyTools();
-  renderTools();
-  renderPhones();
-  renderInstant();
-  renderResources();
-  renderPromos();
-  renderAccount();
-  renderOrders();
-  handleDeepLink();
-}
-function bootFromCache() {
-  try {
-    const raw = localStorage.getItem("hu_init_cache");
-    if (raw) {
-      const cached = JSON.parse(raw);
-      if (cached && cached.ok) {
-        applyInitData(cached);
-        return true;
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+    function fmt(n) {
+      const num = Number(n || 0);
+      return state.currency + (Number.isInteger(num) ? num : num.toFixed(2).replace(/\.?0+$/, ""));
+    }
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg; el.style.display = "block";
+      clearTimeout(window._tTimer);
+      window._tTimer = setTimeout(() => el.style.display = "none", 3200);
+    }
+    function openContact(prefill = "") {
+      let url = state.contact_url || "https://t.me/";
+      if (prefill) {
+        url += (url.includes("?") ? "&" : "?") + "text=" + encodeURIComponent(prefill);
+      }
+      if (tg && tg.openTelegramLink && url.startsWith("https://t.me/")) tg.openTelegramLink(url);
+      else window.open(url, "_blank");
+    }
+    function askProdAdmin() {
+      if (!selectedProd) return openContact();
+      openContact(`សួស្តី Admin! ខ្ញុំចង់សួរអំពី ${selectedProd.name} (${fmt(selectedProd.price)})`);
+    }
+    function askToolAdmin(tid = null) {
+      const t = tid ? (state.tools || []).find(x => x.id === tid) : selectedTool;
+      if (!t) return openContact();
+      openContact(`សួស្តី Admin! ខ្ញុំចង់សួរ/កក់ ${t.name} (${fmt(t.price)})`);
+    }
+    async function api(path, body = null) {
+      const opts = {
+        method: body ? "POST" : "GET",
+        headers: { "Content-Type": "application/json", "X-Tg-Init-Data": initData },
+      };
+      if (body) opts.body = JSON.stringify(body);
+      const r = await fetch(path, opts);
+      const txt = await r.text();
+      try {
+        return JSON.parse(txt);
+      } catch (e) {
+        throw new Error(`HTTP ${r.status}`);
       }
     }
-  } catch (e) {}
-  const g = document.getElementById("prodGrid");
-  if (g) g.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">⏳ ${t("កំពុងផ្ទុកទំនិញ...", "Loading products...")}</div>`;
-  return false;
-}
-async function loadData(showMsg = false) {
-  try {
-    let res;
-    try {
-      res = await api(showMsg ? "/webapp/api/init?refresh=1" : "/webapp/api/init");
-    } catch (firstErr) {
-      res = await api("/webapp/api/init");
+    function applyInitData(res) {
+      if (!res || !res.ok) return;
+      state = res;
+      document.getElementById("shopName").textContent = t("សូមស្វាគមន៍", "Welcome");
+      document.getElementById("userLabel").textContent = "👤 " + (res.user_name || "Customer");
+      document.getElementById("creditVal").textContent = fmt(res.credit);
+      const tc = document.getElementById("topupCreditInfo");
+      if (tc) tc.textContent = "Credit៖ " + fmt(res.credit);
+      const pb = document.getElementById("promoBanner");
+      if (res.shop_notice) { pb.textContent = "📢 " + res.shop_notice; pb.style.display = "block"; }
+      else { pb.style.display = "none"; }
+      renderCats();
+      renderTicker();
+      renderProducts();
+      renderBuyTools();
+      renderTools();
+      renderPhones();
+      renderInstant();
+      renderResources();
+      renderPromos();
+      renderAccount();
+      renderOrders();
+      handleDeepLink();
     }
-    if (!res.ok) { toast("⚠️ " + (res.error || "Auth failed")); return; }
-    try { localStorage.setItem("hu_init_cache", JSON.stringify(res)); } catch (e) {}
-    applyInitData(res);
-    if (showMsg) toast("🔄 បានធ្វើបច្ចុប្បន្នភាព!");
-  } catch (e) {
-    toast("⚠️ " + (e && e.message ? e.message : "មិនអាចតភ្ជាប់ Server បានទេ"));
-  }
-}
-let curLang = localStorage.getItem("hu_lang") || "km";
-function t(km, en) { return curLang === "en" ? en : km; }
-function applyLang() {
-  const btn = document.getElementById("langBtn");
-  if (btn) btn.textContent = curLang === "km" ? "EN" : "ខ្មែរ";
-  const sn = document.getElementById("shopName");
-  if (sn) sn.textContent = t("សូមស្វាគមន៍", "Welcome");
-  const sub = document.querySelector(".hero-sub");
-  if (sub) sub.textContent = t("ទិញ និងជួល Tool រហ័ស ទំនុកចិត្តខ្ពស់ ២៤/៧", "Fast & Trusted Mobile & Digital Marketplace 24/7");
-  const phMap = {
-    searchBox: t("🔍 ស្វែងរក Tool ឬសេវាកម្ម...", "🔍 Search phones, tools, services..."),
-    phoneSearchBox: t("🔍 ស្វែងរកតាម Brand ឬ Model...", "🔍 Search by Brand or Model..."),
-    ylSearchBox: t("🔍 ស្វែងរកសេវាកម្ម Instant Source...", "🔍 Search Instant Source services..."),
-    buyToolSearchBox: t("🔍 ស្វែងរក Buy Tool...", "🔍 Search Buy Tool..."),
-    toolSearchBox: t("🔍 ស្វែងរក Tool / Box...", "🔍 Search Rent Tool..."),
-    customAmt: t("ចំនួនផ្សេងទៀត ($)", "Custom amount ($)"),
-    pNote: t("📍 លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន...", "📍 Phone number & delivery address..."),
-    mPhone: t("📞 លេខទូរស័ព្ទទំនាក់ទំនង...", "📞 Contact phone number..."),
-    mAddress: t("📍 ទីតាំង / អាសយដ្ឋានដឹកជញ្ជូន...", "📍 Delivery address..."),
-  };
-  Object.entries(phMap).forEach(([id, txt]) => {
-    const el = document.getElementById(id);
-    if (el) el.placeholder = txt;
-  });
-  const tabs = {
-    "tab-shop": `<span class="tab-icon">⚡</span>${t("ទាំងអស់", "All")}`,
-    "tab-buytools": `<span class="tab-icon">🛒</span>${t("ទិញ Tool", "Buy Tool")}`,
-    "tab-tools": `<span class="tab-icon">⏳</span>${t("ជួល Tool", "Rent Tool")}`,
-    "tab-topup": `<span class="tab-icon">💰</span>${t("ដាក់ប្រាក់", "Deposit")}`,
-    "tab-orders": `<span class="tab-icon">📦</span>${t("ការកម្ម៉ង់", "Orders")}`,
-  };
-  Object.entries(tabs).forEach(([id, htm]) => {
-    const el = document.getElementById(id);
-    if (el) el.innerHTML = htm;
-  });
-  document.querySelectorAll(".back-btn").forEach(b => { b.textContent = t("← ត្រឡប់ក្រោយ", "← Back"); });
-  const qBtns = document.querySelectorAll("#view-shop .hero-card .chip");
-  const qLabels = [t("📱 ទូរស័ព្ទ", "📱 Phones"), "⚡ Instant", t("📚 ឯកសារ", "📚 Free"), t("🎁 ប្រម៉ូសិន", "🎁 Promos"), t("👤 គណនី", "👤 Account")];
-  qBtns.forEach((b, idx) => { if (qLabels[idx]) b.textContent = qLabels[idx]; });
-  const subTitleMap = {
-    "view-instant": "⚡ Instant Source",
-    "view-phones": t("📱 ទូរស័ព្ទ Mobile Phones", "📱 Mobile Phones"),
-    "view-resources": t("📚 ឯកសារឥតគិតថ្លៃ", "📚 Free Resources"),
-    "view-promos": t("🎁 ប្រម៉ូសិន & គូប៉ុង", "🎁 Promotions & Coupons"),
-    "view-account": t("👤 គណនីរបស់ខ្ញុំ", "👤 My Account"),
-    "view-buytools": t("🛒 ទិញ Tool", "🛒 Buy Tool"),
-    "view-tools": t("⏳ ជួល Tool", "⏳ Rent Tool"),
-    "view-topup": t("💰 ដាក់ប្រាក់", "💰 Deposit"),
-    "view-orders": t("📦 ប្រវត្តិការកម្ម៉ង់", "📦 My Orders"),
-  };
-  Object.entries(subTitleMap).forEach(([vid, title]) => {
-    const el = document.querySelector(`#${vid} .sub-title`);
-    if (el) el.textContent = title;
-  });
-  const phCondMap = {
-    "phf-ALL": t("ទាំងអស់", "All"),
-    "phf-NEW": t("✨ ថ្មី", "✨ New"),
-    "phf-USED": t("♻️ មួយទឹក", "♻️ Used"),
-  };
-  Object.entries(phCondMap).forEach(([id, txt]) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = txt;
-  });
-  const topupCard = document.querySelector("#view-topup .row-card");
-  if (topupCard) {
-    const hdr = topupCard.querySelector("div > div");
-    if (hdr) hdr.textContent = t("💳 ដាក់ប្រាក់ចូលគណនី (Bakong KHQR)", "💳 Deposit Funds (Bakong KHQR)");
-    const subTxt = topupCard.children[1];
-    if (subTxt) subTxt.textContent = t("ជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម ឬវាយចំនួនផ្សេងទៀត៖", "Select an amount below or enter a custom amount:");
-    const qrBtn = topupCard.querySelector("button.btn");
-    if (qrBtn) qrBtn.textContent = t("បង្កើត QR", "Create QR");
-  }
-  const mShort = document.getElementById("mShortageBox");
-  if (mShort) mShort.innerHTML = t("⚠️ Credit មិនគ្រប់គ្រាន់ទេ!", "⚠️ Insufficient Credit!") + ` <button class="btn btn-gold" style="margin-top:8px;" onclick="closeModal();switchTab('topup');">${t("💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ", "💳 Deposit Now")}</button>`;
-  const tShort = document.getElementById("tShortageBox");
-  if (tShort) tShort.innerHTML = t("⚠️ Credit មិនគ្រប់គ្រាន់ទេ!", "⚠️ Insufficient Credit!") + ` <button class="btn btn-gold" style="margin-top:8px;" onclick="closeToolModal();switchTab('topup');">${t("💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ", "💳 Deposit Now")}</button>`;
-  const buyBtns = document.querySelectorAll("#buyModal > .modal > div:last-child button");
-  if (buyBtns[0]) buyBtns[0].textContent = t("← ត្រឡប់", "← Back");
-  if (buyBtns[1]) buyBtns[1].textContent = t("💬 សួរ Admin", "💬 Ask Admin");
-  const phoneBtns = document.querySelectorAll("#phoneModal > .modal > div:last-child button");
-  if (phoneBtns[0]) phoneBtns[0].textContent = t("← ត្រឡប់", "← Back");
-  const toolBtns = document.querySelectorAll("#toolModal > .modal > div:last-child button");
-  if (toolBtns[0]) toolBtns[0].textContent = t("← ត្រឡប់", "← Back");
-  if (toolBtns[1]) toolBtns[1].textContent = t("💬 សួរ Admin", "💬 Ask Admin");
-  const resSub = document.querySelector("#resultModal > .modal > div:nth-child(2)");
-  if (resSub) resSub.textContent = t("បានផ្ញើចូលឆាត Telegram របស់អ្នកផងដែរ", "Also sent to your Telegram chat");
-  const resBtns = document.querySelectorAll("#resultModal > .modal > div:last-child button");
-  if (resBtns[0]) resBtns[0].textContent = t("📋 ចម្លង (Copy)", "📋 Copy");
-  if (resBtns[1]) resBtns[1].textContent = t("បិទ", "Close");
-}
-function toggleLang() {
-  curLang = curLang === "km" ? "en" : "km";
-  try { localStorage.setItem("hu_lang", curLang); } catch (e) {}
-  applyLang();
-  renderCats();
-  renderProducts();
-  renderBuyTools();
-  renderTools();
-  renderPhones();
-  renderInstant();
-  renderResources();
-  renderPromos();
-  renderAccount();
-  renderOrders();
-  toast(curLang === "km" ? "🇰🇭 ភាសាខ្មែរ" : "🇬🇧 English");
-}
-function switchTab(name) {
-  activeTab = name;
-  ["shop", "buytools", "tools", "topup", "orders", "phones", "instant", "resources", "promos", "account"].forEach(t => {
-    const el = document.getElementById("view-" + t);
-    if (el) el.style.display = t === name ? "block" : "none";
-    const tab = document.getElementById("tab-" + t);
-    if (tab) tab.classList.toggle("active", t === name);
-  });
-  window.scrollTo({ top: 0, behavior: "smooth" });
-  syncBackButton();
-}
-let phoneCondFilter = "ALL";
-let phoneBrandFilter = "ALL";
-function setPhoneCond(c) {
-  phoneCondFilter = c;
-  ["ALL", "NEW", "USED"].forEach(k => {
-    const el = document.getElementById("phf-" + k);
-    if (el) el.classList.toggle("active", k === c);
-  });
-  renderPhones();
-}
-function renderPhoneBrands() {
-  const wrap = document.getElementById("phoneBrandList");
-  if (!wrap) return;
-  const brands = ["ALL", ...(state.phone_brands || ["OPPO","SAMSUNG","VIVO","XIAOMI / REDMI","IPHONE","HUAWEI","REALME","TECNO","INFINIX","OTHER BRANDS"])];
-  wrap.innerHTML = brands.map(b =>
-    `<button class="chip ${phoneBrandFilter === b ? "active" : ""}" onclick="phoneBrandFilter='${esc(b).replace(/'/g,"\\'")}';renderPhoneBrands();renderPhones();">${b === "ALL" ? t("គ្រប់ម៉ាក", "All Brands") : esc(b)}</button>`
-  ).join("");
-}
-function renderPhones() {
-  renderPhoneBrands();
-  const grid = document.getElementById("phonesGrid");
-  if (!grid) return;
-  const q = ((document.getElementById("phoneSearchBox") || {}).value || "").toLowerCase().trim();
-  const list = (state.phones || []).filter(p =>
-    (phoneBrandFilter === "ALL" || p.brand === phoneBrandFilter) &&
-    (phoneCondFilter === "ALL" || p.condition === phoneCondFilter) &&
-    (!q || `${p.brand} ${p.model_name} ${p.storage} ${p.color} ${p.specs}`.toLowerCase().includes(q))
-  );
-  if (!list.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មានទូរស័ព្ទក្នុងបន្ទប់នេះទេ", "No phones in this category yet")}</div>`;
-    return;
-  }
-  grid.innerHTML = list.map(p => {
-    const avail = Number(p.stock || 0) > 0 && p.status === "AVAILABLE";
-    return `
+    function bootFromCache() {
+      try {
+        const raw = localStorage.getItem("hu_init_cache");
+        if (raw) {
+          const cached = JSON.parse(raw);
+          if (cached && cached.ok) {
+            applyInitData(cached);
+            return true;
+          }
+        }
+      } catch (e) { }
+      const g = document.getElementById("prodGrid");
+      if (g) g.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">⏳ ${t("កំពុងផ្ទុកទំនិញ...", "Loading products...")}</div>`;
+      return false;
+    }
+    async function loadData(showMsg = false) {
+      try {
+        let res;
+        try {
+          res = await api(showMsg ? "/webapp/api/init?refresh=1" : "/webapp/api/init");
+        } catch (firstErr) {
+          res = await api("/webapp/api/init");
+        }
+        if (!res.ok) { toast("⚠️ " + (res.error || "Auth failed")); return; }
+        try { localStorage.setItem("hu_init_cache", JSON.stringify(res)); } catch (e) { }
+        applyInitData(res);
+        if (showMsg) toast("🔄 បានធ្វើបច្ចុប្បន្នភាព!");
+      } catch (e) {
+        toast("⚠️ " + (e && e.message ? e.message : "មិនអាចតភ្ជាប់ Server បានទេ"));
+      }
+    }
+    let curLang = localStorage.getItem("hu_lang") || "km";
+    function t(km, en) { return curLang === "en" ? en : km; }
+    function applyLang() {
+      const btn = document.getElementById("langBtn");
+      if (btn) btn.textContent = curLang === "km" ? "EN" : "ខ្មែរ";
+      const sn = document.getElementById("shopName");
+      if (sn) sn.textContent = t("សូមស្វាគមន៍", "Welcome");
+      const sub = document.querySelector(".hero-sub");
+      if (sub) sub.textContent = t("ទិញ និងជួល Tool រហ័ស ទំនុកចិត្តខ្ពស់ ២៤/៧", "Fast & Trusted Mobile & Digital Marketplace 24/7");
+      const phMap = {
+        searchBox: t("🔍 ស្វែងរក Tool ឬសេវាកម្ម...", "🔍 Search phones, tools, services..."),
+        phoneSearchBox: t("🔍 ស្វែងរកតាម Brand ឬ Model...", "🔍 Search by Brand or Model..."),
+        ylSearchBox: t("🔍 ស្វែងរកសេវាកម្ម Instant Source...", "🔍 Search Instant Source services..."),
+        buyToolSearchBox: t("🔍 ស្វែងរក Buy Tool...", "🔍 Search Buy Tool..."),
+        toolSearchBox: t("🔍 ស្វែងរក Tool / Box...", "🔍 Search Rent Tool..."),
+        customAmt: t("ចំនួនផ្សេងទៀត ($)", "Custom amount ($)"),
+        pNote: t("📍 លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន...", "📍 Phone number & delivery address..."),
+        mPhone: t("📞 លេខទូរស័ព្ទទំនាក់ទំនង...", "📞 Contact phone number..."),
+        mAddress: t("📍 ទីតាំង / អាសយដ្ឋានដឹកជញ្ជូន...", "📍 Delivery address..."),
+      };
+      Object.entries(phMap).forEach(([id, txt]) => {
+        const el = document.getElementById(id);
+        if (el) el.placeholder = txt;
+      });
+      const tabs = {
+        "tab-shop": `<span class="tab-icon">⚡</span>${t("ទាំងអស់", "All")}`,
+        "tab-buytools": `<span class="tab-icon">🛒</span>${t("ទិញ Tool", "Buy Tool")}`,
+        "tab-tools": `<span class="tab-icon">⏳</span>${t("ជួល Tool", "Rent Tool")}`,
+        "tab-topup": `<span class="tab-icon">💰</span>${t("ដាក់ប្រាក់", "Deposit")}`,
+        "tab-orders": `<span class="tab-icon">📦</span>${t("ការកម្ម៉ង់", "Orders")}`,
+      };
+      Object.entries(tabs).forEach(([id, htm]) => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = htm;
+      });
+      document.querySelectorAll(".back-btn").forEach(b => { b.textContent = t("← ត្រឡប់ក្រោយ", "← Back"); });
+      const qBtns = document.querySelectorAll("#view-shop .hero-card .chip");
+      const qLabels = [t("📱 ទូរស័ព្ទ", "📱 Phones"), "⚡ Instant", t("📚 ឯកសារ", "📚 Free"), t("🎁 ប្រម៉ូសិន", "🎁 Promos"), t("👤 គណនី", "👤 Account")];
+      qBtns.forEach((b, idx) => { if (qLabels[idx]) b.textContent = qLabels[idx]; });
+      const subTitleMap = {
+        "view-instant": "⚡ Instant Source",
+        "view-phones": t("📱 ទូរស័ព្ទ Mobile Phones", "📱 Mobile Phones"),
+        "view-resources": t("📚 ឯកសារឥតគិតថ្លៃ", "📚 Free Resources"),
+        "view-promos": t("🎁 ប្រម៉ូសិន & គូប៉ុង", "🎁 Promotions & Coupons"),
+        "view-account": t("👤 គណនីរបស់ខ្ញុំ", "👤 My Account"),
+        "view-buytools": t("🛒 ទិញ Tool", "🛒 Buy Tool"),
+        "view-tools": t("⏳ ជួល Tool", "⏳ Rent Tool"),
+        "view-topup": t("💰 ដាក់ប្រាក់", "💰 Deposit"),
+        "view-orders": t("📦 ប្រវត្តិការកម្ម៉ង់", "📦 My Orders"),
+      };
+      Object.entries(subTitleMap).forEach(([vid, title]) => {
+        const el = document.querySelector(`#${vid} .sub-title`);
+        if (el) el.textContent = title;
+      });
+      const phCondMap = {
+        "phf-ALL": t("ទាំងអស់", "All"),
+        "phf-NEW": t("✨ ថ្មី", "✨ New"),
+        "phf-USED": t("♻️ មួយទឹក", "♻️ Used"),
+      };
+      Object.entries(phCondMap).forEach(([id, txt]) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = txt;
+      });
+      const topupCard = document.querySelector("#view-topup .row-card");
+      if (topupCard) {
+        const hdr = topupCard.querySelector("div > div");
+        if (hdr) hdr.textContent = t("💳 ដាក់ប្រាក់ចូលគណនី (Bakong KHQR)", "💳 Deposit Funds (Bakong KHQR)");
+        const subTxt = topupCard.children[1];
+        if (subTxt) subTxt.textContent = t("ជ្រើសរើសចំនួនទឹកប្រាក់ខាងក្រោម ឬវាយចំនួនផ្សេងទៀត៖", "Select an amount below or enter a custom amount:");
+        const qrBtn = topupCard.querySelector("button.btn");
+        if (qrBtn) qrBtn.textContent = t("បង្កើត QR", "Create QR");
+      }
+      const mShort = document.getElementById("mShortageBox");
+      if (mShort) mShort.innerHTML = t("⚠️ Credit មិនគ្រប់គ្រាន់ទេ!", "⚠️ Insufficient Credit!") + ` <button class="btn btn-gold" style="margin-top:8px;" onclick="closeModal();switchTab('topup');">${t("💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ", "💳 Deposit Now")}</button>`;
+      const tShort = document.getElementById("tShortageBox");
+      if (tShort) tShort.innerHTML = t("⚠️ Credit មិនគ្រប់គ្រាន់ទេ!", "⚠️ Insufficient Credit!") + ` <button class="btn btn-gold" style="margin-top:8px;" onclick="closeToolModal();switchTab('topup');">${t("💳 ដាក់ប្រាក់បន្ថែមឥឡូវនេះ", "💳 Deposit Now")}</button>`;
+      const buyBtns = document.querySelectorAll("#buyModal > .modal > div:last-child button");
+      if (buyBtns[0]) buyBtns[0].textContent = t("← ត្រឡប់", "← Back");
+      if (buyBtns[1]) buyBtns[1].textContent = t("💬 សួរ Admin", "💬 Ask Admin");
+      const phoneBtns = document.querySelectorAll("#phoneModal > .modal > div:last-child button");
+      if (phoneBtns[0]) phoneBtns[0].textContent = t("← ត្រឡប់", "← Back");
+      const toolBtns = document.querySelectorAll("#toolModal > .modal > div:last-child button");
+      if (toolBtns[0]) toolBtns[0].textContent = t("← ត្រឡប់", "← Back");
+      if (toolBtns[1]) toolBtns[1].textContent = t("💬 សួរ Admin", "💬 Ask Admin");
+      const resSub = document.querySelector("#resultModal > .modal > div:nth-child(2)");
+      if (resSub) resSub.textContent = t("បានផ្ញើចូលឆាត Telegram របស់អ្នកផងដែរ", "Also sent to your Telegram chat");
+      const resBtns = document.querySelectorAll("#resultModal > .modal > div:last-child button");
+      if (resBtns[0]) resBtns[0].textContent = t("📋 ចម្លង (Copy)", "📋 Copy");
+      if (resBtns[1]) resBtns[1].textContent = t("បិទ", "Close");
+    }
+    function toggleLang() {
+      curLang = curLang === "km" ? "en" : "km";
+      try { localStorage.setItem("hu_lang", curLang); } catch (e) { }
+      applyLang();
+      renderCats();
+      renderProducts();
+      renderBuyTools();
+      renderTools();
+      renderPhones();
+      renderInstant();
+      renderResources();
+      renderPromos();
+      renderAccount();
+      renderOrders();
+      toast(curLang === "km" ? "🇰🇭 ភាសាខ្មែរ" : "🇬🇧 English");
+    }
+    function switchTab(name) {
+      activeTab = name;
+      ["shop", "buytools", "tools", "topup", "orders", "phones", "instant", "resources", "promos", "account"].forEach(t => {
+        const el = document.getElementById("view-" + t);
+        if (el) el.style.display = t === name ? "block" : "none";
+        const tab = document.getElementById("tab-" + t);
+        if (tab) tab.classList.toggle("active", t === name);
+      });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      syncBackButton();
+    }
+    let phoneCondFilter = "ALL";
+    let phoneBrandFilter = "ALL";
+    function setPhoneCond(c) {
+      phoneCondFilter = c;
+      ["ALL", "NEW", "USED"].forEach(k => {
+        const el = document.getElementById("phf-" + k);
+        if (el) el.classList.toggle("active", k === c);
+      });
+      renderPhones();
+    }
+    function renderPhoneBrands() {
+      const wrap = document.getElementById("phoneBrandList");
+      if (!wrap) return;
+      const brands = ["ALL", ...(state.phone_brands || ["OPPO", "SAMSUNG", "VIVO", "XIAOMI / REDMI", "IPHONE", "HUAWEI", "REALME", "TECNO", "INFINIX", "OTHER BRANDS"])];
+      wrap.innerHTML = brands.map(b =>
+        `<button class="chip ${phoneBrandFilter === b ? "active" : ""}" onclick="phoneBrandFilter='${esc(b).replace(/'/g, "\\'")}';renderPhoneBrands();renderPhones();">${b === "ALL" ? t("គ្រប់ម៉ាក", "All Brands") : esc(b)}</button>`
+      ).join("");
+    }
+    function renderPhones() {
+      renderPhoneBrands();
+      const grid = document.getElementById("phonesGrid");
+      if (!grid) return;
+      const q = ((document.getElementById("phoneSearchBox") || {}).value || "").toLowerCase().trim();
+      const list = (state.phones || []).filter(p =>
+        (phoneBrandFilter === "ALL" || p.brand === phoneBrandFilter) &&
+        (phoneCondFilter === "ALL" || p.condition === phoneCondFilter) &&
+        (!q || `${p.brand} ${p.model_name} ${p.storage} ${p.color} ${p.specs}`.toLowerCase().includes(q))
+      );
+      if (!list.length) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មានទូរស័ព្ទក្នុងបន្ទប់នេះទេ", "No phones in this category yet")}</div>`;
+        return;
+      }
+      grid.innerHTML = list.map(p => {
+        const avail = Number(p.stock || 0) > 0 && p.status === "AVAILABLE";
+        return `
     <div class="card">
       <div>
         <div class="prod-cat">${p.condition === "NEW" ? t("✨ ថ្មី", "✨ New") : t("♻️ មួយទឹក", "♻️ Used")} • ${esc(p.brand)}</div>
@@ -959,88 +1323,88 @@ function renderPhones() {
         <button class="btn" style="margin-top:8px;" ${avail ? "" : "disabled"} onclick="openPhoneModal(${p.id})">${avail ? t("📱 មើល / ទិញ", "📱 View / Buy") : t("អស់ស្តុក", "Out of Stock")}</button>
       </div>
     </div>`;
-  }).join("");
-}
-let selectedPhone = null;
-let curPhoneQty = 1;
-function openPhoneModal(pid) {
-  selectedPhone = (state.phones || []).find(x => x.id === pid);
-  if (!selectedPhone) return;
-  curPhoneQty = 1;
-  document.getElementById("pTitle").textContent = `${selectedPhone.brand} ${selectedPhone.model_name}`;
-  document.getElementById("pMeta").textContent = `${selectedPhone.condition} • ${selectedPhone.storage} • ${selectedPhone.color} • ${t("ស្តុក៖", "Stock:")} ${selectedPhone.stock}`;
-  document.getElementById("pPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedPhone.price)}`;
-  document.getElementById("pDesc").textContent = `${selectedPhone.specs || ""}\n${selectedPhone.condition_desc || ""}`.trim() || t("ទូរស័ព្ទគុណភាពល្អ", "Quality smartphone");
-  document.getElementById("pNote").value = "";
-  setPhoneQty(1);
-  document.getElementById("phoneModal").classList.add("open");
-  syncBackButton();
-}
-function setPhoneQty(q) {
-  if (!selectedPhone) return;
-  curPhoneQty = Math.max(1, Math.min(Math.max(1, Number(selectedPhone.stock || 1)), q));
-  const total = Number(selectedPhone.price || 0) * curPhoneQty;
-  const cred = Number(state.credit || 0);
-  const pCred = document.getElementById("pCredit");
-  pCred.textContent = `Credit: ${fmt(cred)}`;
-  pCred.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
-  document.getElementById("pQtyVal").textContent = "x" + curPhoneQty;
-  document.getElementById("pBuyBtn").textContent = `${t("📱 ទិញឥឡូវ", "📱 Buy Now")} (${fmt(total)})`;
-}
-function closePhoneModal() { document.getElementById("phoneModal").classList.remove("open"); syncBackButton(); }
-async function confirmPhoneBuy() {
-  if (!selectedPhone) return;
-  const note = (document.getElementById("pNote").value || "").trim();
-  if (!note) { toast(t("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!", "⚠️ Please enter phone number and delivery address!")); return; }
-  const btn = document.getElementById("pBuyBtn");
-  btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
-  try {
-    const res = await api("/webapp/api/phone_buy", { phone_id: selectedPhone.id, qty: curPhoneQty, note });
-    if (!res.ok) { toast("⚠️ " + (res.error || t("បរាជ័យ", "Failed"))); }
-    else { closePhoneModal(); await loadData(false); toast(t(`✅ បញ្ជាទិញទូរស័ព្ទ #${res.order_id} ជោគជ័យ!`, `✅ Phone order #${res.order_id} placed!`)); }
-  } finally { btn.disabled = false; setPhoneQty(curPhoneQty); }
-}
-function openResLink(url) {
-  if (!url) return;
-  if (tg && tg.openLink) {
-    try { tg.openLink(url); return; } catch (e) {}
-  }
-  window.open(url, "_blank", "noopener,noreferrer");
-}
-async function sendResourceToBot(resId, btn) {
-  if (!resId) return;
-  const oldTxt = btn ? btn.textContent : "";
-  if (btn) { btn.disabled = true; btn.textContent = "⏳..."; }
-  try {
-    const res = await api("/webapp/api/send_resource", { res_id: resId });
-    if (res && res.ok) {
-      toast(t("✅ បានផ្ញើឯកសារទៅកាន់ Bot របស់អ្នកហើយ!", "✅ Sent to your Bot chat!"));
-    } else {
-      toast("⚠️ " + ((res && res.error) || t("មិនអាចផ្ញើបានទេ", "Failed to send")));
+      }).join("");
     }
-  } catch (e) {
-    toast("⚠️ " + (e && e.message ? e.message : t("មិនអាចតភ្ជាប់ Server បានទេ", "Connection error")));
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
-  }
-}
-function renderResources() {
-  const el = document.getElementById("resourcesList");
-  if (!el) return;
-  const list = state.resources || [];
-  if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">${t("មិនទាន់មានឯកសារទេ", "No resources yet")}</div>`; return; }
-  el.innerHTML = list.map(r => {
-    const items = Array.isArray(r.items) ? r.items : [];
-    const linkItems = items.filter(it => it.type === "link" && it.url);
-    const linkBtns = linkItems.map((it, idx) => {
-      const lbl = it.note ? esc(it.note) : (linkItems.length === 1 ? t("🔗 បើក Link / Download", "🔗 Open Link / Download") : `🔗 Link ${idx + 1}`);
-      return `<button class="btn" style="margin-top:8px;" data-url="${esc(it.url)}" onclick="openResLink(this.dataset.url)">${lbl}</button>`;
-    }).join("");
-    const needBotBtn = r.has_file || !linkItems.length;
-    const botBtn = needBotBtn
-      ? `<button class="btn ${linkItems.length ? "btn-gold" : ""}" style="margin-top:8px;" onclick="sendResourceToBot(${r.id}, this)">${t("📩 ផ្ញើឯកសារចូល Bot", "📩 Send to Bot Chat")}</button>`
-      : "";
-    return `
+    let selectedPhone = null;
+    let curPhoneQty = 1;
+    function openPhoneModal(pid) {
+      selectedPhone = (state.phones || []).find(x => x.id === pid);
+      if (!selectedPhone) return;
+      curPhoneQty = 1;
+      document.getElementById("pTitle").textContent = `${selectedPhone.brand} ${selectedPhone.model_name}`;
+      document.getElementById("pMeta").textContent = `${selectedPhone.condition} • ${selectedPhone.storage} • ${selectedPhone.color} • ${t("ស្តុក៖", "Stock:")} ${selectedPhone.stock}`;
+      document.getElementById("pPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedPhone.price)}`;
+      document.getElementById("pDesc").textContent = `${selectedPhone.specs || ""}\n${selectedPhone.condition_desc || ""}`.trim() || t("ទូរស័ព្ទគុណភាពល្អ", "Quality smartphone");
+      document.getElementById("pNote").value = "";
+      setPhoneQty(1);
+      document.getElementById("phoneModal").classList.add("open");
+      syncBackButton();
+    }
+    function setPhoneQty(q) {
+      if (!selectedPhone) return;
+      curPhoneQty = Math.max(1, Math.min(Math.max(1, Number(selectedPhone.stock || 1)), q));
+      const total = Number(selectedPhone.price || 0) * curPhoneQty;
+      const cred = Number(state.credit || 0);
+      const pCred = document.getElementById("pCredit");
+      pCred.textContent = `Credit: ${fmt(cred)}`;
+      pCred.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
+      document.getElementById("pQtyVal").textContent = "x" + curPhoneQty;
+      document.getElementById("pBuyBtn").textContent = `${t("📱 ទិញឥឡូវ", "📱 Buy Now")} (${fmt(total)})`;
+    }
+    function closePhoneModal() { document.getElementById("phoneModal").classList.remove("open"); syncBackButton(); }
+    async function confirmPhoneBuy() {
+      if (!selectedPhone) return;
+      const note = (document.getElementById("pNote").value || "").trim();
+      if (!note) { toast(t("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!", "⚠️ Please enter phone number and delivery address!")); return; }
+      const btn = document.getElementById("pBuyBtn");
+      btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
+      try {
+        const res = await api("/webapp/api/phone_buy", { phone_id: selectedPhone.id, qty: curPhoneQty, note });
+        if (!res.ok) { toast("⚠️ " + (res.error || t("បរាជ័យ", "Failed"))); }
+        else { closePhoneModal(); await loadData(false); toast(t(`✅ បញ្ជាទិញទូរស័ព្ទ #${res.order_id} ជោគជ័យ!`, `✅ Phone order #${res.order_id} placed!`)); }
+      } finally { btn.disabled = false; setPhoneQty(curPhoneQty); }
+    }
+    function openResLink(url) {
+      if (!url) return;
+      if (tg && tg.openLink) {
+        try { tg.openLink(url); return; } catch (e) { }
+      }
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+    async function sendResourceToBot(resId, btn) {
+      if (!resId) return;
+      const oldTxt = btn ? btn.textContent : "";
+      if (btn) { btn.disabled = true; btn.textContent = "⏳..."; }
+      try {
+        const res = await api("/webapp/api/send_resource", { res_id: resId });
+        if (res && res.ok) {
+          toast(t("✅ បានផ្ញើឯកសារទៅកាន់ Bot របស់អ្នកហើយ!", "✅ Sent to your Bot chat!"));
+        } else {
+          toast("⚠️ " + ((res && res.error) || t("មិនអាចផ្ញើបានទេ", "Failed to send")));
+        }
+      } catch (e) {
+        toast("⚠️ " + (e && e.message ? e.message : t("មិនអាចតភ្ជាប់ Server បានទេ", "Connection error")));
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
+      }
+    }
+    function renderResources() {
+      const el = document.getElementById("resourcesList");
+      if (!el) return;
+      const list = state.resources || [];
+      if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">${t("មិនទាន់មានឯកសារទេ", "No resources yet")}</div>`; return; }
+      el.innerHTML = list.map(r => {
+        const items = Array.isArray(r.items) ? r.items : [];
+        const linkItems = items.filter(it => it.type === "link" && it.url);
+        const linkBtns = linkItems.map((it, idx) => {
+          const lbl = it.note ? esc(it.note) : (linkItems.length === 1 ? t("🔗 បើក Link / Download", "🔗 Open Link / Download") : `🔗 Link ${idx + 1}`);
+          return `<button class="btn" style="margin-top:8px;" data-url="${esc(it.url)}" onclick="openResLink(this.dataset.url)">${lbl}</button>`;
+        }).join("");
+        const needBotBtn = r.has_file || !linkItems.length;
+        const botBtn = needBotBtn
+          ? `<button class="btn ${linkItems.length ? "btn-gold" : ""}" style="margin-top:8px;" onclick="sendResourceToBot(${r.id}, this)">${t("📩 ផ្ញើឯកសារចូល Bot", "📩 Send to Bot Chat")}</button>`
+          : "";
+        return `
     <div class="row-card">
       <b>📚 ${esc(r.title)}</b>
       ${r.description ? `<div style="font-size:12.5px;color:var(--subtext);margin-top:4px;white-space:pre-line;">${esc(r.description)}</div>` : ""}
@@ -1049,20 +1413,20 @@ function renderResources() {
         ${botBtn}
       </div>
     </div>`;
-  }).join("");
-}
-function renderPromos() {
-  const el = document.getElementById("promosList");
-  if (!el) return;
-  const list = state.promotions || [];
-  if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">${t("មិនទាន់មានប្រម៉ូសិនទេ", "No promotions yet")}</div>`; return; }
-  el.innerHTML = list.map(p => `<div class="row-card"><b>🎁 ${esc(p.title)}</b>${p.coupon_code ? ` <span class="stock">${esc(p.coupon_code)}</span>` : ""}<div style="font-size:13px;color:var(--subtext);margin-top:4px;">${esc(p.description)}</div></div>`).join("");
-}
-function renderAccount() {
-  const el = document.getElementById("accountCard");
-  if (!el) return;
-  const loy = state.loyalty || { vip_level: "Standard", points: 0 };
-  el.innerHTML = `
+      }).join("");
+    }
+    function renderPromos() {
+      const el = document.getElementById("promosList");
+      if (!el) return;
+      const list = state.promotions || [];
+      if (!list.length) { el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">${t("មិនទាន់មានប្រម៉ូសិនទេ", "No promotions yet")}</div>`; return; }
+      el.innerHTML = list.map(p => `<div class="row-card"><b>🎁 ${esc(p.title)}</b>${p.coupon_code ? ` <span class="stock">${esc(p.coupon_code)}</span>` : ""}<div style="font-size:13px;color:var(--subtext);margin-top:4px;">${esc(p.description)}</div></div>`).join("");
+    }
+    function renderAccount() {
+      const el = document.getElementById("accountCard");
+      if (!el) return;
+      const loy = state.loyalty || { vip_level: "Standard", points: 0 };
+      el.innerHTML = `
     <div style="font-weight:800;font-size:16px;margin-bottom:8px;">👤 ${esc(state.user_name || "Customer")}</div>
     <div style="font-size:13.5px;line-height:1.7;">
       🆔 User ID: <code>${state.user_id || "-"}</code><br/>
@@ -1073,72 +1437,72 @@ function renderAccount() {
       <button class="btn" onclick="switchTab('topup')">${t("💰 ដាក់ប្រាក់", "💰 Deposit")}</button>
       <button class="btn btn-gold" onclick="openContact()">🎧 Support</button>
     </div>`;
-}
-function renderTicker() {
-  const wrap = document.getElementById("tickerWrap");
-  const track = document.getElementById("tickerTrack");
-  if (!wrap || !track) return;
-  const prods = (state.products || []).filter(p => Number(p.stock || 0) > 0);
-  const prodSrc = prods.length ? prods : (state.products || []);
-  const phoneSrc = (state.phones || []).filter(p => Number(p.stock || 0) > 0 && p.status === "AVAILABLE");
-  const buySrc = state.buy_tools || [];
-  const rentSrc = (state.tools || []).filter(item => Number(item.stock || 0) > 0);
-  const ylSrc = state.yl_services || [];
-  const htmlItems = [
-    ...prodSrc.map(p => `<button class="ticker-item" onclick="openBuy(${p.id})">✨ ${esc(p.name)} <span class="ticker-price">${fmt(p.price)}</span></button>`),
-    ...phoneSrc.map(p => `<button class="ticker-item" onclick="openPhoneModal(${p.id})">📱 ${esc(p.brand)} ${esc(p.model_name)} <span class="ticker-price">${fmt(p.price)}</span></button>`),
-    ...buySrc.map(item => `<button class="ticker-item" onclick="openBrBuy(${item.id})">🛒 ${esc(item.name)} <span class="ticker-price">${fmt(item.price)}</span></button>`),
-    ...rentSrc.map(item => `<button class="ticker-item" onclick="openToolModal(${item.id})">⏳ ${esc(item.name)} <span class="ticker-price">${fmt(item.price)}</span></button>`),
-    ...ylSrc.map(ys => `<button class="ticker-item" data-sid="${esc(ys.service_id)}" onclick="openYlModal(this.dataset.sid)">⚡ ${esc(ys.service_name)} <span class="ticker-price">${fmt(ys.price)}</span></button>`),
-  ];
-  if (!htmlItems.length) { wrap.style.display = "none"; return; }
-  track.innerHTML = htmlItems.join("");
-  track.style.animationDuration = Math.max(28, htmlItems.length * 2.8) + "s";
-  wrap.style.display = "block";
-}
-function renderCats() {
-  const wrap = document.getElementById("catList");
-  const seen = new Set();
-  const merged = [];
-  [...(state.brands || []), ...(state.phones || []).map(p => p.brand).filter(Boolean)].forEach(b => {
-    const k = String(b).trim().toLowerCase();
-    if (k && !seen.has(k)) { seen.add(k); merged.push(String(b).trim()); }
-  });
-  const sorted = merged.sort((a, b) =>
-    (a.toLowerCase() === "digital tools" ? 0 : 1) - (b.toLowerCase() === "digital tools" ? 0 : 1)
-  );
-  const cats = ["ALL", ...sorted];
-  wrap.innerHTML = cats.map(c =>
-    `<button class="chip ${activeCat === c ? "active" : ""}" onclick="activeCat='${esc(c).replace(/'/g,"\\'")}';renderCats();renderProducts();">${c === "ALL" ? t("ទាំងអស់", "All") : esc(c)}</button>`
-  ).join("");
-}
-function _matchQuery(item, q) {
-  if (!q) return true;
-  const hay = `${item.name || ""} ${item.category || ""} ${item.description || ""}`.toLowerCase();
-  return hay.includes(q);
-}
-function renderProducts() {
-  const q = (document.getElementById("searchBox").value || "").toLowerCase().trim();
-  const prods = (state.products || []).filter(p => {
-    if (!q && activeCat !== "ALL" && p.category !== activeCat) return false;
-    return _matchQuery(p, q);
-  });
-  const buyMatches = q ? (state.buy_tools || []).filter(t => _matchQuery(t, q)) : [];
-  const rentMatches = q ? (state.tools || []).filter(t => _matchQuery(t, q)) : [];
-  const phoneMatches = (state.phones || []).filter(p => {
-    const brand = p.brand || "";
-    if (!q && activeCat !== "ALL" && brand.toUpperCase() !== activeCat.toUpperCase()) return false;
-    return _matchQuery({ name: `${brand} ${p.model_name}`, category: brand, description: `${p.storage} ${p.color} ${p.specs}` }, q);
-  });
-  const ylMatches = (q || activeCat === "ALL")
-    ? (state.yl_services || []).filter(ys => _matchQuery({ name: ys.service_name, category: ys.group_name, description: ys.delivery_time }, q))
-    : [];
-  const grid = document.getElementById("prodGrid");
-  if (!prods.length && !buyMatches.length && !rentMatches.length && !phoneMatches.length && !ylMatches.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនមានទំនិញទេ", "No products found")}</div>`;
-    return;
-  }
-  const prodCards = prods.map(p => `
+    }
+    function renderTicker() {
+      const wrap = document.getElementById("tickerWrap");
+      const track = document.getElementById("tickerTrack");
+      if (!wrap || !track) return;
+      const prods = (state.products || []).filter(p => Number(p.stock || 0) > 0);
+      const prodSrc = prods.length ? prods : (state.products || []);
+      const phoneSrc = (state.phones || []).filter(p => Number(p.stock || 0) > 0 && p.status === "AVAILABLE");
+      const buySrc = state.buy_tools || [];
+      const rentSrc = (state.tools || []).filter(item => Number(item.stock || 0) > 0);
+      const ylSrc = state.yl_services || [];
+      const htmlItems = [
+        ...prodSrc.map(p => `<button class="ticker-item" onclick="openBuy(${p.id})">✨ ${esc(p.name)} <span class="ticker-price">${fmt(p.price)}</span></button>`),
+        ...phoneSrc.map(p => `<button class="ticker-item" onclick="openPhoneModal(${p.id})">📱 ${esc(p.brand)} ${esc(p.model_name)} <span class="ticker-price">${fmt(p.price)}</span></button>`),
+        ...buySrc.map(item => `<button class="ticker-item" onclick="openBrBuy(${item.id})">🛒 ${esc(item.name)} <span class="ticker-price">${fmt(item.price)}</span></button>`),
+        ...rentSrc.map(item => `<button class="ticker-item" onclick="openToolModal(${item.id})">⏳ ${esc(item.name)} <span class="ticker-price">${fmt(item.price)}</span></button>`),
+        ...ylSrc.map(ys => `<button class="ticker-item" data-sid="${esc(ys.service_id)}" onclick="openYlModal(this.dataset.sid)">⚡ ${esc(ys.service_name)} <span class="ticker-price">${fmt(ys.price)}</span></button>`),
+      ];
+      if (!htmlItems.length) { wrap.style.display = "none"; return; }
+      track.innerHTML = htmlItems.join("");
+      track.style.animationDuration = Math.max(28, htmlItems.length * 2.8) + "s";
+      wrap.style.display = "block";
+    }
+    function renderCats() {
+      const wrap = document.getElementById("catList");
+      const seen = new Set();
+      const merged = [];
+      [...(state.brands || []), ...(state.phones || []).map(p => p.brand).filter(Boolean)].forEach(b => {
+        const k = String(b).trim().toLowerCase();
+        if (k && !seen.has(k)) { seen.add(k); merged.push(String(b).trim()); }
+      });
+      const sorted = merged.sort((a, b) =>
+        (a.toLowerCase() === "digital tools" ? 0 : 1) - (b.toLowerCase() === "digital tools" ? 0 : 1)
+      );
+      const cats = ["ALL", ...sorted];
+      wrap.innerHTML = cats.map(c =>
+        `<button class="chip ${activeCat === c ? "active" : ""}" onclick="activeCat='${esc(c).replace(/'/g, "\\'")}';renderCats();renderProducts();">${c === "ALL" ? t("ទាំងអស់", "All") : esc(c)}</button>`
+      ).join("");
+    }
+    function _matchQuery(item, q) {
+      if (!q) return true;
+      const hay = `${item.name || ""} ${item.category || ""} ${item.description || ""}`.toLowerCase();
+      return hay.includes(q);
+    }
+    function renderProducts() {
+      const q = (document.getElementById("searchBox").value || "").toLowerCase().trim();
+      const prods = (state.products || []).filter(p => {
+        if (!q && activeCat !== "ALL" && p.category !== activeCat) return false;
+        return _matchQuery(p, q);
+      });
+      const buyMatches = q ? (state.buy_tools || []).filter(t => _matchQuery(t, q)) : [];
+      const rentMatches = q ? (state.tools || []).filter(t => _matchQuery(t, q)) : [];
+      const phoneMatches = (state.phones || []).filter(p => {
+        const brand = p.brand || "";
+        if (!q && activeCat !== "ALL" && brand.toUpperCase() !== activeCat.toUpperCase()) return false;
+        return _matchQuery({ name: `${brand} ${p.model_name}`, category: brand, description: `${p.storage} ${p.color} ${p.specs}` }, q);
+      });
+      const ylMatches = (q || activeCat === "ALL")
+        ? (state.yl_services || []).filter(ys => _matchQuery({ name: ys.service_name, category: ys.group_name, description: ys.delivery_time }, q))
+        : [];
+      const grid = document.getElementById("prodGrid");
+      if (!prods.length && !buyMatches.length && !rentMatches.length && !phoneMatches.length && !ylMatches.length) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនមានទំនិញទេ", "No products found")}</div>`;
+        return;
+      }
+      const prodCards = prods.map(p => `
     <div class="card">
       <div>
         <div class="prod-cat">${esc(p.category)}</div>
@@ -1155,7 +1519,7 @@ function renderProducts() {
       </div>
     </div>
   `);
-  const buyCards = buyMatches.map(item => `
+      const buyCards = buyMatches.map(item => `
     <div class="card">
       <div>
         <div class="prod-cat">🛒 ${esc(item.category || "Buy Tool")}</div>
@@ -1170,7 +1534,7 @@ function renderProducts() {
       </div>
     </div>
   `);
-  const rentCards = rentMatches.map(item => `
+      const rentCards = rentMatches.map(item => `
     <div class="card">
       <div>
         <div class="prod-cat">⏳ ${esc(item.category || "Rent Tool")}</div>
@@ -1185,9 +1549,9 @@ function renderProducts() {
       </div>
     </div>
   `);
-  const phoneCards = phoneMatches.map(p => {
-    const avail = Number(p.stock || 0) > 0 && p.status === "AVAILABLE";
-    return `
+      const phoneCards = phoneMatches.map(p => {
+        const avail = Number(p.stock || 0) > 0 && p.status === "AVAILABLE";
+        return `
     <div class="card">
       <div>
         <div class="prod-cat">📱 ${esc(p.brand)}</div>
@@ -1201,8 +1565,8 @@ function renderProducts() {
         <button class="btn" style="margin-top:8px;" ${avail ? "" : "disabled"} onclick="openPhoneModal(${p.id})">${avail ? t("📱 មើល / ទិញ", "📱 View / Buy") : t("អស់ស្តុក", "Out of Stock")}</button>
       </div>
     </div>`;
-  });
-  const ylCards = ylMatches.map(ys => `
+      });
+      const ylCards = ylMatches.map(ys => `
     <div class="card">
       <div>
         <div class="prod-cat">⚡ Instant Source</div>
@@ -1217,22 +1581,22 @@ function renderProducts() {
       </div>
     </div>
   `);
-  grid.innerHTML = [...prodCards, ...phoneCards, ...buyCards, ...rentCards, ...ylCards].join("");
-}
+      grid.innerHTML = [...prodCards, ...phoneCards, ...buyCards, ...rentCards, ...ylCards].join("");
+    }
 
-let selectedYl = null;
-function renderInstant() {
-  const grid = document.getElementById("ylGrid");
-  if (!grid) return;
-  const q = ((document.getElementById("ylSearchBox") || {}).value || "").toLowerCase().trim();
-  const list = (state.yl_services || []).filter(ys =>
-    !q || `${ys.service_name} ${ys.group_name} ${ys.delivery_time}`.toLowerCase().includes(q)
-  );
-  if (!list.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មានសេវាកម្ម Instant Source ទេ", "No Instant Source services yet")}</div>`;
-    return;
-  }
-  grid.innerHTML = list.map(ys => `
+    let selectedYl = null;
+    function renderInstant() {
+      const grid = document.getElementById("ylGrid");
+      if (!grid) return;
+      const q = ((document.getElementById("ylSearchBox") || {}).value || "").toLowerCase().trim();
+      const list = (state.yl_services || []).filter(ys =>
+        !q || `${ys.service_name} ${ys.group_name} ${ys.delivery_time}`.toLowerCase().includes(q)
+      );
+      if (!list.length) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មានសេវាកម្ម Instant Source ទេ", "No Instant Source services yet")}</div>`;
+        return;
+      }
+      grid.innerHTML = list.map(ys => `
     <div class="card">
       <div>
         <div class="prod-cat">⚡ Instant Source</div>
@@ -1247,93 +1611,93 @@ function renderInstant() {
       </div>
     </div>
   `).join("");
-}
-function openYlModal(sid) {
-  selectedYl = (state.yl_services || []).find(x => String(x.service_id) === String(sid));
-  if (!selectedYl) return;
-  document.getElementById("ylTitle").textContent = selectedYl.service_name;
-  document.getElementById("ylMeta").textContent = `⚡ Instant Source • ${selectedYl.delivery_time || "Fast"}`;
-  document.getElementById("ylPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedYl.price)}`;
-  document.getElementById("ylQrBox").innerHTML = "";
-  const btn = document.getElementById("ylOrderBtn");
-  btn.style.display = "inline-flex";
-  btn.disabled = false;
-  btn.textContent = `${t("⚡ បញ្ជាក់ & បង់ប្រាក់", "⚡ Confirm & Pay")} (${fmt(selectedYl.price)})`;
-  const cfBox = document.getElementById("ylCustomFields");
-  const fields = Array.isArray(selectedYl.requires_custom) ? selectedYl.requires_custom : [];
-  if (!fields.length) {
-    cfBox.innerHTML = "";
-  } else {
-    cfBox.innerHTML = fields.map(cf => `
+    }
+    function openYlModal(sid) {
+      selectedYl = (state.yl_services || []).find(x => String(x.service_id) === String(sid));
+      if (!selectedYl) return;
+      document.getElementById("ylTitle").textContent = selectedYl.service_name;
+      document.getElementById("ylMeta").textContent = `⚡ Instant Source • ${selectedYl.delivery_time || "Fast"}`;
+      document.getElementById("ylPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedYl.price)}`;
+      document.getElementById("ylQrBox").innerHTML = "";
+      const btn = document.getElementById("ylOrderBtn");
+      btn.style.display = "inline-flex";
+      btn.disabled = false;
+      btn.textContent = `${t("⚡ បញ្ជាក់ & បង់ប្រាក់", "⚡ Confirm & Pay")} (${fmt(selectedYl.price)})`;
+      const cfBox = document.getElementById("ylCustomFields");
+      const fields = Array.isArray(selectedYl.requires_custom) ? selectedYl.requires_custom : [];
+      if (!fields.length) {
+        cfBox.innerHTML = "";
+      } else {
+        cfBox.innerHTML = fields.map(cf => `
       <div>
         <div style="font-size:12px;font-weight:700;margin-bottom:4px;">${esc(cf.fieldname)}${cf.required ? ' <span style="color:#dc2626;">*</span>' : ' (Optional)'}</div>
         <input class="search-input yl-cf-in" data-field="${esc(cf.fieldname)}" data-req="${cf.required ? '1' : '0'}" placeholder="${esc(cf.description || cf.fieldname)}" />
       </div>
     `).join("");
-  }
-  document.getElementById("ylModal").classList.add("open");
-  syncBackButton();
-}
-function closeYlModal() {
-  document.getElementById("ylModal").classList.remove("open");
-  syncBackButton();
-}
-async function confirmYlOrder() {
-  if (!selectedYl) return;
-  const inputs = Array.from(document.querySelectorAll("#ylCustomFields .yl-cf-in"));
-  const custom_fields = {};
-  for (const inp of inputs) {
-    const fn = inp.dataset.field || "";
-    const req = inp.dataset.req === "1";
-    const val = (inp.value || "").trim();
-    if (req && !val) {
-      toast(`⚠️ ${t("សូមបំពេញ", "Please enter")} ${fn}`);
-      return;
+      }
+      document.getElementById("ylModal").classList.add("open");
+      syncBackButton();
     }
-    if (val) custom_fields[fn] = val;
-  }
-  const btn = document.getElementById("ylOrderBtn");
-  const qrBox = document.getElementById("ylQrBox");
-  btn.disabled = true;
-  btn.textContent = t("⏳ កំពុងបង្កើត QR...", "⏳ Creating QR...");
-  try {
-    const res = await api("/webapp/api/yl_order", { service_id: selectedYl.service_id, custom_fields });
-    if (!res.ok) {
-      toast("⚠️ " + (res.error || "Failed"));
-      return;
+    function closeYlModal() {
+      document.getElementById("ylModal").classList.remove("open");
+      syncBackButton();
     }
-    btn.style.display = "none";
-    qrBox.innerHTML = `
+    async function confirmYlOrder() {
+      if (!selectedYl) return;
+      const inputs = Array.from(document.querySelectorAll("#ylCustomFields .yl-cf-in"));
+      const custom_fields = {};
+      for (const inp of inputs) {
+        const fn = inp.dataset.field || "";
+        const req = inp.dataset.req === "1";
+        const val = (inp.value || "").trim();
+        if (req && !val) {
+          toast(`⚠️ ${t("សូមបំពេញ", "Please enter")} ${fn}`);
+          return;
+        }
+        if (val) custom_fields[fn] = val;
+      }
+      const btn = document.getElementById("ylOrderBtn");
+      const qrBox = document.getElementById("ylQrBox");
+      btn.disabled = true;
+      btn.textContent = t("⏳ កំពុងបង្កើត QR...", "⏳ Creating QR...");
+      try {
+        const res = await api("/webapp/api/yl_order", { service_id: selectedYl.service_id, custom_fields });
+        if (!res.ok) {
+          toast("⚠️ " + (res.error || "Failed"));
+          return;
+        }
+        btn.style.display = "none";
+        qrBox.innerHTML = `
       <div style="font-weight:800;margin-bottom:8px;">#${esc(res.order_id)} • ${t("ស្កេនបង់ប្រាក់", "Scan to pay")} ${fmt(res.amount)}</div>
       <img src="data:image/png;base64,${res.qr_base64}" alt="KHQR" />
       <div style="font-size:12px;color:var(--muted-ink);margin-top:8px;font-weight:600;">${t("⏳ សូមស្កេនបង់ប្រាក់ រួចចុច Check Paid (ឬរង់ចាំ Auto-Verify)", "⏳ Scan & pay, then tap Check Paid")}</div>
       <button class="btn" style="margin-top:10px;" onclick="checkYlPay('${esc(res.md5)}')">${t("🔄 ពិនិត្យការទូទាត់ (Check Paid)", "🔄 Check Paid")}</button>
     `;
-  } finally {
-    btn.disabled = false;
-    btn.textContent = `${t("⚡ បញ្ជាក់ & បង់ប្រាក់", "⚡ Confirm & Pay")} (${fmt(selectedYl.price)})`;
-  }
-}
-async function checkYlPay(md5) {
-  const res = await api("/webapp/api/yl_check", { md5 });
-  if (res.paid) {
-    closeYlModal();
-    await loadData(false);
-    toast(t(`✅ បង់ប្រាក់ជោគជ័យ! Order #${res.order_id} កំពុងដំណើរការ`, `✅ Payment received! Order #${res.order_id} is processing`));
-  } else {
-    toast("⏳ " + (res.message || t("នៅ PENDING នៅឡើយទេ", "Still PENDING")));
-  }
-}
-function renderBuyTools() {
-  const grid = document.getElementById("buyToolsGrid");
-  if (!grid) return;
-  const q = ((document.getElementById("buyToolSearchBox") || {}).value || "").toLowerCase().trim();
-  const list = (state.buy_tools || []).filter(t => _matchQuery(t, q));
-  if (!list.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មាន Buy Tool ទេ", "No Buy Tools yet")}</div>`;
-    return;
-  }
-  grid.innerHTML = list.map(item => `
+      } finally {
+        btn.disabled = false;
+        btn.textContent = `${t("⚡ បញ្ជាក់ & បង់ប្រាក់", "⚡ Confirm & Pay")} (${fmt(selectedYl.price)})`;
+      }
+    }
+    async function checkYlPay(md5) {
+      const res = await api("/webapp/api/yl_check", { md5 });
+      if (res.paid) {
+        closeYlModal();
+        await loadData(false);
+        toast(t(`✅ បង់ប្រាក់ជោគជ័យ! Order #${res.order_id} កំពុងដំណើរការ`, `✅ Payment received! Order #${res.order_id} is processing`));
+      } else {
+        toast("⏳ " + (res.message || t("នៅ PENDING នៅឡើយទេ", "Still PENDING")));
+      }
+    }
+    function renderBuyTools() {
+      const grid = document.getElementById("buyToolsGrid");
+      if (!grid) return;
+      const q = ((document.getElementById("buyToolSearchBox") || {}).value || "").toLowerCase().trim();
+      const list = (state.buy_tools || []).filter(t => _matchQuery(t, q));
+      if (!list.length) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មាន Buy Tool ទេ", "No Buy Tools yet")}</div>`;
+        return;
+      }
+      grid.innerHTML = list.map(item => `
     <div class="card">
       <div>
         <div class="prod-cat">${esc(item.category || "Tool")}</div>
@@ -1348,91 +1712,91 @@ function renderBuyTools() {
       </div>
     </div>
   `).join("");
-}
-function _renderDynInputs(containerId, fields) {
-  const box = document.getElementById(containerId);
-  if (!box) return false;
-  const list = Array.isArray(fields) ? fields.filter(f => String(f.mode || "").toUpperCase() !== "SKIP") : [];
-  if (!list.length) {
-    box.style.display = "none";
-    box.innerHTML = "";
-    return false;
-  }
-  box.style.display = "flex";
-  box.innerHTML = list.map(f => {
-    const fn = f.field_name || "";
-    const req = String(f.mode || "").toUpperCase() === "REQUIRED";
-    const ft = String(f.field_type || "TEXT").toUpperCase();
-    const itype = ft === "PASSWORD" ? "password" : (ft === "EMAIL" ? "email" : (ft === "NUMBER" ? "number" : "text"));
-    return `
+    }
+    function _renderDynInputs(containerId, fields) {
+      const box = document.getElementById(containerId);
+      if (!box) return false;
+      const list = Array.isArray(fields) ? fields.filter(f => String(f.mode || "").toUpperCase() !== "SKIP") : [];
+      if (!list.length) {
+        box.style.display = "none";
+        box.innerHTML = "";
+        return false;
+      }
+      box.style.display = "flex";
+      box.innerHTML = list.map(f => {
+        const fn = f.field_name || "";
+        const req = String(f.mode || "").toUpperCase() === "REQUIRED";
+        const ft = String(f.field_type || "TEXT").toUpperCase();
+        const itype = ft === "PASSWORD" ? "password" : (ft === "EMAIL" ? "email" : (ft === "NUMBER" ? "number" : "text"));
+        return `
       <div>
         <div style="font-size:12px;font-weight:700;margin-bottom:3px;">${esc(fn)} ${req ? '<span style="color:#dc2626;">*</span>' : '<span style="color:var(--subtext);">(Optional)</span>'}</div>
         <input type="${itype}" class="search-input dyn-cf-in" data-field="${esc(fn)}" data-req="${req ? "1" : "0"}" placeholder="${esc(f.field_desc || fn)}" />
       </div>`;
-  }).join("");
-  return true;
-}
-function _collectDynInputs(containerId) {
-  const box = document.getElementById(containerId);
-  if (!box || box.style.display === "none") return { ok: true, values: {} };
-  const inputs = Array.from(box.querySelectorAll(".dyn-cf-in"));
-  const values = {};
-  for (const inp of inputs) {
-    const fn = inp.dataset.field || "";
-    const req = inp.dataset.req === "1";
-    const val = (inp.value || "").trim();
-    if (req && !val) {
-      toast(`⚠️ ${t("សូមបំពេញ", "Please enter")} ${fn}`);
-      return { ok: false, values: {} };
+      }).join("");
+      return true;
     }
-    values[fn] = val;
-  }
-  return { ok: true, values };
-}
-let selectedBrBuy = null;
-function openBrBuy(tid) {
-  selectedBrBuy = (state.buy_tools || []).find(x => x.id === tid);
-  if (!selectedBrBuy) return;
-  selectedProd = { ...selectedBrBuy, stock: 1, _isBrTool: true };
-  curQty = 1;
-  document.getElementById("mTitle").textContent = selectedBrBuy.name;
-  document.getElementById("mCat").textContent = `${selectedBrBuy.category || "Tool"} • ${selectedBrBuy.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}`;
-  document.getElementById("mUnitPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedBrBuy.price)}`;
-  document.getElementById("mCreditInfo").textContent = `Credit: ${fmt(state.credit)}`;
-  document.getElementById("mDesc").textContent = selectedBrBuy.description || t("មិនមានការពិពណ៌នាបន្ថែមទេ", "No additional description");
-  const shipBox = document.getElementById("mShipBox");
-  if (shipBox) shipBox.style.display = "none";
-  const optBox = document.getElementById("mBrOptBox");
-  const hasDyn = _renderDynInputs("mBrDynFields", selectedBrBuy.dynamic_fields);
-  const legBox = document.getElementById("mBrLegacyOpt");
-  if (legBox) legBox.style.display = hasDyn ? "none" : "block";
-  if (optBox) {
-    optBox.style.display = "block";
-    if (!hasDyn) {
-      const noteEl = document.getElementById("mBrOptNote");
-      if (noteEl) noteEl.textContent = t("💡 សម្រាប់ Tool ដែលតម្រូវឱ្យមាន Username ឬ Gmail ដើម្បីបើកដំណើរការ សូមបំពេញមុនពេលបញ្ជាក់៖", "💡 For tools requiring Username or Gmail for activation, please fill them in before confirming:");
-      document.getElementById("mBrUsername").value = "";
-      document.getElementById("mBrGmail").value = "";
-      document.getElementById("mBrPhone").value = "";
+    function _collectDynInputs(containerId) {
+      const box = document.getElementById(containerId);
+      if (!box || box.style.display === "none") return { ok: true, values: {} };
+      const inputs = Array.from(box.querySelectorAll(".dyn-cf-in"));
+      const values = {};
+      for (const inp of inputs) {
+        const fn = inp.dataset.field || "";
+        const req = inp.dataset.req === "1";
+        const val = (inp.value || "").trim();
+        if (req && !val) {
+          toast(`⚠️ ${t("សូមបំពេញ", "Please enter")} ${fn}`);
+          return { ok: false, values: {} };
+        }
+        values[fn] = val;
+      }
+      return { ok: true, values };
     }
-  }
-  const skipBtn = document.getElementById("mBrSkipBtn");
-  if (skipBtn) skipBtn.style.display = hasDyn ? "none" : "inline-flex";
-  setQty(1);
-  document.getElementById("buyModal").classList.add("open");
-  syncBackButton();
-}
-function renderTools() {
-  const el = document.getElementById("toolsList");
-  const q = ((document.getElementById("toolSearchBox") || {}).value || "").toLowerCase().trim();
-  const list = (state.tools || []).filter(t => _matchQuery(t, q));
-  if (!list.length) {
-    el.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មាន Tool/Box ទេ", "No Rent Tools yet")}</div>`;
-    return;
-  }
-  el.innerHTML = list.map(item => {
-    const out = Number(item.stock || 0) <= 0;
-    return `
+    let selectedBrBuy = null;
+    function openBrBuy(tid) {
+      selectedBrBuy = (state.buy_tools || []).find(x => x.id === tid);
+      if (!selectedBrBuy) return;
+      selectedProd = { ...selectedBrBuy, stock: 1, _isBrTool: true };
+      curQty = 1;
+      document.getElementById("mTitle").textContent = selectedBrBuy.name;
+      document.getElementById("mCat").textContent = `${selectedBrBuy.category || "Tool"} • ${selectedBrBuy.delivery_mode === "INSTANT" ? "⚡ Instant" : "👨‍💻 Manual"}`;
+      document.getElementById("mUnitPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedBrBuy.price)}`;
+      document.getElementById("mCreditInfo").textContent = `Credit: ${fmt(state.credit)}`;
+      document.getElementById("mDesc").textContent = selectedBrBuy.description || t("មិនមានការពិពណ៌នាបន្ថែមទេ", "No additional description");
+      const shipBox = document.getElementById("mShipBox");
+      if (shipBox) shipBox.style.display = "none";
+      const optBox = document.getElementById("mBrOptBox");
+      const hasDyn = _renderDynInputs("mBrDynFields", selectedBrBuy.dynamic_fields);
+      const legBox = document.getElementById("mBrLegacyOpt");
+      if (legBox) legBox.style.display = hasDyn ? "none" : "block";
+      if (optBox) {
+        optBox.style.display = "block";
+        if (!hasDyn) {
+          const noteEl = document.getElementById("mBrOptNote");
+          if (noteEl) noteEl.textContent = t("💡 សម្រាប់ Tool ដែលតម្រូវឱ្យមាន Username ឬ Gmail ដើម្បីបើកដំណើរការ សូមបំពេញមុនពេលបញ្ជាក់៖", "💡 For tools requiring Username or Gmail for activation, please fill them in before confirming:");
+          document.getElementById("mBrUsername").value = "";
+          document.getElementById("mBrGmail").value = "";
+          document.getElementById("mBrPhone").value = "";
+        }
+      }
+      const skipBtn = document.getElementById("mBrSkipBtn");
+      if (skipBtn) skipBtn.style.display = hasDyn ? "none" : "inline-flex";
+      setQty(1);
+      document.getElementById("buyModal").classList.add("open");
+      syncBackButton();
+    }
+    function renderTools() {
+      const el = document.getElementById("toolsList");
+      const q = ((document.getElementById("toolSearchBox") || {}).value || "").toLowerCase().trim();
+      const list = (state.tools || []).filter(t => _matchQuery(t, q));
+      if (!list.length) {
+        el.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មាន Tool/Box ទេ", "No Rent Tools yet")}</div>`;
+        return;
+      }
+      el.innerHTML = list.map(item => {
+        const out = Number(item.stock || 0) <= 0;
+        return `
     <div class="card">
       <div>
         <div class="prod-cat">${esc(item.category || "Rent Tool")}</div>
@@ -1446,30 +1810,30 @@ function renderTools() {
         <button class="btn" style="margin-top:8px;" ${out ? "disabled" : ""} onclick="openToolModal(${item.id})">${out ? t("អស់ស្តុក", "Out of Stock") : t("⏳ មើល / ជួល", "⏳ View / Rent")}</button>
       </div>
     </div>`;
-  }).join("");
-}
-function renderOrders() {
-  const el = document.getElementById("ordersList");
-  if (!(state.orders || []).length) {
-    el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">${t("មិនទាន់មានការកម្ម៉ង់ទេ", "No orders yet")}</div>`;
-    return;
-  }
-  const stMap = {
-    completed: t("✅ រួចរាល់", "✅ Completed"),
-    paid: t("✅ បង់ប្រាក់រួច", "✅ Paid"),
-    pending: t("⏳ កំពុងរង់ចាំ", "⏳ Pending"),
-    cancelled: t("❌ បានបោះបង់", "❌ Cancelled"),
-  };
-  el.innerHTML = state.orders.map(o => {
-    const stLbl = stMap[(o.status || "").toLowerCase()] || esc(o.status);
-    const itemsHtml = (o.items && o.items.length)
-      ? o.items.map(it => `<div style="font-size:13.5px;color:#0f172a;font-weight:600;margin-top:4px;">📦 ${esc(it.name)} <b>x${it.qty}</b> (${fmt(it.price)})</div>`).join("")
-      : `<div style="font-size:13px;color:var(--subtext);margin-top:4px;">📦 ${t("ទំនិញកម្ម៉ង់", "Order")} #${o.id}</div>`;
-    const showCustInfo = (o.order_type === "BUY" || o.cust_username || o.cust_gmail || o.cust_phone);
-    const custInfoHtml = showCustInfo
-      ? `<div style="font-size:12px;color:var(--subtext);margin-top:6px;padding:6px 8px;border-radius:8px;background:#f8fafc;">👤 Username: <b>${esc(o.cust_username || "Not Provided")}</b> • 📧 Gmail: <b>${esc(o.cust_gmail || "Not Provided")}</b> • 📞 Phone: <b>${esc(o.cust_phone || "Not Provided")}</b></div>`
-      : "";
-    return `
+      }).join("");
+    }
+    function renderOrders() {
+      const el = document.getElementById("ordersList");
+      if (!(state.orders || []).length) {
+        el.innerHTML = `<div class="row-card" style="text-align:center;color:var(--subtext);">${t("មិនទាន់មានការកម្ម៉ង់ទេ", "No orders yet")}</div>`;
+        return;
+      }
+      const stMap = {
+        completed: t("✅ រួចរាល់", "✅ Completed"),
+        paid: t("✅ បង់ប្រាក់រួច", "✅ Paid"),
+        pending: t("⏳ កំពុងរង់ចាំ", "⏳ Pending"),
+        cancelled: t("❌ បានបោះបង់", "❌ Cancelled"),
+      };
+      el.innerHTML = state.orders.map(o => {
+        const stLbl = stMap[(o.status || "").toLowerCase()] || esc(o.status);
+        const itemsHtml = (o.items && o.items.length)
+          ? o.items.map(it => `<div style="font-size:13.5px;color:#0f172a;font-weight:600;margin-top:4px;">📦 ${esc(it.name)} <b>x${it.qty}</b> (${fmt(it.price)})</div>`).join("")
+          : `<div style="font-size:13px;color:var(--subtext);margin-top:4px;">📦 ${t("ទំនិញកម្ម៉ង់", "Order")} #${o.id}</div>`;
+        const showCustInfo = (o.order_type === "BUY" || o.cust_username || o.cust_gmail || o.cust_phone);
+        const custInfoHtml = showCustInfo
+          ? `<div style="font-size:12px;color:var(--subtext);margin-top:6px;padding:6px 8px;border-radius:8px;background:#f8fafc;">👤 Username: <b>${esc(o.cust_username || "Not Provided")}</b> • 📧 Gmail: <b>${esc(o.cust_gmail || "Not Provided")}</b> • 📞 Phone: <b>${esc(o.cust_phone || "Not Provided")}</b></div>`
+          : "";
+        return `
     <div class="row-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <b style="font-size:15px;">#${o.id} • ${stLbl}</b>
@@ -1528,11 +1892,14 @@ function openToolModal(tid) {
   if (!selectedTool) return;
   curToolQty = 1;
   const hrsLbl = (selectedTool.rent_hours_label || "").trim();
+  const dayLbl = (selectedTool.rent_daily_label || "").trim();
+  const monLbl = (selectedTool.rent_monthly_label || "").trim();
+  const yrLbl = (selectedTool.rent_yearly_label || "").trim();
   const durs = [
     ["HOURLY", hrsLbl ? ("⏱️ " + hrsLbl) : "⏱️ Hourly", Number(selectedTool.rent_hourly_price || 0)],
-    ["DAILY", hrsLbl && Number(selectedTool.rent_hourly_price || 0) <= 0 ? ("⏱️ " + hrsLbl) : "📅 Daily", Number(selectedTool.rent_daily_price || 0)],
-    ["MONTHLY", "🗓️ Monthly", Number(selectedTool.rent_monthly_price || 0)],
-    ["YEARLY", "📆 Yearly", Number(selectedTool.rent_yearly_price || 0)],
+    ["DAILY", dayLbl ? ("📅 " + dayLbl) : (hrsLbl && Number(selectedTool.rent_hourly_price || 0) <= 0 ? ("⏱️ " + hrsLbl) : "📅 Daily"), Number(selectedTool.rent_daily_price || 0)],
+    ["MONTHLY", monLbl ? ("🗓️ " + monLbl) : "🗓️ Monthly", Number(selectedTool.rent_monthly_price || 0)],
+    ["YEARLY", yrLbl ? ("📆 " + yrLbl) : "📆 Yearly", Number(selectedTool.rent_yearly_price || 0)],
   ].filter(x => x[2] > 0);
   selectedToolDur = durs.length ? durs[0][0] : "HOURLY";
   document.getElementById("tTitle").textContent = selectedTool.name;
@@ -1544,9 +1911,11 @@ function openToolModal(tid) {
   const durRow = document.getElementById("tDurRow");
   if (durRow) {
     durRow.innerHTML = durs.map(([k, lbl, p]) => {
-      const chipTxt = (hrsLbl && (k === "HOURLY" || (durs.length === 1 && k === "DAILY")))
-        ? `⏱️ ${esc(hrsLbl)}/${fmt(p)}`
-        : `${lbl} (${fmt(p)})`;
+      let chipTxt = `${lbl} (${fmt(p)})`;
+      if (hrsLbl && (k === "HOURLY" || (!dayLbl && durs.length === 1 && k === "DAILY"))) chipTxt = `⏱️ ${esc(hrsLbl)}/${fmt(p)}`;
+      else if (dayLbl && k === "DAILY") chipTxt = `📅 ${esc(dayLbl)}/${fmt(p)}`;
+      else if (monLbl && k === "MONTHLY") chipTxt = `🗓️ ${esc(monLbl)}/${fmt(p)}`;
+      else if (yrLbl && k === "YEARLY") chipTxt = `📆 ${esc(yrLbl)}/${fmt(p)}`;
       return `<button class="chip ${selectedToolDur === k ? "active" : ""}" onclick="pickToolDur('${k}', ${p})">${chipTxt}</button>`;
     }).join("");
   }
@@ -1600,77 +1969,180 @@ async function confirmToolOrder() {
       } else {
         toast(t(`✅ កក់/ទិញ ${res.tool_name} x${res.qty} ជោគជ័យ! សូមពិនិត្យឆាត Telegram`, `✅ Ordered ${res.tool_name} x${res.qty}! Check Telegram chat`));
       }
+      const optBox = document.getElementById("mBrOptBox");
+      if (optBox) optBox.style.display = "none";
+      const skipBtn = document.getElementById("mBrSkipBtn");
+      if (skipBtn) skipBtn.style.display = "none";
+      setQty(1);
+      document.getElementById("buyModal").classList.add("open");
+      syncBackButton();
     }
-  } catch (err) {
-    toast("⚠️ " + (err && err.message ? err.message : t("បរាជ័យក្នុងការភ្ជាប់ Server", "Connection error")));
-  } finally {
-    btn.disabled = false;
-    setToolQty(curToolQty);
-  }
-}
-async function confirmBuy(skipOptInfo = false) {
-  if (!selectedProd) return;
-  const needShip = !selectedProd._isBrTool && (selectedProd.category || "").toLowerCase() !== "digital tools";
-  const phone = needShip ? (document.getElementById("mPhone").value || "").trim() : "";
-  const address = needShip ? (document.getElementById("mAddress").value || "").trim() : "";
-  if (needShip && (!phone || !address)) {
-    toast(t("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!", "⚠️ Please enter phone number and delivery address!"));
-    return;
-  }
-  let dynamic_fields = {};
-  if (selectedProd._isBrTool) {
-    const df = _collectDynInputs("mBrDynFields");
-    if (!df.ok) return;
-    dynamic_fields = df.values;
-  }
-  const hasDynBox = selectedProd._isBrTool && Object.keys(dynamic_fields).length > 0;
-  const cust_username = (selectedProd._isBrTool && !hasDynBox && !skipOptInfo) ? (document.getElementById("mBrUsername").value || "").trim() : "";
-  const cust_gmail = (selectedProd._isBrTool && !hasDynBox && !skipOptInfo) ? (document.getElementById("mBrGmail").value || "").trim() : "";
-  const cust_phone = (selectedProd._isBrTool && !hasDynBox && !skipOptInfo) ? (document.getElementById("mBrPhone").value || "").trim() : "";
-  const btn = document.getElementById("mBuyBtn");
-  btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
-  try {
-    const res = selectedProd._isBrTool
-      ? await api("/webapp/api/br_buy", { tool_id: selectedProd.id, cust_username, cust_gmail, cust_phone, dynamic_fields })
-      : await api("/webapp/api/buy", { product_id: selectedProd.id, qty: curQty, phone, address });
-    if (!res.ok) {
-      toast("⚠️ " + (res.error || t("ទិញមិនបាន", "Purchase failed")));
-      await loadData(false);
-    } else {
-      closeModal();
-      await loadData(false);
-      if (res.delivered_data) {
-        document.getElementById("rTitle").textContent = `${t("🎁 ទទួលបានទំនិញ", "🎁 Order Delivered")} (#${res.order_id})`;
-        document.getElementById("rBody").textContent = res.delivered_data;
-        document.getElementById("resultModal").classList.add("open");
-        syncBackButton();
-      } else {
-        toast(t(`✅ ទិញជោគជ័យ #${res.order_id}! សូមពិនិត្យឆាត Telegram`, `✅ Order #${res.order_id} placed! Check Telegram chat`));
+    function closeModal() { document.getElementById("buyModal").classList.remove("open"); syncBackButton(); }
+    function setQty(q) {
+      if (!selectedProd) return;
+      curQty = Math.max(1, Math.min(selectedProd.stock, q));
+      const total = Number(selectedProd.price || 0) * curQty;
+      const cred = Number(state.credit || 0);
+      const credEl = document.getElementById("mCreditInfo");
+      if (credEl) credEl.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
+      document.getElementById("mQtyVal").textContent = "x" + curQty;
+      document.getElementById("mBuyBtn").textContent = selectedProd._isBrTool
+        ? `${t("✅ Continue & Pay", "✅ Continue & Pay")} (${fmt(total)})`
+        : `${t("⚡ ទិញភ្លាមៗ", "⚡ Buy Now")} (${fmt(total)})`;
+      document.getElementById("mShortageBox").style.display = total > cred ? "block" : "none";
+    }
+    let selectedToolDur = "HOURLY";
+    function openToolModal(tid) {
+      selectedTool = (state.tools || []).find(x => x.id === tid);
+      if (!selectedTool) return;
+      curToolQty = 1;
+      const hrsLbl = (selectedTool.rent_hours_label || "").trim();
+      const monLbl = (selectedTool.rent_monthly_label || "").trim();
+      const yrLbl = (selectedTool.rent_yearly_label || "").trim();
+      const durs = [
+        ["HOURLY", hrsLbl ? ("⏱️ " + hrsLbl) : "⏱️ Hourly", Number(selectedTool.rent_hourly_price || 0)],
+        ["DAILY", hrsLbl && Number(selectedTool.rent_hourly_price || 0) <= 0 ? ("⏱️ " + hrsLbl) : "📅 Daily", Number(selectedTool.rent_daily_price || 0)],
+        ["MONTHLY", monLbl ? ("🗓️ " + monLbl) : "🗓️ Monthly", Number(selectedTool.rent_monthly_price || 0)],
+        ["YEARLY", yrLbl ? ("📆 " + yrLbl) : "📆 Yearly", Number(selectedTool.rent_yearly_price || 0)],
+      ].filter(x => x[2] > 0);
+      selectedToolDur = durs.length ? durs[0][0] : "HOURLY";
+      document.getElementById("tTitle").textContent = selectedTool.name;
+      document.getElementById("tMeta").textContent = `${t("⏳ ជួល Tool", "⏳ Rent Tool")}${selectedTool.category ? " • " + selectedTool.category : ""}`;
+      document.getElementById("tDesc").textContent = selectedTool.description || t("សូមជ្រើសរើសរយៈពេលជួលខាងក្រោម៖", "Please select a rental duration below:");
+      document.getElementById("tNote").value = "";
+      const hasRentDyn = _renderDynInputs("tDynFields", selectedTool.dynamic_fields);
+      document.getElementById("tNote").style.display = hasRentDyn ? "none" : "block";
+      const durRow = document.getElementById("tDurRow");
+      if (durRow) {
+        durRow.innerHTML = durs.map(([k, lbl, p]) => {
+          let chipTxt = `${lbl} (${fmt(p)})`;
+          if (hrsLbl && (k === "HOURLY" || (durs.length === 1 && k === "DAILY"))) chipTxt = `⏱️ ${esc(hrsLbl)}/${fmt(p)}`;
+          else if (monLbl && k === "MONTHLY") chipTxt = `🗓️ ${esc(monLbl)}/${fmt(p)}`;
+          else if (yrLbl && k === "YEARLY") chipTxt = `📆 ${esc(yrLbl)}/${fmt(p)}`;
+          return `<button class="chip ${selectedToolDur === k ? "active" : ""}" onclick="pickToolDur('${k}', ${p})">${chipTxt}</button>`;
+        }).join("");
+      }
+      pickToolDur(selectedToolDur, durs.length ? durs[0][2] : Number(selectedTool.price || 0));
+      document.getElementById("toolModal").classList.add("open");
+      syncBackButton();
+    }
+    function pickToolDur(dur, price) {
+      selectedToolDur = dur;
+      if (selectedTool) selectedTool.price = price;
+      document.getElementById("tUnitPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(price)}`;
+      document.getElementById("tCreditInfo").textContent = `Credit: ${fmt(state.credit)}`;
+      const durRow = document.getElementById("tDurRow");
+      if (durRow) {
+        Array.from(durRow.children).forEach(btn => btn.classList.toggle("active", (btn.getAttribute("onclick") || "").includes(`'${dur}'`)));
+      }
+      setToolQty(1);
+    }
+    function closeToolModal() { document.getElementById("toolModal").classList.remove("open"); syncBackButton(); }
+    function setToolQty(q) {
+      if (!selectedTool) return;
+      curToolQty = Math.max(1, Math.min(Math.max(1, Number(selectedTool.stock || 1)), q));
+      const total = Number(selectedTool.price || 0) * curToolQty;
+      const cred = Number(state.credit || 0);
+      const credEl = document.getElementById("tCreditInfo");
+      if (credEl) credEl.style.color = (cred > 0 && cred >= total) ? "#2563eb" : "#dc2626";
+      document.getElementById("tQtyVal").textContent = "x" + curToolQty;
+      document.getElementById("tBuyBtn").textContent = `${t("💳 កក់ / ទិញ", "💳 Rent / Buy")} (${fmt(total)})`;
+      document.getElementById("tShortageBox").style.display = total > cred ? "block" : "none";
+    }
+    async function confirmToolOrder() {
+      if (!selectedTool) return;
+      const df = _collectDynInputs("tDynFields");
+      if (!df.ok) return;
+      const btn = document.getElementById("tBuyBtn");
+      const note = (document.getElementById("tNote").value || "").trim();
+      btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
+      try {
+        const res = await api("/webapp/api/rent", { tool_id: selectedTool.id, qty: curToolQty, duration: selectedToolDur, note, dynamic_fields: df.values });
+        if (!res.ok) {
+          toast("⚠️ " + (res.error || t("បរាជ័យ", "Failed")));
+          await loadData(false);
+        } else {
+          closeToolModal();
+          await loadData(false);
+          if (res.delivered_data) {
+            document.getElementById("rTitle").textContent = `${t("🎁 ទទួលបានទំនិញ", "🎁 Order Delivered")} (#${res.order_id})`;
+            document.getElementById("rBody").textContent = res.delivered_data;
+            document.getElementById("resultModal").classList.add("open");
+            syncBackButton();
+          } else {
+            toast(t(`✅ កក់/ទិញ ${res.tool_name} x${res.qty} ជោគជ័យ! សូមពិនិត្យឆាត Telegram`, `✅ Ordered ${res.tool_name} x${res.qty}! Check Telegram chat`));
+          }
+        }
+      } catch (err) {
+        toast("⚠️ " + (err && err.message ? err.message : t("បរាជ័យក្នុងការភ្ជាប់ Server", "Connection error")));
+      } finally {
+        btn.disabled = false;
+        setToolQty(curToolQty);
       }
     }
-  } catch (err) {
-    toast("⚠️ " + (err && err.message ? err.message : t("បរាជ័យក្នុងការភ្ជាប់ Server", "Connection error")));
-  } finally {
-    btn.disabled = false;
-    setQty(curQty);
-  }
-}
-function closeResult() { document.getElementById("resultModal").classList.remove("open"); syncBackButton(); }
-function copyResult() {
-  const txt = document.getElementById("rBody").textContent || "";
-  if (navigator.clipboard) navigator.clipboard.writeText(txt);
-  toast(t("📋 បានចម្លងទុករួចរាល់!", "📋 Copied to clipboard!"));
-}
-function createCustomTopup() {
-  const v = parseFloat(document.getElementById("customAmt").value || "0");
-  if (v > 0) createTopup(v);
-}
-async function createTopup(amt) {
-  const box = document.getElementById("qrResult");
-  box.innerHTML = t("⏳ កំពុងបង្កើត Bakong KHQR...", "⏳ Generating Bakong KHQR...");
-  const res = await api("/webapp/api/topup", { amount: amt });
-  if (!res.ok) { box.innerHTML = `<div style="color:var(--danger);font-weight:700;">⚠️ ${esc(res.error || "Failed")}</div>`; return; }
-  box.innerHTML = `
+    async function confirmBuy(skipOptInfo = false) {
+      if (!selectedProd) return;
+      const needShip = !selectedProd._isBrTool && (selectedProd.category || "").toLowerCase() !== "digital tools";
+      const phone = needShip ? (document.getElementById("mPhone").value || "").trim() : "";
+      const address = needShip ? (document.getElementById("mAddress").value || "").trim() : "";
+      if (needShip && (!phone || !address)) {
+        toast(t("⚠️ សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!", "⚠️ Please enter phone number and delivery address!"));
+        return;
+      }
+      let dynamic_fields = {};
+      if (selectedProd._isBrTool) {
+        const df = _collectDynInputs("mBrDynFields");
+        if (!df.ok) return;
+        dynamic_fields = df.values;
+      }
+      const hasDynBox = selectedProd._isBrTool && Object.keys(dynamic_fields).length > 0;
+      const cust_username = (selectedProd._isBrTool && !hasDynBox && !skipOptInfo) ? (document.getElementById("mBrUsername").value || "").trim() : "";
+      const cust_gmail = (selectedProd._isBrTool && !hasDynBox && !skipOptInfo) ? (document.getElementById("mBrGmail").value || "").trim() : "";
+      const cust_phone = (selectedProd._isBrTool && !hasDynBox && !skipOptInfo) ? (document.getElementById("mBrPhone").value || "").trim() : "";
+      const btn = document.getElementById("mBuyBtn");
+      btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
+      try {
+        const res = selectedProd._isBrTool
+          ? await api("/webapp/api/br_buy", { tool_id: selectedProd.id, cust_username, cust_gmail, cust_phone, dynamic_fields })
+          : await api("/webapp/api/buy", { product_id: selectedProd.id, qty: curQty, phone, address });
+        if (!res.ok) {
+          toast("⚠️ " + (res.error || t("ទិញមិនបាន", "Purchase failed")));
+          await loadData(false);
+        } else {
+          closeModal();
+          await loadData(false);
+          if (res.delivered_data) {
+            document.getElementById("rTitle").textContent = `${t("🎁 ទទួលបានទំនិញ", "🎁 Order Delivered")} (#${res.order_id})`;
+            document.getElementById("rBody").textContent = res.delivered_data;
+            document.getElementById("resultModal").classList.add("open");
+            syncBackButton();
+          } else {
+            toast(t(`✅ ទិញជោគជ័យ #${res.order_id}! សូមពិនិត្យឆាត Telegram`, `✅ Order #${res.order_id} placed! Check Telegram chat`));
+          }
+        }
+      } catch (err) {
+        toast("⚠️ " + (err && err.message ? err.message : t("បរាជ័យក្នុងការភ្ជាប់ Server", "Connection error")));
+      } finally {
+        btn.disabled = false;
+        setQty(curQty);
+      }
+    }
+    function closeResult() { document.getElementById("resultModal").classList.remove("open"); syncBackButton(); }
+    function copyResult() {
+      const txt = document.getElementById("rBody").textContent || "";
+      if (navigator.clipboard) navigator.clipboard.writeText(txt);
+      toast(t("📋 បានចម្លងទុករួចរាល់!", "📋 Copied to clipboard!"));
+    }
+    function createCustomTopup() {
+      const v = parseFloat(document.getElementById("customAmt").value || "0");
+      if (v > 0) createTopup(v);
+    }
+    async function createTopup(amt) {
+      const box = document.getElementById("qrResult");
+      box.innerHTML = t("⏳ កំពុងបង្កើត Bakong KHQR...", "⏳ Generating Bakong KHQR...");
+      const res = await api("/webapp/api/topup", { amount: amt });
+      if (!res.ok) { box.innerHTML = `<div style="color:var(--danger);font-weight:700;">⚠️ ${esc(res.error || "Failed")}</div>`; return; }
+      box.innerHTML = `
     <div style="font-weight:800;margin-bottom:8px;">${t("ស្កេនបង់ប្រាក់", "Scan to pay")} ${fmt(amt)}</div>
     <img src="data:image/png;base64,${res.qr_base64}" alt="KHQR" />
     <div style="font-size:12px;color:var(--muted-ink);margin-top:8px;font-weight:600;">${t("⏳ សូមស្កេនបង់ប្រាក់ភ្លាមៗ (កុំប្រើ QR ចាស់ដែលផុតកំណត់)", "⏳ Please scan & pay immediately (do not reuse expired QR)")}</div>
@@ -1682,45 +2154,46 @@ async function createTopup(amt) {
       </div>
     </div>
   `;
-}
-async function checkTopup(md5) {
-  const res = await api("/webapp/api/topup_check", { md5 });
-  if (res.paid) {
-    toast(t("✅ ទទួលប្រាក់ជោគជ័យ! Credit ថ្មី៖ ", "✅ Payment received! New Credit: ") + fmt(res.new_balance));
-    document.getElementById("qrResult").innerHTML = "";
-    await loadData(false);
-  } else {
-    toast("⏳ " + (res.message || t("នៅ PENDING នៅឡើយទេ", "Still PENDING")));
-  }
-}
-function handleDeepLink() {
-  if (window._deepLinkHandled) return;
-  window._deepLinkHandled = true;
-  try {
-    const params = new URLSearchParams(window.location.search || "");
-    const pid = parseInt(params.get("pid") || "0", 10);
-    const tid = parseInt(params.get("tid") || "0", 10);
-    if (pid > 0) {
-      const p = (state.products || []).find(x => x.id === pid);
-      if (p) {
-        switchTab("shop");
-        activeCat = p.category || "ALL";
-        renderCats();
-        renderProducts();
-        openBuy(pid);
-      }
-    } else if (tid > 0) {
-      const t = (state.tools || []).find(x => x.id === tid);
-      if (t) {
-        switchTab("tools");
-        openToolModal(tid);
+    }
+    async function checkTopup(md5) {
+      const res = await api("/webapp/api/topup_check", { md5 });
+      if (res.paid) {
+        toast(t("✅ ទទួលប្រាក់ជោគជ័យ! Credit ថ្មី៖ ", "✅ Payment received! New Credit: ") + fmt(res.new_balance));
+        document.getElementById("qrResult").innerHTML = "";
+        await loadData(false);
+      } else {
+        toast("⏳ " + (res.message || t("នៅ PENDING នៅឡើយទេ", "Still PENDING")));
       }
     }
-  } catch (e) {}
-}
-applyLang();
-bootFromCache();
-loadData(false);
-</script>
+    function handleDeepLink() {
+      if (window._deepLinkHandled) return;
+      window._deepLinkHandled = true;
+      try {
+        const params = new URLSearchParams(window.location.search || "");
+        const pid = parseInt(params.get("pid") || "0", 10);
+        const tid = parseInt(params.get("tid") || "0", 10);
+        if (pid > 0) {
+          const p = (state.products || []).find(x => x.id === pid);
+          if (p) {
+            switchTab("shop");
+            activeCat = p.category || "ALL";
+            renderCats();
+            renderProducts();
+            openBuy(pid);
+          }
+        } else if (tid > 0) {
+          const t = (state.tools || []).find(x => x.id === tid);
+          if (t) {
+            switchTab("tools");
+            openToolModal(tid);
+          }
+        }
+      } catch (e) { }
+    }
+    applyLang();
+    bootFromCache();
+    loadData(false);
+  </script>
 </body>
+
 </html>
