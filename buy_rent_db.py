@@ -589,6 +589,13 @@ def update_br_order_status(
         return True
 
 
+def mark_delivery_failed(order_id: int, error_message: str = "", changed_by: int = 0) -> bool:
+    """Mark an order as DELIVERY_FAILED and record the error message."""
+    err = str(error_message or "").strip()[:500]
+    save_order_delivery(order_id, error_message=err or "Delivery failed")
+    return update_br_order_status(order_id, "DELIVERY_FAILED", changed_by=changed_by, note=err or "Delivery failed")
+
+
 def save_order_delivery(
     order_id: int,
     access_link: str = "",
