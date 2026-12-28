@@ -1479,8 +1479,8 @@ def register_buy_rent_handlers(
         return ET_VAL
 
     async def et_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-        tid = int(context.user_data.pop("et_tid", 0) or 0)
-        field = str(context.user_data.pop("et_field", ""))
+        tid = int(context.user_data.get("et_tid", 0) or 0)
+        field = str(context.user_data.get("et_field", ""))
         raw = update.message.text.strip()
         if field.endswith("_price"):
             try:
@@ -1492,6 +1492,8 @@ def register_buy_rent_handlers(
                 return ET_VAL
         else:
             val = raw
+        context.user_data.pop("et_tid", None)
+        context.user_data.pop("et_field", None)
         brdb.update_tool_field(tid, field, val)
         await update.message.reply_text("✅ បានកែប្រែរួចរាល់!", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 View Tool", callback_data=f"br_adm:tool_view:{tid}")]]))
         return ConversationHandler.END

@@ -692,8 +692,17 @@ def _sync_imported_price_in_conn(conn, service_id: str, sprice: float, now: str)
     for r in rows:
         tid = int(r["tool_id"])
         conn.execute(
-            "UPDATE tools SET buy_price = CASE WHEN buy_enabled = 1 THEN ? ELSE buy_price END, rent_daily_price = CASE WHEN rent_enabled = 1 THEN ? ELSE rent_daily_price END, updated_at = ? WHERE id = ?",
-            (sprice, sprice, now, tid),
+            """
+            UPDATE tools
+            SET buy_price = CASE WHEN buy_enabled = 1 THEN ? ELSE buy_price END,
+                rent_hourly_price = CASE WHEN rent_enabled = 1 AND rent_hourly_price > 0 THEN ? ELSE rent_hourly_price END,
+                rent_daily_price = CASE WHEN rent_enabled = 1 AND (rent_daily_price > 0 OR (rent_hourly_price <= 0 AND rent_monthly_price <= 0 AND rent_yearly_price <= 0)) THEN ? ELSE rent_daily_price END,
+                rent_monthly_price = CASE WHEN rent_enabled = 1 AND rent_monthly_price > 0 THEN ? ELSE rent_monthly_price END,
+                rent_yearly_price = CASE WHEN rent_enabled = 1 AND rent_yearly_price > 0 THEN ? ELSE rent_yearly_price END,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (sprice, sprice, sprice, sprice, sprice, now, tid),
         )
 
 
