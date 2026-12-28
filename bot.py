@@ -8196,12 +8196,20 @@ def start_health_server() -> None:
                                     "category": t.get("category", "Tool"),
                                     "deal_type": "rent",
                                     "duration": (
-                                        str(t.get("rent_hours_label") or "").strip()
-                                        or str(t.get("rent_daily_label") or "").strip()
-                                        or str(t.get("rent_monthly_label") or "").strip()
-                                        or str(t.get("rent_yearly_label") or "").strip()
-                                        or next(
-                                            (lbl for k, lbl in [("rent_hourly_price", "Hourly"), ("rent_daily_price", "Daily"), ("rent_monthly_price", "Monthly"), ("rent_yearly_price", "Yearly")] if float(t.get(k) or 0) > 0),
+                                        next(
+                                            (
+                                                lbl
+                                                for lbl, p in sorted(
+                                                    [
+                                                        (str(t.get("rent_hours_label") or "").strip() or "Hourly", float(t.get("rent_hourly_price") or 0)),
+                                                        (str(t.get("rent_daily_label") or "").strip() or (str(t.get("rent_hours_label") or "").strip() if float(t.get("rent_hourly_price") or 0) <= 0 else "") or "Daily", float(t.get("rent_daily_price") or 0)),
+                                                        (str(t.get("rent_monthly_label") or "").strip() or "Monthly", float(t.get("rent_monthly_price") or 0)),
+                                                        (str(t.get("rent_yearly_label") or "").strip() or "Yearly", float(t.get("rent_yearly_price") or 0)),
+                                                    ],
+                                                    key=lambda x: x[1],
+                                                )
+                                                if p > 0
+                                            ),
                                             "",
                                         )
                                     ),

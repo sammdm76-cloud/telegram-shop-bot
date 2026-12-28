@@ -283,16 +283,24 @@ def register_buy_rent_handlers(
                 price_txt = _fmt(t["buy_price"], currency)
                 cb = f"br:buy_view:{t['id']}"
             else:
-                prices = [p for p in (t["rent_hourly_price"], t["rent_daily_price"], t["rent_monthly_price"], t["rent_yearly_price"]) if float(p) > 0]
                 hrs_lbl = str(t.get("rent_hours_label") or "").strip()
                 day_lbl = str(t.get("rent_daily_label") or "").strip()
                 mon_lbl = str(t.get("rent_monthly_label") or "").strip()
                 yr_lbl = str(t.get("rent_yearly_label") or "").strip()
-                dur_lbl = hrs_lbl or day_lbl or mon_lbl or yr_lbl
-                if prices and dur_lbl:
-                    price_txt = f"{dur_lbl}/{_fmt(min(prices), currency)}"
+                tier_items = [
+                    ("HOURLY", float(t["rent_hourly_price"] or 0), hrs_lbl),
+                    ("DAILY", float(t["rent_daily_price"] or 0), day_lbl),
+                    ("MONTHLY", float(t["rent_monthly_price"] or 0), mon_lbl),
+                    ("YEARLY", float(t["rent_yearly_price"] or 0), yr_lbl),
+                ]
+                active = [(k, p, lbl) for k, p, lbl in tier_items if p > 0]
+                if active:
+                    best_k, best_p, best_lbl = min(active, key=lambda x: x[1])
+                    if best_k == "DAILY" and not best_lbl and len(active) == 1 and hrs_lbl:
+                        best_lbl = hrs_lbl
+                    price_txt = f"{best_lbl}/{_fmt(best_p, currency)}" if best_lbl else (f"ពី {_fmt(best_p, currency)}" if len(active) > 1 else _fmt(best_p, currency))
                 else:
-                    price_txt = f"ពី {_fmt(min(prices), currency)}" if prices else "N/A"
+                    price_txt = "N/A"
                 cb = f"br:rent_view:{t['id']}"
             rows.append([InlineKeyboardButton(f"🛠️ {t['name']} • {price_txt}", callback_data=cb)])
 
