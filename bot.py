@@ -8325,6 +8325,16 @@ def start_health_server() -> None:
             _send_json(self, 404, {"ok": False, "error": "Not found"})
 
         def do_POST(self):
+            try:
+                self._do_POST_inner()
+            except Exception as exc:
+                logger.exception("HTTP do_POST error on %s", getattr(self, "path", "?"))
+                try:
+                    _send_json(self, 500, {"ok": False, "error": f"Server error: {str(exc)[:180]}"})
+                except Exception:
+                    pass
+
+        def _do_POST_inner(self):
             parsed = urlparse(self.path)
             if parsed.path.startswith("/webapp/api/"):
                 tg_user = _verify_tg_webapp_init_data(self.headers.get("X-Tg-Init-Data", ""))
