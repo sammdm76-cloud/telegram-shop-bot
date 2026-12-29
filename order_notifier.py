@@ -70,7 +70,7 @@ def build_customer_order_message(
     else:  # PENDING
         if otype == "TOOL_RENT" and dmode == "MANUAL":
             header = "✅ <b>ការជួល Tool បានជោគជ័យ! (PENDING)</b>"
-            tail = "\n\n⏳ Admin កំពុងរៀបចំ Tool ជូនអ្នក។ <i>(ថ្ងៃជួលនឹងចាប់ផ្តើមរាប់ពេលប្រគល់ជាក់ស្តែង)</i>"
+            tail = "\n\n⏳ Admin កំពុងរៀបចំ Tool ជូនអ្នក។"
         elif dmode == "MANUAL" or otype == "MOBILE_BUY":
             header = "✅ <b>ការបង់ប្រាក់ជោគជ័យ — កំពុងរៀបចំ! (PENDING)</b>"
             tail = "\n\n⏳ Admin បានទទួលការកម្ម៉ង់ និងកំពុងរៀបចំជូនអ្នក។"
