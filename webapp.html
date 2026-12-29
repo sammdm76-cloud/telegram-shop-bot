@@ -1487,8 +1487,14 @@
         if (!q && activeCat !== "ALL" && p.category !== activeCat) return false;
         return _matchQuery(p, q);
       });
-      const buyMatches = q ? (state.buy_tools || []).filter(t => _matchQuery(t, q)) : [];
-      const rentMatches = q ? (state.tools || []).filter(t => _matchQuery(t, q)) : [];
+      const buyMatches = (state.buy_tools || []).filter(t => {
+        if (!q && activeCat !== "ALL" && (t.category || "").toLowerCase() !== activeCat.toLowerCase()) return false;
+        return _matchQuery(t, q);
+      });
+      const rentMatches = (state.tools || []).filter(t => {
+        if (!q && activeCat !== "ALL" && (t.category || "").toLowerCase() !== activeCat.toLowerCase()) return false;
+        return _matchQuery(t, q);
+      });
       const phoneMatches = (state.phones || []).filter(p => {
         const brand = p.brand || "";
         if (!q && activeCat !== "ALL" && brand.toUpperCase() !== activeCat.toUpperCase()) return false;
