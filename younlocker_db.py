@@ -447,7 +447,7 @@ def import_service(service_id: str, destination: str, admin_id: int = 0) -> dict
     pprice = round(float(svc.get("provider_price") or 0), 4)
     profit = round(sprice - pprice, 2)
     cat = str(svc.get("group_name") or "Digital Tool").strip()[:60]
-    desc = f"⚡ Instant YounLocker Service\n⏱️ Est. Time: {svc.get('delivery_time') or 'Fast'}"
+    desc = f"⚡ Instant\n⏱️ Est. Time: {svc.get('delivery_time') or 'Fast'}"
 
     with db.get_conn() as conn:
         existing = conn.execute(

@@ -225,6 +225,13 @@ def init_br_db() -> None:
                     conn.execute(f"ALTER TABLE tools ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
             except Exception:
                 pass
+        # Replace supplier label in existing imported tool descriptions with 'Instant'
+        try:
+            conn.execute(
+                "UPDATE tools SET description = REPLACE(description, 'Instant YounLocker Service', 'Instant') WHERE description LIKE '%Instant YounLocker Service%'"
+            )
+        except Exception:
+            pass
         # Clear legacy tool_rentals stock so old items never appear in Broadcast or Mini App
         try:
             conn.execute("DELETE FROM tool_rentals")
