@@ -1153,9 +1153,23 @@ def register_buy_rent_handlers(
             return
         rent_prices = [float(t[k] or 0) for k in ("rent_hourly_price", "rent_daily_price", "rent_monthly_price", "rent_yearly_price") if float(t[k] or 0) > 0]
         main_price = float(t["buy_price"] or 0) if t["buy_enabled"] else (min(rent_prices) if rent_prices else 0.0)
+        yl_cost_line = ""
+        try:
+            import younlocker_db as yldb
+            imp = yldb.get_imported_by_tool_id(tid)
+            if imp:
+                sup_p = float(imp.get("supplier_price") or 0)
+                prof_p = round(main_price - sup_p, 2)
+                yl_cost_line = (
+                    f"🌐 YounLocker Cost: <b>{_fmt(sup_p, currency)}</b> (ID: <code>{html.escape(str(imp.get('service_id') or ''))}</code>)\n"
+                    f"📈 Profit: <b>{_fmt(prof_p, currency)}</b>\n"
+                )
+        except Exception:
+            pass
         txt = (
             f"🛠️ <b>{html.escape(t['name'])}</b> (ID: {t['id']})\n"
             f"📂 Category: <b>{html.escape(t['category'])}</b>\n"
+            f"{yl_cost_line}"
             f"💵 Price: <b>{_fmt(main_price, currency)}</b>\n"
             f"📊 Available: <b>{'✅ YES' if t['is_available'] else '🔴 NO'}</b>\n"
             f"🛒 Buy: <b>{'ON' if t['buy_enabled'] else 'OFF'}</b> • <b>{t['buy_delivery_mode']}</b>\n"
@@ -1508,7 +1522,15 @@ def register_buy_rent_handlers(
         elif field == "rent_yearly_label":
             prompt = "📆 សូមវាយបញ្ចូល <b>ចំនួនឆ្នាំ</b> ដែលត្រូវជួល (ឧ. <code>1</code>, <code>2Y</code>, <code>1 Year</code> ឬ <code>0</code> ដើម្បីលុប)៖"
         elif field == "common_price":
-            prompt = "💵 សូមវាយបញ្ចូល <b>តម្លៃរួម ($)</b> ថ្មី (ឧ. <code>1</code> ឬ <code>1.5</code>)៖"
+            cost_hint = ""
+            try:
+                import younlocker_db as yldb
+                imp = yldb.get_imported_by_tool_id(int(tid_s))
+                if imp:
+                    cost_hint = f"🌐 តម្លៃដើម YounLocker: <b>{_fmt(imp.get('supplier_price') or 0, currency)}</b>\n"
+            except Exception:
+                pass
+            prompt = f"{cost_hint}💵 សូមវាយបញ្ចូល <b>តម្លៃរួម ($)</b> ថ្មី (ឧ. <code>1</code> ឬ <code>1.5</code>)៖"
         elif field == "rent_price":
             prompt = "💵 សូមវាយបញ្ចូល <b>Rent Price ($)</b> ថ្មី (ឧ. <code>1.5</code> ឬ <code>2</code>)៖"
         else:
