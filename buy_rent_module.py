@@ -263,9 +263,12 @@ def register_buy_rent_handlers(
         )
         await _edit_or_send(
             update,
-            f"🏪 <b>HomeUnlock Store — Buy & Rent Room</b>\n\n"
+            f"🏪 <b>HOMEUNLOCK STORE — BUY &amp; RENT</b>\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
             f"💰 Credit Wallet: <b>{_fmt(bal, currency)}</b>\n"
-            "សូមជ្រើសរើសសេវាកម្មខាងក្រោម៖",
+            f"⚡ Instant &amp; Manual Digital Services\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            "👇 សូមជ្រើសរើសសេវាកម្មខាងក្រោម៖",
             kb,
         )
 
@@ -303,20 +306,26 @@ def register_buy_rent_handlers(
                 else:
                     price_txt = "N/A"
                 cb = f"br:rent_view:{t['id']}"
-            rows.append([InlineKeyboardButton(f"🛠️ {t['name']} • {price_txt}", callback_data=cb)])
+            btn_style = "success" if (is_buy and str(t.get("buy_delivery_mode") or "").upper() == "INSTANT") else "primary"
+            icon_p = "⚡" if (is_buy and str(t.get("buy_delivery_mode") or "").upper() == "INSTANT") else ("🛒" if is_buy else "⏳")
+            rows.append([InlineKeyboardButton(f"{icon_p} {t['name']} • {price_txt}", callback_data=cb, style=btn_style)])
 
         nav = []
         prefix = "br:buy_list" if is_buy else "br:rent_list"
         if page > 0:
-            nav.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"{prefix}:{page - 1}"))
+            nav.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"{prefix}:{page - 1}", style="primary"))
         if page < max_page:
-            nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"{prefix}:{page + 1}"))
+            nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"{prefix}:{page + 1}", style="primary"))
         if nav:
             rows.append(nav)
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:menu", style="danger")])
 
-        title = "🛒 <b>Buy Tool — ជ្រើសរើស Tool</b>" if is_buy else "⏳ <b>Rent Tool — ជ្រើសរើស Tool</b>"
-        body = f"{title}\n\n" + ("សូមចុចលើ Tool ខាងក្រោមដើម្បីមើលព័ត៌មាន៖" if chunk else "😔 មិនទាន់មាន Tool នៅក្នុងផ្នែកនេះទេ។")
+        title = (
+            f"🛒 <b>BUY TOOL STORE</b> (ទំព័រ {page + 1}/{max_page + 1})\n━━━━━━━━━━━━━━━━━━"
+            if is_buy
+            else f"⏳ <b>RENT TOOL CENTER</b> (ទំព័រ {page + 1}/{max_page + 1})\n━━━━━━━━━━━━━━━━━━"
+        )
+        body = f"{title}\n\n" + ("👇 សូមជ្រើសរើស Tool ខាងក្រោមដើម្បីមើលព័ត៌មាន៖" if chunk else "😔 មិនទាន់មាន Tool នៅក្នុងផ្នែកនេះទេ។")
         await _edit_or_send(update, body, InlineKeyboardMarkup(rows))
 
     async def show_buy_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
