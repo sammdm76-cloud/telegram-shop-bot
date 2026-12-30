@@ -594,6 +594,15 @@ def toggle_imported_visibility(imp_id: int) -> bool | None:
         return bool(new_hidden)
 
 
+def get_imported_by_service_id(service_id: str) -> dict[str, Any] | None:
+    with db.get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM yl_imported_services WHERE provider_id = 'younlocker' AND service_id = ? LIMIT 1",
+            (str(service_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def remove_imported_service(imp_id: int) -> bool:
     """Safely remove import (preserves historical orders) and restores original YounLocker catalog visibility."""
     with db.get_conn() as conn:

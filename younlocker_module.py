@@ -1451,23 +1451,32 @@ def register_younlocker_handlers(
                 await q.answer("⚠️ Service not found", show_alert=True)
                 return
             await q.answer()
-            kb = InlineKeyboardMarkup(
-                [
-                    [InlineKeyboardButton("📥 Import to BUY", callback_data=f"yl_adm:imp_do:{sid}:BUY", style="success")],
-                    [InlineKeyboardButton("⏳ Import to RENT", callback_data=f"yl_adm:imp_do:{sid}:RENT", style="primary")],
-                    [InlineKeyboardButton("🔀 Import to BOTH", callback_data=f"yl_adm:imp_do:{sid}:BOTH", style="success")],
-                    [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:back_list", style="danger")],
-                ]
-            )
+            imp = yldb.get_imported_by_service_id(sid)
+            is_imp = bool(imp and int(imp.get("is_active") or 0) == 1)
+            rows = [
+                [InlineKeyboardButton("📥 Import to BUY", callback_data=f"yl_adm:imp_do:{sid}:BUY", style="success")],
+                [InlineKeyboardButton("⏳ Import to RENT", callback_data=f"yl_adm:imp_do:{sid}:RENT", style="primary")],
+                [InlineKeyboardButton("🔀 Import to BOTH", callback_data=f"yl_adm:imp_do:{sid}:BOTH", style="success")],
+            ]
+            if is_imp:
+                rows.append([InlineKeyboardButton("♻️ Restore to Source (ដកចេញពី Buy/Rent)", callback_data=f"yl_adm:imp_unimp:{imp['id']}", style="danger")])
+            rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:back_list", style="danger")])
+            imp_line = f"📦 Status: <b>Imported ({html.escape(str(imp.get('destination') or ''))})</b>\n" if is_imp else ""
             await _edit_or_send(
                 update,
                 f"📥 <b>Smart Import YounLocker Service</b>\n\n"
                 f"🛠️ Service: <b>{html.escape(s['service_name'])}</b>\n"
                 f"📂 Group: <b>{html.escape(s['group_name'])}</b>\n"
+                f"{imp_line}"
                 f"💵 Supplier Price: <b>{_fmt(s['provider_price'], currency)}</b> | Selling: <b>{_fmt(s['selling_price'], currency)}</b>\n\n"
-                "👇 ជ្រើសរើសកន្លែងដែលត្រូវនាំចូល (ទាញចូលម្តង មិនស្ទួនក្នុង Bot និង Mini App)៖",
-                kb,
+                "👇 ជ្រើសរើសកន្លែងដែលត្រូវនាំចូល (ឬ Restore ទៅ Source ដើមវិញ)៖",
+                InlineKeyboardMarkup(rows),
             )
+        elif data.startswith("yl_adm:imp_unimp:"):
+            imp_id = int(data.rsplit(":", 1)[1])
+            yldb.remove_imported_service(imp_id)
+            await q.answer("♻️ Restored to original Source!", show_alert=True)
+            await _return_to_last_adm_list(update, context)
         elif data.startswith("yl_adm:imp_do:"):
             _, _, sid, dest = data.split(":", 3)
             imp = yldb.import_service(sid, dest, admin_id=uid)
