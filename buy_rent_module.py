@@ -275,6 +275,7 @@ def register_buy_rent_handlers(
         per_page = 8
         max_page = max(0, (len(tools) - 1) // per_page)
         page = max(0, min(page, max_page))
+        context.user_data[f"br_last_page_{mode}"] = page
         chunk = tools[page * per_page : (page + 1) * per_page]
 
         rows = []
@@ -319,9 +320,10 @@ def register_buy_rent_handlers(
         await _edit_or_send(update, body, InlineKeyboardMarkup(rows))
 
     async def show_buy_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
+        last_pg = int(context.user_data.get("br_last_page_BUY", 0) or 0)
         t = brdb.get_tool(tid)
         if not t or not t["buy_enabled"] or not t["is_available"]:
-            await _edit_or_send(update, "⚠️ Tool នេះមិនអាចទិញបានទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_list:0")]]))
+            await _edit_or_send(update, "⚠️ Tool នេះមិនអាចទិញបានទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data=f"br:buy_list:{last_pg}")]]))
             return
         bal = db.get_user_credit(update.effective_user.id)
         mode_lbl = "⚡ Instant Delivery (ទទួលភ្លាមៗ)" if t["buy_delivery_mode"] == "INSTANT" else "👨‍💻 Manual Delivery (Admin រៀបចំ)"
@@ -337,7 +339,7 @@ def register_buy_rent_handlers(
         kb = InlineKeyboardMarkup(
             [
                 [InlineKeyboardButton(f"✅ Confirm Purchase ({_fmt(t['buy_price'], currency)})", callback_data=f"br:buy_start:{tid}", style="success")],
-                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:buy_list:0", style="danger")],
+                [InlineKeyboardButton("🔙 ត្រឡប់", callback_data=f"br:buy_list:{last_pg}", style="danger")],
             ]
         )
         q = update.callback_query
@@ -795,9 +797,10 @@ def register_buy_rent_handlers(
         return ConversationHandler.END
 
     async def show_rent_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, tid: int) -> None:
+        last_pg = int(context.user_data.get("br_last_page_RENT", 0) or 0)
         t = brdb.get_tool(tid)
         if not t or not t["rent_enabled"] or not t["is_available"]:
-            await _edit_or_send(update, "⚠️ Tool នេះមិនអាចជួលបានទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:rent_list:0")]]))
+            await _edit_or_send(update, "⚠️ Tool នេះមិនអាចជួលបានទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data=f"br:rent_list:{last_pg}")]]))
             return
         durs = [
             ("HOURLY", t["rent_hourly_price"]),
@@ -824,7 +827,7 @@ def register_buy_rent_handlers(
                 rows.append([InlineKeyboardButton(f"⏳ Rent • {_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")])
             else:
                 rows.append([InlineKeyboardButton(f"{DUR_LABELS[d]} • {_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")])
-        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:rent_list:0", style="danger")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data=f"br:rent_list:{last_pg}", style="danger")])
         mode_lbl = "⚡ Instant Delivery" if t["rent_delivery_mode"] == "INSTANT" else "👨‍💻 Manual Delivery"
         txt = (
             f"⏳ <b>{html.escape(t['name'])}</b>\n"
@@ -853,7 +856,8 @@ def register_buy_rent_handlers(
         }
         price = float(price_map.get(dur, 0) or 0)
         if not t or price <= 0:
-            await _edit_or_send(update, "⚠️ ជម្រើសជួលមិនត្រឹមត្រូវ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br:rent_list:0")]]))
+            last_pg = int(context.user_data.get("br_last_page_RENT", 0) or 0)
+            await _edit_or_send(update, "⚠️ ជម្រើសជួលមិនត្រឹមត្រូវ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data=f"br:rent_list:{last_pg}")]]))
             return
         bal = db.get_user_credit(update.effective_user.id)
         txt = (
@@ -1129,6 +1133,7 @@ def register_buy_rent_handlers(
         per_page = 8
         max_page = max(0, (len(tools) - 1) // per_page)
         page = max(0, min(page, max_page))
+        context.user_data["br_adm_last_tools"] = (kind, page)
         chunk = tools[page * per_page : (page + 1) * per_page]
         rows = [
             [InlineKeyboardButton(f"{'🟢' if t['is_available'] else '🔴'} {t['name']} • Buy:{_fmt(t['buy_price'], currency)}", callback_data=f"br_adm:tool_view:{t['id']}")]
@@ -1179,6 +1184,8 @@ def register_buy_rent_handlers(
             f"📎 File: <b>{'Yes' if t.get('file_id') else 'No'}</b>\n"
             f"🕒 Updated: <code>{t['updated_at']}</code>"
         )
+        last_adm = context.user_data.get("br_adm_last_tools")
+        adm_back_cb = f"br_adm:tools:{last_adm[0]}:{last_adm[1]}" if isinstance(last_adm, (list, tuple)) and len(last_adm) == 2 else "br_adm:menu"
         kb = InlineKeyboardMarkup(
             [
                 [
@@ -1205,7 +1212,7 @@ def register_buy_rent_handlers(
                 ],
                 [
                     InlineKeyboardButton("🗑️ Delete Tool", callback_data=f"br_adm:del_ask:{tid}", style="danger"),
-                    InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu"),
+                    InlineKeyboardButton("🔙 ត្រឡប់", callback_data=adm_back_cb),
                 ],
             ]
         )
