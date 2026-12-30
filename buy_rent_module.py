@@ -327,13 +327,14 @@ def register_buy_rent_handlers(
             return
         bal = db.get_user_credit(update.effective_user.id)
         mode_lbl = "⚡ Instant Delivery (ទទួលភ្លាមៗ)" if t["buy_delivery_mode"] == "INSTANT" else "👨‍💻 Manual Delivery (Admin រៀបចំ)"
+        desc_txt = str(t.get("description") or "").replace("Instant YounLocker Service", "Instant").replace("YounLocker Service", "Instant")
         txt = (
             f"🛒 <b>{html.escape(t['name'])}</b>\n"
             f"📂 Category: <b>{html.escape(t['category'])}</b>\n"
             f"💵 Buy Price: <b>{_fmt(t['buy_price'], currency)}</b>\n"
             f"🚚 Delivery: <b>{mode_lbl}</b>\n"
             f"💰 Credit របស់អ្នក: <b>{_fmt(bal, currency)}</b>\n\n"
-            + (f"📝 {html.escape(t['description'])}\n\n" if t.get("description") else "")
+            + (f"📝 {html.escape(desc_txt)}\n\n" if desc_txt else "")
             + "💡 <i>ចំណាំ៖ សម្រាប់ Tool ដែលតម្រូវឱ្យមាន Username ឬ Gmail ដើម្បីបើកដំណើរការ ភ្ញៀវគួរបំពេញព័ត៌មានចាំបាច់នោះ មុនពេល Admin បញ្ជាក់ការកម្មង់។</i>"
         )
         kb = InlineKeyboardMarkup(
@@ -829,11 +830,12 @@ def register_buy_rent_handlers(
                 rows.append([InlineKeyboardButton(f"{DUR_LABELS[d]} • {_fmt(p, currency)}", callback_data=f"br:rent_pick:{tid}:{d}", style="primary")])
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data=f"br:rent_list:{last_pg}", style="danger")])
         mode_lbl = "⚡ Instant Delivery" if t["rent_delivery_mode"] == "INSTANT" else "👨‍💻 Manual Delivery"
+        desc_txt = str(t.get("description") or "").replace("Instant YounLocker Service", "Instant").replace("YounLocker Service", "Instant")
         txt = (
             f"⏳ <b>{html.escape(t['name'])}</b>\n"
             f"📂 Category: <b>{html.escape(t['category'])}</b>\n"
             f"🚚 Delivery: <b>{mode_lbl}</b>\n\n"
-            + (f"📝 {html.escape(t['description'])}\n\n" if t.get("description") else "")
+            + (f"📝 {html.escape(desc_txt)}\n\n" if desc_txt else "")
             + "👇 សូមជ្រើសរើសរយៈពេលជួល៖"
         )
         q = update.callback_query

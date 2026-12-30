@@ -8184,7 +8184,7 @@ def start_health_server() -> None:
                                     "category": t.get("category", "Tool"),
                                     "price": float(t.get("buy_price") or 0),
                                     "delivery_mode": t.get("buy_delivery_mode", "INSTANT"),
-                                    "description": t.get("description", ""),
+                                    "description": str(t.get("description") or "").replace("Instant YounLocker Service", "Instant").replace("YounLocker Service", "Instant"),
                                     "dynamic_fields": brdb.list_tool_fields(t["id"], scope="BUY", include_skip=False),
                                 }
                                 for t in buy_tools
@@ -8225,7 +8225,7 @@ def start_health_server() -> None:
                                         [float(t.get(k) or 0) for k in ("rent_hourly_price", "rent_daily_price", "rent_monthly_price", "rent_yearly_price") if float(t.get(k) or 0) > 0] or [0.0]
                                     ),
                                     "stock": 1 if t.get("is_available", 1) else 0,
-                                    "description": t.get("description", ""),
+                                    "description": str(t.get("description") or "").replace("Instant YounLocker Service", "Instant").replace("YounLocker Service", "Instant"),
                                     "dynamic_fields": brdb.list_tool_fields(t["id"], scope="RENT", include_skip=False),
                                 }
                                 for t in tools
