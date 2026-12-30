@@ -1151,13 +1151,15 @@ def register_buy_rent_handlers(
         if not t:
             await _edit_or_send(update, "⚠️ រកមិនឃើញ Tool នេះទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu")]]))
             return
+        rent_prices = [float(t[k] or 0) for k in ("rent_hourly_price", "rent_daily_price", "rent_monthly_price", "rent_yearly_price") if float(t[k] or 0) > 0]
+        main_price = float(t["buy_price"] or 0) if t["buy_enabled"] else (min(rent_prices) if rent_prices else 0.0)
         txt = (
             f"🛠️ <b>{html.escape(t['name'])}</b> (ID: {t['id']})\n"
             f"📂 Category: <b>{html.escape(t['category'])}</b>\n"
+            f"💵 Price: <b>{_fmt(main_price, currency)}</b>\n"
             f"📊 Available: <b>{'✅ YES' if t['is_available'] else '🔴 NO'}</b>\n"
-            f"🛒 Buy: <b>{'ON' if t['buy_enabled'] else 'OFF'}</b> • {_fmt(t['buy_price'], currency)} • <b>{t['buy_delivery_mode']}</b>\n"
+            f"🛒 Buy: <b>{'ON' if t['buy_enabled'] else 'OFF'}</b> • <b>{t['buy_delivery_mode']}</b>\n"
             f"⏳ Rent: <b>{'ON' if t['rent_enabled'] else 'OFF'}</b> • <b>{t['rent_delivery_mode']}</b>\n"
-            f"   • H: {_fmt(t['rent_hourly_price'], currency)} | D: {_fmt(t['rent_daily_price'], currency)} | M: {_fmt(t['rent_monthly_price'], currency)} | Y: {_fmt(t['rent_yearly_price'], currency)}\n"
             f"   • Labels: H=<b>{html.escape(str(t.get('rent_hours_label') or '-'))}</b> | D=<b>{html.escape(str(t.get('rent_daily_label') or '-'))}</b> | M=<b>{html.escape(str(t.get('rent_monthly_label') or '-'))}</b> | Y=<b>{html.escape(str(t.get('rent_yearly_label') or '-'))}</b>\n"
             f"🔗 Link: <code>{html.escape(t.get('access_link') or '-')}</code>\n"
             f"📎 File: <b>{'Yes' if t.get('file_id') else 'No'}</b>\n"
@@ -1179,26 +1181,6 @@ def register_buy_rent_handlers(
                 ],
                 [
                     InlineKeyboardButton("📆 Year (ឆ្នាំ)", callback_data=f"br_adm:ef:{tid}:rent_yearly_label", style="primary"),
-                ],
-                [
-                    InlineKeyboardButton("💵 Set Buy Price", callback_data=f"br_adm:ef:{tid}:buy_price"),
-                    InlineKeyboardButton("💵 Set Rent Price", callback_data=f"br_adm:ef:{tid}:rent_price"),
-                ],
-                [
-                    InlineKeyboardButton("⚡ Buy Mode", callback_data=f"br_adm:toggle_mode:{tid}:buy"),
-                    InlineKeyboardButton("⚡ Rent Mode", callback_data=f"br_adm:toggle_mode:{tid}:rent"),
-                ],
-                [
-                    InlineKeyboardButton("📅 Daily Price", callback_data=f"br_adm:ef:{tid}:rent_daily_price"),
-                    InlineKeyboardButton("🗓️ Monthly Price", callback_data=f"br_adm:ef:{tid}:rent_monthly_price"),
-                ],
-                [
-                    InlineKeyboardButton("📆 Yearly Price", callback_data=f"br_adm:ef:{tid}:rent_yearly_price"),
-                    InlineKeyboardButton("🔄 Toggle Avail", callback_data=f"br_adm:toggle_avail:{tid}"),
-                ],
-                [
-                    InlineKeyboardButton("🛒 Toggle Buy", callback_data=f"br_adm:toggle_en:{tid}:buy_enabled"),
-                    InlineKeyboardButton("⏳ Toggle Rent", callback_data=f"br_adm:toggle_en:{tid}:rent_enabled"),
                 ],
                 [
                     InlineKeyboardButton("🔗 Edit Link", callback_data=f"br_adm:ef:{tid}:access_link"),
