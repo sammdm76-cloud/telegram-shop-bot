@@ -353,6 +353,21 @@ def handle_macrodroid_payment_sync(
     return {"matched": True, "status": "AMBIGUOUS"}
 
 
+def _kw_match(kw: str, *fields: Any) -> bool:
+    """Match search query with or without spaces/punctuation."""
+    q = (kw or "").strip().lower()
+    if not q:
+        return True
+    hay = " ".join(str(f or "") for f in fields).lower()
+    if q in hay:
+        return True
+    nq = re.sub(r"[\s_\-.]+", "", q)
+    if nq and nq in re.sub(r"[\s_\-.]+", "", hay):
+        return True
+    words = [w for w in q.split() if w]
+    return len(words) > 1 and all(w in hay for w in words)
+
+
 def _fmt(amount: float, currency: str = "$") -> str:
     val = round(float(amount or 0), 2)
     return f"{currency}{int(val) if val.is_integer() else f'{val:.2f}'.rstrip('0').rstrip('.')}"
@@ -408,7 +423,7 @@ def register_younlocker_handlers(
         svcs = [
             s
             for s in yldb.list_services(enabled_only=True)
-            if kw in str(s.get("service_name", "")).lower() or kw in str(s.get("group_name", "")).lower()
+            if _kw_match(kw, s.get("service_name", ""), s.get("group_name", ""))
         ]
         rows = [
             [InlineKeyboardButton(_btn_svc_label(s["service_name"], s["selling_price"], currency, "⚡"), callback_data=f"yl:svc:{s['service_id']}", style="primary")]
@@ -1029,7 +1044,7 @@ def register_younlocker_handlers(
         svcs = [
             s
             for s in yldb.list_services(enabled_only=False)
-            if kw in str(s.get("service_name", "")).lower() or kw in str(s.get("group_name", "")).lower()
+            if _kw_match(kw, s.get("service_name", ""), s.get("group_name", ""))
         ]
         rows = []
         for s in svcs[:12]:

@@ -314,9 +314,11 @@ def list_tools(
     if available_only:
         clauses.append("is_available = 1")
     if search.strip():
-        q = f"%{search.strip().lower()}%"
-        clauses.append("(LOWER(name) LIKE ? OR LOWER(category) LIKE ?)")
-        args.extend([q, q])
+        raw_s = search.strip().lower()
+        q = f"%{raw_s}%"
+        nq = f"%{raw_s.replace(' ', '')}%"
+        clauses.append("(LOWER(name) LIKE ? OR LOWER(category) LIKE ? OR REPLACE(LOWER(name), ' ', '') LIKE ? OR REPLACE(LOWER(category), ' ', '') LIKE ?)")
+        args.extend([q, q, nq, nq])
     sql = f"SELECT * FROM tools WHERE {' AND '.join(clauses)} ORDER BY id DESC"
     with db.get_conn() as conn:
         return [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]

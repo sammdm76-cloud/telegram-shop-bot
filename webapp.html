@@ -1486,10 +1486,17 @@
         `<button class="chip ${activeCat === c ? "active" : ""}" onclick="activeCat='${esc(c).replace(/'/g, "\\'")}';renderCats();renderProducts();">${c === "ALL" ? t("ទាំងអស់", "All") : esc(c)}</button>`
       ).join("");
     }
+    function _normSearch(s) {
+      return String(s || "").toLowerCase().replace(/[\s_\-.]+/g, "");
+    }
     function _matchQuery(item, q) {
       if (!q) return true;
       const hay = `${item.name || ""} ${item.category || ""} ${item.description || ""}`.toLowerCase();
-      return hay.includes(q);
+      if (hay.includes(q)) return true;
+      const nq = _normSearch(q);
+      if (nq && _normSearch(hay).includes(nq)) return true;
+      const words = q.split(/\s+/).filter(Boolean);
+      return words.length > 1 && words.every(w => hay.includes(w));
     }
     function renderProducts() {
       const q = (document.getElementById("searchBox").value || "").toLowerCase().trim();
@@ -1606,7 +1613,7 @@
       if (!grid) return;
       const q = ((document.getElementById("ylSearchBox") || {}).value || "").toLowerCase().trim();
       const list = (state.yl_services || []).filter(ys =>
-        !q || `${ys.service_name} ${ys.group_name} ${ys.delivery_time}`.toLowerCase().includes(q)
+        _matchQuery({ name: ys.service_name, category: ys.group_name, description: ys.delivery_time }, q)
       );
       if (!list.length) {
         grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--subtext);padding:32px;">${t("មិនទាន់មានសេវាកម្ម Instant Source ទេ", "No Instant Source services yet")}</div>`;
