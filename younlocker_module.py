@@ -1039,6 +1039,29 @@ def register_younlocker_handlers(
         )
         await _edit_or_send(update, "🌐 <b>YounLocker Management (Admin)</b>\nសូមជ្រើសរើសមុខងារគ្រប់គ្រងខាងក្រោម៖", kb)
 
+    def _append_bulk_controls(rows: list[list[InlineKeyboardButton]], visible_sids: list[str], context: ContextTypes.DEFAULT_TYPE) -> None:
+        context.user_data["yl_adm_vis"] = list(visible_sids)
+        sel_mode = bool(context.user_data.get("yl_adm_sel_mode"))
+        sel_set = set(context.user_data.get("yl_adm_sel") or [])
+        if not sel_mode:
+            rows.append([InlineKeyboardButton("☑️ Multi-Select (ជ្រើសច្រើន)", callback_data="yl_adm:sel_mode", style="primary")])
+            return
+        rows.append([
+            InlineKeyboardButton("☑️ Select All (Page)", callback_data="yl_adm:sel_all"),
+            InlineKeyboardButton("🧹 Clear", callback_data="yl_adm:sel_clr"),
+        ])
+        n = len(sel_set)
+        if n > 0:
+            rows.append([
+                InlineKeyboardButton(f"📥 Import ({n}) BUY", callback_data="yl_adm:bulk_imp:BUY", style="success"),
+                InlineKeyboardButton(f"⏳ Import ({n}) RENT", callback_data="yl_adm:bulk_imp:RENT", style="primary"),
+            ])
+            rows.append([
+                InlineKeyboardButton(f"🔀 Import ({n}) BOTH", callback_data="yl_adm:bulk_imp:BOTH", style="success"),
+                InlineKeyboardButton(f"♻️ Restore ({n})", callback_data="yl_adm:bulk_res", style="danger"),
+            ])
+        rows.append([InlineKeyboardButton("❌ Exit Multi-Select", callback_data="yl_adm:sel_mode", style="danger")])
+
     async def _render_adm_search_results(update: Update, context: ContextTypes.DEFAULT_TYPE, kw: str) -> None:
         context.user_data["yl_adm_last_ctx"] = ("search", kw)
         svcs = [
@@ -1046,18 +1069,28 @@ def register_younlocker_handlers(
             for s in yldb.list_services(enabled_only=False)
             if _kw_match(kw, s.get("service_name", ""), s.get("group_name", ""))
         ]
+        sel_mode = bool(context.user_data.get("yl_adm_sel_mode"))
+        sel_set = set(context.user_data.get("yl_adm_sel") or [])
+        chunk = svcs[:12]
         rows = []
-        for s in svcs[:12]:
+        for s in chunk:
+            sid = str(s["service_id"])
             st = "🟢" if s["is_enabled"] else "🔴"
             imp_mark = "📦" if s.get("imported_dest") else "📥"
-            rows.append([
-                InlineKeyboardButton(_btn_svc_label(s["service_name"], s["selling_price"], currency, st), callback_data=f"yl_adm:stog:{s['service_id']}"),
-                InlineKeyboardButton("💵", callback_data=f"yl_adm:setp:{s['service_id']}"),
-                InlineKeyboardButton(imp_mark, callback_data=f"yl_adm:imp_pick:{s['service_id']}"),
-            ])
+            if sel_mode:
+                chk = "☑️" if sid in sel_set else "⬜"
+                rows.append([InlineKeyboardButton(f"{chk} {imp_mark} {s['service_name'][:28]} • {_fmt(s['selling_price'], currency)}", callback_data=f"yl_adm:sel_tog:{sid}")])
+            else:
+                rows.append([
+                    InlineKeyboardButton(_btn_svc_label(s["service_name"], s["selling_price"], currency, st), callback_data=f"yl_adm:stog:{sid}"),
+                    InlineKeyboardButton("💵", callback_data=f"yl_adm:setp:{sid}"),
+                    InlineKeyboardButton(imp_mark, callback_data=f"yl_adm:imp_pick:{sid}"),
+                ])
+        _append_bulk_controls(rows, [str(s["service_id"]) for s in chunk], context)
         rows.append([InlineKeyboardButton("🔎 ស្វែងរកផ្សេង", callback_data="yl_adm:search", style="success")])
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")])
-        txt = f"🔎 លទ្ធផល Admin «<b>{html.escape(kw)}</b>» ({len(svcs)}) — ចុចឈ្មោះដើម្បី Enable/Disable ឬ 💵 Price៖"
+        sel_note = f"\n☑️ បានជ្រើស <b>{len(sel_set)}</b> (ចុចដើម្បីជ្រើស/ដក)" if sel_mode else ""
+        txt = f"🔎 លទ្ធផល Admin «<b>{html.escape(kw)}</b>» ({len(svcs)}){sel_note}"
         if update.callback_query:
             await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
         else:
@@ -1083,20 +1116,28 @@ def register_younlocker_handlers(
         max_page = max(0, (total - 1) // per_page)
         page = max(0, min(page, max_page))
         chunk = svcs[page * per_page : (page + 1) * per_page]
+        sel_mode = bool(context.user_data.get("yl_adm_sel_mode")) and mode != "prices"
+        sel_set = set(context.user_data.get("yl_adm_sel") or [])
         rows = []
         for s in chunk:
+            sid = str(s["service_id"])
             st = "🟢" if s["is_enabled"] else "🔴"
             imp_tag = f"[{s['imported_dest']}] " if s.get("imported_dest") else ""
             if mode == "prices":
-                cb = f"yl_adm:setp:{s['service_id']}"
+                cb = f"yl_adm:setp:{sid}"
                 lbl = f"{st} {imp_tag}{s['service_name'][:22]} | {_fmt(s['provider_price'], currency)}->{_fmt(s['selling_price'], currency)}"
                 rows.append([InlineKeyboardButton(lbl, callback_data=cb)])
+            elif sel_mode:
+                chk = "☑️" if sid in sel_set else "⬜"
+                imp_mark = "📦" if s.get("imported_dest") else "📥"
+                rows.append([InlineKeyboardButton(f"{chk} {imp_mark} {s['service_name'][:28]} ({_fmt(s['selling_price'], currency)})", callback_data=f"yl_adm:sel_tog:{sid}")])
             else:
-                cb = f"yl_adm:tog:{s['service_id']}:{page}"
+                cb = f"yl_adm:tog:{sid}:{page}"
                 lbl = f"{st} {imp_tag}{s['service_name'][:26]} ({_fmt(s['selling_price'], currency)})"
+                imp_mark = "📦" if s.get("imported_dest") else "📥"
                 rows.append([
                     InlineKeyboardButton(lbl, callback_data=cb),
-                    InlineKeyboardButton("📥 Import", callback_data=f"yl_adm:imp_pick:{s['service_id']}"),
+                    InlineKeyboardButton(imp_mark, callback_data=f"yl_adm:imp_pick:{sid}"),
                 ])
         nav = []
         prefix = "yl_adm:prices" if mode == "prices" else "yl_adm:services"
@@ -1106,6 +1147,8 @@ def register_younlocker_handlers(
             nav.append(InlineKeyboardButton("បន្ទាប់ ➡️", callback_data=f"{prefix}:{page + 1}"))
         if nav:
             rows.append(nav)
+        if mode != "prices":
+            _append_bulk_controls(rows, [str(s["service_id"]) for s in chunk], context)
         rows.append([InlineKeyboardButton("🔎 Search Service (Admin)", callback_data="yl_adm:search", style="success")])
         rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu", style="danger")])
         title = "💵 <b>Set Selling Prices</b> (ចុចលើ Service ដើម្បីកំណត់តម្លៃ ឬ % Profit)" if mode == "prices" else "🛠️ <b>Manage Services</b> (ចុចដើម្បី Enable/Disable)"
@@ -1472,6 +1515,52 @@ def register_younlocker_handlers(
                 "👇 ជ្រើសរើសកន្លែងដែលត្រូវនាំចូល (ឬ Restore ទៅ Source ដើមវិញ)៖",
                 InlineKeyboardMarkup(rows),
             )
+        elif data == "yl_adm:sel_mode":
+            context.user_data["yl_adm_sel_mode"] = not bool(context.user_data.get("yl_adm_sel_mode"))
+            await q.answer("☑️ Multi-Select ON" if context.user_data["yl_adm_sel_mode"] else "❌ Multi-Select OFF")
+            await _return_to_last_adm_list(update, context)
+        elif data.startswith("yl_adm:sel_tog:"):
+            sid = data.split("yl_adm:sel_tog:", 1)[1]
+            sel = set(context.user_data.get("yl_adm_sel") or [])
+            if sid in sel:
+                sel.remove(sid)
+            else:
+                sel.add(sid)
+            context.user_data["yl_adm_sel"] = list(sel)
+            await q.answer(f"☑️ Selected: {len(sel)}")
+            await _return_to_last_adm_list(update, context)
+        elif data == "yl_adm:sel_all":
+            sel = set(context.user_data.get("yl_adm_sel") or [])
+            for vs in (context.user_data.get("yl_adm_vis") or []):
+                sel.add(str(vs))
+            context.user_data["yl_adm_sel"] = list(sel)
+            await q.answer(f"☑️ Selected: {len(sel)}")
+            await _return_to_last_adm_list(update, context)
+        elif data == "yl_adm:sel_clr":
+            context.user_data["yl_adm_sel"] = []
+            await q.answer("🧹 Cleared")
+            await _return_to_last_adm_list(update, context)
+        elif data.startswith("yl_adm:bulk_imp:"):
+            dest = data.rsplit(":", 1)[1]
+            sel = list(context.user_data.get("yl_adm_sel") or [])
+            cnt = 0
+            for sid in sel:
+                if yldb.import_service(str(sid), dest, admin_id=uid):
+                    cnt += 1
+            context.user_data["yl_adm_sel"] = []
+            await q.answer(f"✅ Imported {cnt} services to {dest}!", show_alert=True)
+            await _return_to_last_adm_list(update, context)
+        elif data == "yl_adm:bulk_res":
+            sel = list(context.user_data.get("yl_adm_sel") or [])
+            cnt = 0
+            for sid in sel:
+                imp = yldb.get_imported_by_service_id(str(sid))
+                if imp and int(imp.get("is_active") or 0) == 1:
+                    if yldb.remove_imported_service(int(imp["id"])):
+                        cnt += 1
+            context.user_data["yl_adm_sel"] = []
+            await q.answer(f"♻️ Restored {cnt} services to original Source!", show_alert=True)
+            await _return_to_last_adm_list(update, context)
         elif data.startswith("yl_adm:imp_unimp:"):
             imp_id = int(data.rsplit(":", 1)[1])
             yldb.remove_imported_service(imp_id)
