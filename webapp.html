@@ -834,18 +834,20 @@
             Admin</button>
         </div>
         <div class="promo-banner" id="promoBanner"></div>
-        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-top:10px;">
-          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;">
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;"
             onclick="switchTab('phones')">📱 ទូរស័ព្ទ</button>
           <button class="chip"
-            style="padding:7px 2px;font-size:11px;text-align:center;background:#ecfdf5;border-color:#10b981;color:#065f46;"
-            style="padding:7px 2px;font-size:11px;text-align:center;background:rgba(16,185,129,0.28);border-color:rgba(52,211,153,0.65);color:#ecfdf5;"
+            style="padding:7px 4px;font-size:11.5px;text-align:center;background:rgba(16,185,129,0.28);border-color:rgba(52,211,153,0.65);color:#ecfdf5;"
             onclick="switchTab('instant')">⚡ Instant</button>
-          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
+          <button class="chip"
+            style="padding:7px 4px;font-size:11.5px;text-align:center;background:rgba(59,130,246,0.32);border-color:rgba(147,197,253,0.65);color:#eff6ff;"
+            onclick="switchTab('imei')">🔍 Check IMEI</button>
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;"
             onclick="switchTab('resources')">📚 ឯកសារ</button>
-          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;"
             onclick="switchTab('promos')">🎁 ប្រម៉ូសិន</button>
-          <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
+          <button class="chip" style="padding:7px 4px;font-size:11.5px;text-align:center;"
             onclick="switchTab('account')">👤 គណនី</button>
         </div>
       </div>
@@ -880,6 +882,46 @@
         oninput="renderInstant()" style="margin-top:10px;" />
     </div>
     <div class="grid" id="ylGrid"></div>
+  </div>
+
+  <div id="view-imei" style="display:none;">
+    <div class="list" style="padding-bottom:0;">
+      <div class="sub-head">
+        <button class="back-btn" onclick="switchTab('shop')">← ត្រឡប់ក្រោយ</button>
+        <div class="sub-title">🔍 Check IMEI / Serial</div>
+      </div>
+      <div class="br-hero br-hero-instant" style="background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 100%);">
+        <div>
+          <div class="br-hero-title">🔍 Check IMEI / Serial</div>
+          <div class="br-hero-sub">ឆែក FMI, Carrier, Simlock, Blacklist រហ័ស ២៤/៧</div>
+        </div>
+        <div class="br-hero-badge">⚡ Instant</div>
+      </div>
+
+      <div class="card" style="margin-top:10px;padding:12px;">
+        <div style="font-size:12px;font-weight:800;color:var(--muted-ink);margin-bottom:6px;">1. ជ្រើសរើសសេវាកម្ម (Service)</div>
+        <input class="search-input" id="imeiSvcSearch" placeholder="🔍 ស្វែងរកសេវាកម្ម Check IMEI..." oninput="renderImeiServices()" style="margin-bottom:8px;" />
+        <select id="imeiSvcSelect" class="search-input" onchange="onImeiSvcChange()" style="margin-bottom:10px;font-weight:700;"></select>
+
+        <div style="font-size:12px;font-weight:800;color:var(--muted-ink);margin-bottom:6px;">2. បញ្ចូលលេខ IMEI ឬ Serial Number</div>
+        <input class="search-input" id="imeiInput" placeholder="ឧទាហរណ៍: 356789101234567 ឬ SN..." style="margin-bottom:10px;" />
+
+        <div id="imeiErr" style="display:none;margin-bottom:10px;padding:9px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:12.5px;font-weight:700;"></div>
+
+        <button class="btn" id="imeiSubmitBtn" onclick="runImeiCheck()">🔍 Check Now</button>
+
+        <div id="imeiResultBox" style="display:none;margin-top:12px;padding:11px;border-radius:12px;background:#f8fafc;border:1px solid rgba(37,99,235,0.25);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span style="font-weight:800;font-size:12.5px;color:#1e3a8a;">✅ លទ្ធផល Check IMEI</span>
+            <button class="chip" style="padding:4px 10px;font-size:11px;" onclick="copyImeiResult()">📋 Copy</button>
+          </div>
+          <pre id="imeiResultText" style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12.5px;line-height:1.5;color:#0f172a;"></pre>
+        </div>
+      </div>
+
+      <div style="font-weight:800;font-size:13.5px;margin:14px 2px 6px;">📜 ប្រវត្តិ Check ថ្មីៗ</div>
+    </div>
+    <div class="list" id="imeiHistoryList" style="padding-top:4px;"></div>
   </div>
 
   <div id="view-phones" style="display:none;">
@@ -1299,6 +1341,7 @@
       renderTools();
       renderPhones();
       renderInstant();
+      renderImei();
       renderResources();
       renderPromos();
       renderAccount();
@@ -1436,6 +1479,7 @@
       renderTools();
       renderPhones();
       renderInstant();
+      renderImei();
       renderResources();
       renderPromos();
       renderAccount();
@@ -1444,7 +1488,7 @@
     }
     function switchTab(name) {
       activeTab = name;
-      ["shop", "buytools", "tools", "topup", "orders", "phones", "instant", "resources", "promos", "account"].forEach(t => {
+      ["shop", "buytools", "tools", "topup", "orders", "phones", "instant", "imei", "resources", "promos", "account"].forEach(t => {
         const el = document.getElementById("view-" + t);
         if (el) el.style.display = t === name ? "block" : "none";
         const tab = document.getElementById("tab-" + t);
@@ -1804,6 +1848,117 @@
     </div>
   `).join("");
     }
+
+    function renderImeiServices() {
+      const sel = document.getElementById("imeiSvcSelect");
+      if (!sel) return;
+      const q = ((document.getElementById("imeiSvcSearch") || {}).value || "").toLowerCase().trim();
+      const all = state.sickw_services || [];
+      const list = q ? all.filter(s => (s.service_name || "").toLowerCase().includes(q) || String(s.service_id).includes(q)) : all;
+      const prev = sel.value;
+      if (!list.length) {
+        sel.innerHTML = `<option value="">${t("មិនទាន់មានសេវាកម្ម Check IMEI ទេ (Admin ត្រូវ Sync ជាមុន)", "No IMEI services yet (Admin sync required)")}</option>`;
+      } else {
+        sel.innerHTML = list.map(s =>
+          `<option value="${esc(s.service_id)}" data-price="${Number(s.price || 0)}">${esc(s.service_name)} — ${fmt(s.price)}</option>`
+        ).join("");
+        if (prev && list.some(s => String(s.service_id) === String(prev))) {
+          sel.value = prev;
+        }
+      }
+      onImeiSvcChange();
+    }
+
+    function onImeiSvcChange() {
+      const sel = document.getElementById("imeiSvcSelect");
+      const btn = document.getElementById("imeiSubmitBtn");
+      if (!sel || !btn) return;
+      const opt = sel.options[sel.selectedIndex];
+      const p = opt ? Number(opt.dataset.price || 0) : 0;
+      if (!sel.value) {
+        btn.textContent = t("🔍 Check Now", "🔍 Check Now");
+      } else {
+        btn.textContent = `${t("🔍 Check Now", "🔍 Check Now")} (${fmt(p)})`;
+      }
+    }
+
+    function renderImei() {
+      renderImeiServices();
+      const histEl = document.getElementById("imeiHistoryList");
+      if (!histEl) return;
+      const checks = state.sickw_checks || [];
+      if (!checks.length) {
+        histEl.innerHTML = `<div class="card" style="text-align:center;color:var(--muted-ink);font-size:13px;">${t("មិនទាន់មានប្រវត្តិ Check ទេ", "No check history yet")}</div>`;
+        return;
+      }
+      histEl.innerHTML = checks.map(c => `
+        <div class="card" style="margin-bottom:8px;padding:10px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <div style="font-weight:800;font-size:12.5px;">${esc(c.service_name)}</div>
+            <span class="chip" style="padding:2px 8px;font-size:11px;">${c.status === "SUCCESS" ? "✅ " + fmt(c.selling_price) : "❌ Failed"}</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted-ink);margin:3px 0;">📱 <code>${esc(c.imei)}</code> • ${esc(c.created_at || "")}</div>
+          <pre style="margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12px;background:#f8fafc;padding:7px;border-radius:8px;border:1px solid #e2e8f0;">${esc(c.result_text || "")}</pre>
+        </div>
+      `).join("");
+    }
+
+    async function runImeiCheck() {
+      const sel = document.getElementById("imeiSvcSelect");
+      const inp = document.getElementById("imeiInput");
+      const errEl = document.getElementById("imeiErr");
+      const resBox = document.getElementById("imeiResultBox");
+      const resTxt = document.getElementById("imeiResultText");
+      const btn = document.getElementById("imeiSubmitBtn");
+      if (!sel || !inp || !btn) return;
+      errEl.style.display = "none";
+
+      const sid = (sel.value || "").trim();
+      const imei = (inp.value || "").trim();
+      if (!sid) {
+        errEl.textContent = t("សូមជ្រើសរើសសេវាកម្មជាមុន", "Please select a service first");
+        errEl.style.display = "block";
+        return;
+      }
+      if (!imei || imei.length < 5) {
+        errEl.textContent = t("សូមបញ្ចូលលេខ IMEI ឬ Serial ឲ្យបានត្រឹមត្រូវ", "Please enter a valid IMEI or Serial");
+        errEl.style.display = "block";
+        return;
+      }
+
+      btn.disabled = true;
+      const oldTxt = btn.textContent;
+      btn.textContent = t("⏳ កំពុង Check...", "⏳ Checking...");
+      try {
+        const res = await apiPost("/webapp/api/sickw_check", { service_id: sid, imei: imei });
+        if (!res.ok) {
+          errEl.textContent = res.error || t("Check មិនជោគជ័យ", "Check failed");
+          errEl.style.display = "block";
+          return;
+        }
+        resTxt.textContent = res.result_text || "";
+        resBox.style.display = "block";
+        if (typeof res.balance_left === "number") {
+          state.balance = res.balance_left;
+          document.getElementById("creditVal").textContent = fmt(state.balance);
+        }
+        toast(t("✅ Check ជោគជ័យ!", "✅ Check complete!"));
+        loadData(false);
+      } catch (e) {
+        errEl.textContent = String(e.message || e);
+        errEl.style.display = "block";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldTxt;
+      }
+    }
+
+    function copyImeiResult() {
+      const txt = (document.getElementById("imeiResultText") || {}).textContent || "";
+      if (!txt) return;
+      navigator.clipboard.writeText(txt).then(() => toast(t("📋 បានចម្លងលទ្ធផល", "📋 Result copied")));
+    }
+    }
     function openYlModal(sid) {
       selectedYl = (state.yl_services || []).find(x => String(x.service_id) === String(sid));
       if (!selectedYl) return;
@@ -1904,6 +2059,117 @@
       </div>
     </div>
   `).join("");
+    }
+
+    function renderImeiServices() {
+      const sel = document.getElementById("imeiSvcSelect");
+      if (!sel) return;
+      const q = ((document.getElementById("imeiSvcSearch") || {}).value || "").toLowerCase().trim();
+      const all = state.sickw_services || [];
+      const list = q ? all.filter(s => (s.service_name || "").toLowerCase().includes(q) || String(s.service_id).includes(q)) : all;
+      const prev = sel.value;
+      if (!list.length) {
+        sel.innerHTML = `<option value="">${t("មិនទាន់មានសេវាកម្ម Check IMEI ទេ (Admin ត្រូវ Sync ជាមុន)", "No IMEI services yet (Admin sync required)")}</option>`;
+      } else {
+        sel.innerHTML = list.map(s =>
+          `<option value="${esc(s.service_id)}" data-price="${Number(s.price || 0)}">${esc(s.service_name)} — ${fmt(s.price)}</option>`
+        ).join("");
+        if (prev && list.some(s => String(s.service_id) === String(prev))) {
+          sel.value = prev;
+        }
+      }
+      onImeiSvcChange();
+    }
+
+    function onImeiSvcChange() {
+      const sel = document.getElementById("imeiSvcSelect");
+      const btn = document.getElementById("imeiSubmitBtn");
+      if (!sel || !btn) return;
+      const opt = sel.options[sel.selectedIndex];
+      const p = opt ? Number(opt.dataset.price || 0) : 0;
+      if (!sel.value) {
+        btn.textContent = t("🔍 Check Now", "🔍 Check Now");
+      } else {
+        btn.textContent = `${t("🔍 Check Now", "🔍 Check Now")} (${fmt(p)})`;
+      }
+    }
+
+    function renderImei() {
+      renderImeiServices();
+      const histEl = document.getElementById("imeiHistoryList");
+      if (!histEl) return;
+      const checks = state.sickw_checks || [];
+      if (!checks.length) {
+        histEl.innerHTML = `<div class="card" style="text-align:center;color:var(--muted-ink);font-size:13px;">${t("មិនទាន់មានប្រវត្តិ Check ទេ", "No check history yet")}</div>`;
+        return;
+      }
+      histEl.innerHTML = checks.map(c => `
+        <div class="card" style="margin-bottom:8px;padding:10px 12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <div style="font-weight:800;font-size:12.5px;">${esc(c.service_name)}</div>
+            <span class="chip" style="padding:2px 8px;font-size:11px;">${c.status === "SUCCESS" ? "✅ " + fmt(c.selling_price) : "❌ Failed"}</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted-ink);margin:3px 0;">📱 <code>${esc(c.imei)}</code> • ${esc(c.created_at || "")}</div>
+          <pre style="margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12px;background:#f8fafc;padding:7px;border-radius:8px;border:1px solid #e2e8f0;">${esc(c.result_text || "")}</pre>
+        </div>
+      `).join("");
+    }
+
+    async function runImeiCheck() {
+      const sel = document.getElementById("imeiSvcSelect");
+      const inp = document.getElementById("imeiInput");
+      const errEl = document.getElementById("imeiErr");
+      const resBox = document.getElementById("imeiResultBox");
+      const resTxt = document.getElementById("imeiResultText");
+      const btn = document.getElementById("imeiSubmitBtn");
+      if (!sel || !inp || !btn) return;
+      errEl.style.display = "none";
+
+      const sid = (sel.value || "").trim();
+      const imei = (inp.value || "").trim();
+      if (!sid) {
+        errEl.textContent = t("សូមជ្រើសរើសសេវាកម្មជាមុន", "Please select a service first");
+        errEl.style.display = "block";
+        return;
+      }
+      if (!imei || imei.length < 5) {
+        errEl.textContent = t("សូមបញ្ចូលលេខ IMEI ឬ Serial ឲ្យបានត្រឹមត្រូវ", "Please enter a valid IMEI or Serial");
+        errEl.style.display = "block";
+        return;
+      }
+
+      btn.disabled = true;
+      const oldTxt = btn.textContent;
+      btn.textContent = t("⏳ កំពុង Check...", "⏳ Checking...");
+      try {
+        const res = await apiPost("/webapp/api/sickw_check", { service_id: sid, imei: imei });
+        if (!res.ok) {
+          errEl.textContent = res.error || t("Check មិនជោគជ័យ", "Check failed");
+          errEl.style.display = "block";
+          return;
+        }
+        resTxt.textContent = res.result_text || "";
+        resBox.style.display = "block";
+        if (typeof res.balance_left === "number") {
+          state.balance = res.balance_left;
+          document.getElementById("creditVal").textContent = fmt(state.balance);
+        }
+        toast(t("✅ Check ជោគជ័យ!", "✅ Check complete!"));
+        loadData(false);
+      } catch (e) {
+        errEl.textContent = String(e.message || e);
+        errEl.style.display = "block";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldTxt;
+      }
+    }
+
+    function copyImeiResult() {
+      const txt = (document.getElementById("imeiResultText") || {}).textContent || "";
+      if (!txt) return;
+      navigator.clipboard.writeText(txt).then(() => toast(t("📋 បានចម្លងលទ្ធផល", "📋 Result copied")));
+    }
     }
     function _renderDynInputs(containerId, fields) {
       const box = document.getElementById(containerId);

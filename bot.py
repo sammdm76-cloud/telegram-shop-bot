@@ -3862,6 +3862,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             ],
             [InlineKeyboardButton("🌐 នាំចូលទំនិញ CamStore KH", callback_data="admin:camstore_menu", style="success")],
             [InlineKeyboardButton("🌐 YounLocker Management", callback_data="yl_adm:menu", style="success")],
+            [InlineKeyboardButton("🔍 SICKW Check IMEI", callback_data="sickw_adm:menu", style="success")],
             [InlineKeyboardButton("💰 គ្រប់គ្រង Credit / បង្កកគណនី", callback_data="admin:add_credit", style="success")],
             [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
             [InlineKeyboardButton("🛡️ សុវត្ថិភាព & ចាក់សោ Bot (Security)", callback_data="admin:security", style="danger")],
@@ -8265,6 +8266,15 @@ def start_health_server() -> None:
                                 for r in (db.get_free_resources() if hasattr(db, "get_free_resources") else [])
                             ],
                             "loyalty": aiodb.get_loyalty(uid),
+                            "sickw_services": [
+                                {
+                                    "service_id": ss["service_id"],
+                                    "service_name": ss["service_name"],
+                                    "price": float(ss.get("selling_price") or 0),
+                                }
+                                for ss in (__import__("sickw_db").list_services(enabled_only=True))
+                            ],
+                            "sickw_checks": __import__("sickw_db").list_user_checks(uid, limit=15),
                         },
                     )
                 except Exception as exc:
@@ -8897,6 +8907,22 @@ def start_health_server() -> None:
                     _send_json(self, 200, {"ok": True, "paid": True, "order_id": ord_row["order_code"]})
                     return
 
+                if parsed.path == "/webapp/api/sickw_check":
+                    import sickw_module
+                    sid = str(data.get("service_id") or "").strip()
+                    imei_val = str(data.get("imei") or "").strip()
+                    uname = str(tg_user.get("username") or tg_user.get("first_name") or "").strip()
+                    res = sickw_module.perform_imei_check_sync(
+                        user_id=uid,
+                        username=uname,
+                        service_id=sid,
+                        imei=imei_val,
+                        bot_token=BOT_TOKEN,
+                        currency=CURRENCY,
+                    )
+                    _send_json(self, 200 if res.get("ok") else 400, res)
+                    return
+
                 if parsed.path == "/webapp/api/send_resource":
                     res_id = int(data.get("res_id", 0) or 0)
                     r = db.get_free_resource(res_id) if hasattr(db, "get_free_resource") else None
@@ -9508,6 +9534,8 @@ def main() -> None:
         _get_bakong_account,
         CURRENCY,
     )
+    import sickw_module
+    sickw_module.register_sickw_handlers(app, is_admin, CURRENCY)
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
     app.add_handler(CallbackQueryHandler(credit_check_khqr_cb, pattern="^credit:check_khqr:"))
