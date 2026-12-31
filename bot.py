@@ -4035,7 +4035,7 @@ def _build_stock_bc_payload(kind: str, item_id: str | int) -> tuple[str, InlineK
         price = float(ys.get("selling_price") or 0)
         dt = str(ys.get("delivery_time") or "").strip()
         stock_line = f"⏱️ រយៈពេល៖ <b>{html.escape(dt)}</b>\n" if dt else ""
-        param = f"ylid={urllib.parse.quote(sid)}"
+        param = f"ylid={quote(sid)}"
     elif kind == "imei":
         ss = sickw_db.get_service(sid)
         if not ss:
@@ -4044,7 +4044,7 @@ def _build_stock_bc_payload(kind: str, item_id: str | int) -> tuple[str, InlineK
         cat = "🔍 Check IMEI / Serial"
         price = float(ss.get("selling_price") or 0)
         stock_line = "⚡ លទ្ធផលរហ័ស ២៤/៧\n"
-        param = f"imeiid={urllib.parse.quote(sid)}"
+        param = f"imeiid={quote(sid)}"
     else:
         p = db.get_product(int(sid))
         if not p:
