@@ -58,25 +58,26 @@
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
       border-bottom: 1px solid rgba(148, 163, 184, 0.22);
-      padding: 12px 14px;
+      padding: 9px 12px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
     }
 
     .brand-wrap {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      flex: 1;
       min-width: 0;
     }
 
     .brand-logo {
-      width: 38px;
-      height: 38px;
-      border-radius: 12px;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
       flex-shrink: 0;
       background: linear-gradient(145deg, #ffffff 0%, #e0f2fe 45%, #ede9fe 100%);
       border: 1px solid rgba(255, 255, 255, 0.95);
@@ -88,39 +89,41 @@
 
     .chrome-title {
       font-weight: 800;
-      font-size: 17px;
+      font-size: 14.5px;
       letter-spacing: -0.1px;
-      line-height: 1.65;
+      line-height: 1.35;
       color: #0f172a;
       text-shadow: 0 1px 0 rgba(255, 255, 255, 0.95);
       white-space: nowrap;
-      overflow-x: hidden;
+      overflow: hidden;
       text-overflow: ellipsis;
-      padding: 2px 0;
     }
 
     .user-sub {
-      font-size: 13px;
+      font-size: 11.5px;
       color: var(--muted-ink);
       font-weight: 600;
-      line-height: 1.45;
+      line-height: 1.35;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       flex-shrink: 0;
     }
 
     .icon-btn {
-      width: 36px;
-      height: 36px;
-      border-radius: 11px;
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
       border: 1px solid rgba(148, 163, 184, 0.25);
       background: var(--glass-strong);
       color: var(--text);
-      font-size: 15px;
+      font-size: 14px;
       cursor: pointer;
       display: flex;
       align-items: center;
@@ -137,13 +140,13 @@
       background: linear-gradient(145deg, #fef3c7 0%, #fde68a 100%);
       color: var(--gold-text);
       border: 1px solid var(--gold-border);
-      padding: 7px 12px;
+      padding: 6px 10px;
       border-radius: 999px;
       font-weight: 800;
-      font-size: 13px;
+      font-size: 12px;
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 4px;
       cursor: pointer;
       box-shadow: 0 4px 12px rgba(217, 119, 6, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
       transition: transform .15s ease;
@@ -159,9 +162,15 @@
     }
 
     .hero-card {
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.88) 0%, rgba(224, 242, 254, 0.78) 55%, rgba(237, 233, 254, 0.82) 100%);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border);
       background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 58%, #2563eb 100%);
       border: 1px solid rgba(255, 255, 255, 0.16);
       border-radius: 20px;
+      padding: 14px;
+      box-shadow: var(--shadow-soft);
       padding: 15px;
       color: #ffffff;
       box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
@@ -179,20 +188,26 @@
       align-items: center;
       gap: 5px;
       white-space: nowrap;
+      padding: 4px 10px;
       padding: 4px 11px;
       border-radius: 999px;
       font-size: 11.5px;
       font-weight: 800;
       background: linear-gradient(135deg, #fef3c7, #fde68a);
       color: #78350f;
+      border: 1px solid var(--gold-border);
       border: 1px solid rgba(251, 191, 36, 0.6);
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
     }
 
     .hero-sub {
+      font-size: 13.5px;
+      color: var(--subtext);
       font-size: 13px;
       color: rgba(255, 255, 255, 0.9);
       font-weight: 600;
+      margin-top: 8px;
+      line-height: 1.65;
       margin-top: 7px;
       line-height: 1.55;
     }
@@ -462,14 +477,43 @@
       gap: 10px;
       box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
     }
-    .br-hero-buy { background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 65%, #2563eb 100%); }
-    .br-hero-rent { background: linear-gradient(135deg, #1e1b4b 0%, #4338ca 60%, #6366f1 100%); }
-    .br-hero-instant { background: linear-gradient(135deg, #064e3b 0%, #059669 60%, #10b981 100%); }
-    .br-hero-phones { background: linear-gradient(135deg, #0f172a 0%, #0369a1 60%, #0284c7 100%); }
-    .br-hero-res { background: linear-gradient(135deg, #78350f 0%, #d97706 60%, #f59e0b 100%); }
-    .br-hero-promo { background: linear-gradient(135deg, #881337 0%, #e11d48 60%, #f43f5e 100%); }
-    .br-hero-title { font-size: 15px; font-weight: 800; letter-spacing: 0.2px; }
-    .br-hero-sub { font-size: 11.5px; opacity: 0.88; margin-top: 2px; }
+
+    .br-hero-buy {
+      background: linear-gradient(135deg, #0f172a 0%, #1d4ed8 65%, #2563eb 100%);
+    }
+
+    .br-hero-rent {
+      background: linear-gradient(135deg, #1e1b4b 0%, #4338ca 60%, #6366f1 100%);
+    }
+
+    .br-hero-instant {
+      background: linear-gradient(135deg, #064e3b 0%, #059669 60%, #10b981 100%);
+    }
+
+    .br-hero-phones {
+      background: linear-gradient(135deg, #0f172a 0%, #0369a1 60%, #0284c7 100%);
+    }
+
+    .br-hero-res {
+      background: linear-gradient(135deg, #78350f 0%, #d97706 60%, #f59e0b 100%);
+    }
+
+    .br-hero-promo {
+      background: linear-gradient(135deg, #881337 0%, #e11d48 60%, #f43f5e 100%);
+    }
+
+    .br-hero-title {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+    }
+
+    .br-hero-sub {
+      font-size: 11.5px;
+      opacity: 0.88;
+      margin-top: 2px;
+    }
+
     .br-hero-badge {
       padding: 5px 10px;
       border-radius: 999px;
@@ -479,26 +523,43 @@
       border: 1px solid rgba(255, 255, 255, 0.28);
       white-space: nowrap;
     }
-    .br-card-buy, .br-card-prod {
+
+    .br-card-buy,
+    .br-card-prod {
       border-top: 3px solid #2563eb;
-      background: linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(239,246,255,0.9) 100%);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(239, 246, 255, 0.9) 100%);
     }
+
     .br-card-rent {
       border-top: 3px solid #6366f1;
-      background: linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(238,242,255,0.9) 100%);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(238, 242, 255, 0.9) 100%);
     }
+
     .br-card-instant {
       border-top: 3px solid #10b981;
-      background: linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(236,253,245,0.92) 100%);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(236, 253, 245, 0.92) 100%);
     }
+
     .br-card-phone {
       border-top: 3px solid #0284c7;
-      background: linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(240,249,255,0.92) 100%);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(240, 249, 255, 0.92) 100%);
     }
-    .br-btn-buy { background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%) !important; }
-    .br-btn-rent { background: linear-gradient(135deg, #4338ca 0%, #6366f1 100%) !important; }
-    .br-btn-instant { background: linear-gradient(135deg, #059669 0%, #10b981 100%) !important; }
-    .br-btn-phone { background: linear-gradient(135deg, #0369a1 0%, #0284c7 100%) !important; }
+
+    .br-btn-buy {
+      background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%) !important;
+    }
+
+    .br-btn-rent {
+      background: linear-gradient(135deg, #4338ca 0%, #6366f1 100%) !important;
+    }
+
+    .br-btn-instant {
+      background: linear-gradient(135deg, #059669 0%, #10b981 100%) !important;
+    }
+
+    .br-btn-phone {
+      background: linear-gradient(135deg, #0369a1 0%, #0284c7 100%) !important;
+    }
 
     .price {
       font-weight: 800;
@@ -736,7 +797,7 @@
   <div class="header">
     <div class="brand-wrap">
       <div class="brand-logo" aria-hidden="true">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
           <path d="M7 10V7a5 5 0 0 1 9.8-1.5" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" />
           <rect x="4" y="10" width="16" height="11" rx="3.5" fill="url(#g1)" stroke="#1e293b" stroke-width="1.4" />
           <circle cx="12" cy="15.5" r="1.6" fill="#fff" />
@@ -755,7 +816,7 @@
     </div>
     <div class="header-actions">
       <button class="icon-btn" id="langBtn" onclick="toggleLang()" title="Language"
-        style="width:auto;padding:0 9px;font-size:12px;font-weight:800;">EN</button>
+        style="width:auto;padding:0 8px;font-size:11.5px;font-weight:800;">EN</button>
       <button class="icon-btn" onclick="loadData(true)" title="Refresh">🔄</button>
       <div class="credit-pill" onclick="switchTab('topup')">💰 <span id="creditVal">$0</span></div>
     </div>
@@ -777,6 +838,7 @@
           <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
             onclick="switchTab('phones')">📱 ទូរស័ព្ទ</button>
           <button class="chip"
+            style="padding:7px 2px;font-size:11px;text-align:center;background:#ecfdf5;border-color:#10b981;color:#065f46;"
             style="padding:7px 2px;font-size:11px;text-align:center;background:rgba(16,185,129,0.28);border-color:rgba(52,211,153,0.65);color:#ecfdf5;"
             onclick="switchTab('instant')">⚡ Instant</button>
           <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
