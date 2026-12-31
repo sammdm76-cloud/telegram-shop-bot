@@ -159,13 +159,12 @@
     }
 
     .hero-card {
-      background: linear-gradient(135deg, rgba(255, 255, 255, 0.88) 0%, rgba(224, 242, 254, 0.78) 55%, rgba(237, 233, 254, 0.82) 100%);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid var(--glass-border);
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 58%, #2563eb 100%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
       border-radius: 20px;
-      padding: 14px;
-      box-shadow: var(--shadow-soft);
+      padding: 15px;
+      color: #ffffff;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
     }
 
     .hero-top {
@@ -180,21 +179,37 @@
       align-items: center;
       gap: 5px;
       white-space: nowrap;
-      padding: 4px 10px;
+      padding: 4px 11px;
       border-radius: 999px;
       font-size: 11.5px;
       font-weight: 800;
       background: linear-gradient(135deg, #fef3c7, #fde68a);
       color: #78350f;
-      border: 1px solid var(--gold-border);
+      border: 1px solid rgba(251, 191, 36, 0.6);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
     }
 
     .hero-sub {
-      font-size: 13.5px;
-      color: var(--subtext);
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.9);
       font-weight: 600;
-      margin-top: 8px;
-      line-height: 1.65;
+      margin-top: 7px;
+      line-height: 1.55;
+    }
+
+    #view-shop .hero-card .chip {
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      color: #ffffff;
+      font-weight: 700;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+
+    #view-shop .hero-card .chip:active {
+      transform: scale(0.96);
+      background: rgba(255, 255, 255, 0.24);
     }
 
     .promo-banner {
@@ -762,7 +777,7 @@
           <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
             onclick="switchTab('phones')">📱 ទូរស័ព្ទ</button>
           <button class="chip"
-            style="padding:7px 2px;font-size:11px;text-align:center;background:#ecfdf5;border-color:#10b981;color:#065f46;"
+            style="padding:7px 2px;font-size:11px;text-align:center;background:rgba(16,185,129,0.28);border-color:rgba(52,211,153,0.65);color:#ecfdf5;"
             onclick="switchTab('instant')">⚡ Instant</button>
           <button class="chip" style="padding:7px 2px;font-size:11px;text-align:center;"
             onclick="switchTab('resources')">📚 ឯកសារ</button>
