@@ -1392,17 +1392,46 @@
         searchBox: t("🔍 ស្វែងរក Tool ឬសេវាកម្ម...", "🔍 Search phones, tools, services..."),
         phoneSearchBox: t("🔍 ស្វែងរកតាម Brand ឬ Model...", "🔍 Search by Brand or Model..."),
         ylSearchBox: t("🔍 ស្វែងរកសេវាកម្ម Instant Source...", "🔍 Search Instant Source services..."),
+        imeiSvcSearch: t("🔍 ស្វែងរកសេវាកម្ម Check IMEI...", "🔍 Search Check IMEI services..."),
+        imeiInput: t("ឧទាហរណ៍: 356789101234567 ឬ SN...", "Example: 356789101234567 or SN..."),
         buyToolSearchBox: t("🔍 ស្វែងរក Buy Tool...", "🔍 Search Buy Tool..."),
         toolSearchBox: t("🔍 ស្វែងរក Tool / Box...", "🔍 Search Rent Tool..."),
         customAmt: t("ចំនួនផ្សេងទៀត ($)", "Custom amount ($)"),
         pNote: t("📍 លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន...", "📍 Phone number & delivery address..."),
         mPhone: t("📞 លេខទូរស័ព្ទទំនាក់ទំនង...", "📞 Contact phone number..."),
         mAddress: t("📍 ទីតាំង / អាសយដ្ឋានដឹកជញ្ជូន...", "📍 Delivery address..."),
+        tNote: t("📝 ព័ត៌មានភ្ញៀវ (Email / ID / លេខទូរស័ព្ទ...)", "📝 Customer info (Email / ID / Phone...)"),
       };
       Object.entries(phMap).forEach(([id, txt]) => {
         const el = document.getElementById(id);
         if (el) el.placeholder = txt;
       });
+      const brHeroSubMap = {
+        "view-instant": t("សេវាកម្មស្វ័យប្រវត្តិ រហ័សទាន់ចិត្ត 24/7", "Fast automated services 24/7"),
+        "view-imei": t("ឆែក FMI, Carrier, Simlock, Blacklist រហ័ស ២៤/៧", "Fast FMI, Carrier, Simlock, Blacklist check 24/7"),
+        "view-phones": t("ទូរស័ព្ទថ្មី និងមួយទឹក គុណភាពខ្ពស់", "Quality new & used smartphones"),
+        "view-resources": t("ឯកសារ PDF, វីដេអូ និងមេរៀនឥតគិតថ្លៃ", "Free PDFs, videos & guides"),
+        "view-promos": t("ការបញ្ចុះតម្លៃពិសេស និងកូដប្រម៉ូសិន", "Special discounts & promo codes"),
+        "view-buytools": t("ទិញ Activations, Credits & Digital Licenses", "Buy Activations, Credits & Digital Licenses"),
+        "view-tools": t("ជួល Tool ប្រើប្រាស់រហ័ស តម្លៃសមរម្យ", "Fast & affordable tool rentals"),
+      };
+      Object.entries(brHeroSubMap).forEach(([vid, txt]) => {
+        const el = document.querySelector(`#${vid} .br-hero-sub`);
+        if (el) el.textContent = txt;
+      });
+      const imeiCard = document.querySelector("#view-imei .card");
+      if (imeiCard) {
+        const lbls = imeiCard.querySelectorAll(":scope > div[style*='font-weight:800']");
+        if (lbls[0]) lbls[0].textContent = t("1. ជ្រើសរើសសេវាកម្ម (Service)", "1. Select Service");
+        if (lbls[1]) lbls[1].textContent = t("2. បញ្ចូលលេខ IMEI ឬ Serial Number", "2. Enter IMEI or Serial Number");
+      }
+      const imeiResTitle = document.querySelector("#imeiResultBox span");
+      if (imeiResTitle) imeiResTitle.textContent = t("✅ លទ្ធផល Check IMEI", "✅ Check IMEI Result");
+      const imeiHistHdr = document.querySelector("#view-imei .list > div[style*='font-weight:800']");
+      if (imeiHistHdr) imeiHistHdr.textContent = t("📜 ប្រវត្តិ Check ថ្មីៗ", "📜 Recent Check History");
+      const ylBtns = document.querySelectorAll("#ylModal > .modal > div:last-child button");
+      if (ylBtns[0]) ylBtns[0].textContent = t("← ត្រឡប់", "← Back");
+      if (ylBtns[1] && !ylBtns[1].disabled) ylBtns[1].textContent = t("⚡ បញ្ជាក់ & បង់ប្រាក់", "⚡ Confirm & Pay");
       const tabs = {
         "tab-shop": `<span class="tab-icon">⚡</span>${t("ទាំងអស់", "All")}`,
         "tab-buytools": `<span class="tab-icon">🛒</span>${t("ទិញ Tool", "Buy Tool")}`,
