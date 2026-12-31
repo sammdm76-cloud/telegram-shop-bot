@@ -2417,6 +2417,9 @@
         const params = new URLSearchParams(window.location.search || "");
         const pid = parseInt(params.get("pid") || "0", 10);
         const tid = parseInt(params.get("tid") || "0", 10);
+        const phid = parseInt(params.get("phid") || "0", 10);
+        const ylid = (params.get("ylid") || "").trim();
+        const imeiid = (params.get("imeiid") || "").trim();
         if (pid > 0) {
           const p = (state.products || []).find(x => x.id === pid);
           if (p) {
@@ -2431,6 +2434,31 @@
           if (t) {
             switchTab("tools");
             openToolModal(tid);
+          } else {
+            const bt = (state.buy_tools || []).find(x => x.id === tid);
+            if (bt) {
+              switchTab("buytools");
+              openBrBuy(tid);
+            }
+          }
+        } else if (phid > 0) {
+          const ph = (state.phones || []).find(x => x.id === phid);
+          if (ph) {
+            switchTab("phones");
+            openPhoneModal(phid);
+          }
+        } else if (ylid) {
+          const ys = (state.yl_services || []).find(x => String(x.service_id) === ylid);
+          if (ys) {
+            switchTab("instant");
+            openYlModal(ylid);
+          }
+        } else if (imeiid) {
+          switchTab("imei");
+          const sel = document.getElementById("imeiSvcSelect");
+          if (sel) {
+            sel.value = imeiid;
+            onImeiSvcChange();
           }
         }
       } catch (e) { }

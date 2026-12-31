@@ -3998,11 +3998,16 @@ async def admin_broadcast_send(update: Update, context: ContextTypes.DEFAULT_TYP
     )
 
 
-def _build_stock_bc_payload(kind: str, item_id: int) -> tuple[str, InlineKeyboardMarkup | None, str | None]:
+def _build_stock_bc_payload(kind: str, item_id: str | int) -> tuple[str, InlineKeyboardMarkup | None, str | None]:
     """Build auto-generated restock broadcast message and single Mini App deep-link button."""
+    import all_in_one_db as aiodb
     import buy_rent_db as brdb
+    import sickw_db
+    import younlocker_db as yldb
+
+    sid = str(item_id).strip()
     if kind == "tool":
-        it = brdb.get_tool(item_id)
+        it = brdb.get_tool(int(sid))
         if not it or not it.get("is_available", 1):
             return "", None, "រកមិនឃើញ Tool នេះទេ។"
         name = str(it["name"])
@@ -4010,9 +4015,38 @@ def _build_stock_bc_payload(kind: str, item_id: int) -> tuple[str, InlineKeyboar
         prices = [float(p) for p in (it.get("buy_price"), it.get("rent_hourly_price"), it.get("rent_daily_price"), it.get("rent_monthly_price"), it.get("rent_yearly_price")) if float(p or 0) > 0]
         price = min(prices) if prices else 0.0
         stock_line = ""
-        param = f"tid={item_id}"
+        param = f"tid={sid}"
+    elif kind == "phone":
+        ph = aiodb.get_mobile_phone(int(sid))
+        if not ph:
+            return "", None, "រកមិនឃើញទូរស័ព្ទនេះទេ។"
+        name = f"{ph.get('brand', '')} {ph.get('model_name', '')}".strip()
+        cat = f"📱 ទូរស័ព្ទ ({ph.get('condition', 'NEW')})"
+        price = float(ph.get("price") or 0)
+        stock = int(ph.get("stock") or 0)
+        stock_line = f"✅ ស្តុកនៅសល់៖ <b>{stock}</b>\n"
+        param = f"phid={sid}"
+    elif kind == "yl":
+        ys = yldb.get_service(sid)
+        if not ys:
+            return "", None, "រកមិនឃើញសេវាកម្ម Instant នេះទេ។"
+        name = str(ys.get("service_name") or sid)
+        cat = f"⚡ Instant Source ({ys.get('group_name') or 'General'})"
+        price = float(ys.get("selling_price") or 0)
+        dt = str(ys.get("delivery_time") or "").strip()
+        stock_line = f"⏱️ រយៈពេល៖ <b>{html.escape(dt)}</b>\n" if dt else ""
+        param = f"ylid={urllib.parse.quote(sid)}"
+    elif kind == "imei":
+        ss = sickw_db.get_service(sid)
+        if not ss:
+            return "", None, "រកមិនឃើញសេវាកម្ម Check IMEI នេះទេ។"
+        name = str(ss.get("service_name") or sid)
+        cat = "🔍 Check IMEI / Serial"
+        price = float(ss.get("selling_price") or 0)
+        stock_line = "⚡ លទ្ធផលរហ័ស ២៤/៧\n"
+        param = f"imeiid={urllib.parse.quote(sid)}"
     else:
-        p = db.get_product(item_id)
+        p = db.get_product(int(sid))
         if not p:
             return "", None, "រកមិនឃើញផលិតផលនេះទេ។"
         name = str(p["name"])
@@ -4020,7 +4054,7 @@ def _build_stock_bc_payload(kind: str, item_id: int) -> tuple[str, InlineKeyboar
         price = float(p["price"])
         stock = int(p.get("stock", 0))
         stock_line = f"✅ ស្តុកនៅសល់៖ <b>{stock}</b>\n"
-        param = f"pid={item_id}"
+        param = f"pid={sid}"
 
     webapp_url = _get_webapp_url()
     if not webapp_url.startswith("https://"):
@@ -4046,7 +4080,7 @@ async def _render_stock_bc_preview(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
     kind: str,
-    item_id: int,
+    item_id: str | int,
 ) -> None:
     preview_text, _, err = _build_stock_bc_payload(kind, item_id)
     if err:
@@ -4056,7 +4090,7 @@ async def _render_stock_bc_preview(
             await update.message.reply_text("⚠️ " + err)
         return
     custom = context.user_data.get("stock_bc_custom_text")
-    is_custom = isinstance(custom, dict) and custom.get("kind") == kind and int(custom.get("item_id", 0)) == int(item_id) and custom.get("text")
+    is_custom = isinstance(custom, dict) and custom.get("kind") == kind and str(custom.get("item_id", "")) == str(item_id) and custom.get("text")
     shown_text = html.escape(str(custom["text"])) if is_custom else preview_text
     user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
     edit_row = [
@@ -4103,7 +4137,7 @@ async def admin_stock_bc_edit_start(update: Update, context: ContextTypes.DEFAUL
     if len(parts) < 5:
         await q.answer("⚠️ Invalid request", show_alert=True)
         return ConversationHandler.END
-    kind, item_id = parts[3], int(parts[4])
+    kind, item_id = parts[3], parts[4]
     context.user_data["stock_bc_editing"] = {"kind": kind, "item_id": item_id}
     await q.answer()
     await send_or_edit(
@@ -4130,7 +4164,7 @@ async def admin_stock_bc_edit_save(update: Update, context: ContextTypes.DEFAULT
         return ConversationHandler.END
     meta = context.user_data.pop("stock_bc_editing", None) or {}
     kind = str(meta.get("kind") or "")
-    item_id = int(meta.get("item_id") or 0)
+    item_id = str(meta.get("item_id") or "")
     txt = (update.message.text or "").strip()
     if not txt:
         await update.message.reply_text("⚠️ សូមវាយបញ្ចូលសារដែលមិនទទេ៖")
@@ -4148,15 +4182,29 @@ async def _handle_stock_broadcast_cb(
     action = parts[2] if len(parts) > 2 else "menu"
     per_page = 8
 
-    if action in ("menu", "tools"):
+    if action in ("menu", "tools", "phones", "yl", "imei"):
+        import all_in_one_db as aiodb
         import buy_rent_db as brdb
+        import sickw_db
+        import younlocker_db as yldb
+
         page = max(0, int(parts[3])) if len(parts) > 3 and parts[3].isdigit() else 0
-        is_tools = action == "tools"
-        items = (
-            brdb.list_tools(available_only=True)
-            if is_tools
-            else db.get_all_products(active_only=True)
-        )
+        if action == "tools":
+            items = brdb.list_tools(available_only=True)
+            kind = "tool"
+        elif action == "phones":
+            items = aiodb.list_mobile_phones(available_only=True)
+            kind = "phone"
+        elif action == "yl":
+            items = yldb.list_services(enabled_only=True)
+            kind = "yl"
+        elif action == "imei":
+            items = sickw_db.list_services(enabled_only=True)
+            kind = "imei"
+        else:
+            items = db.get_all_products(active_only=True)
+            kind = "prod"
+
         total = len(items)
         max_page = max(0, (total - 1) // per_page)
         page = min(page, max_page)
@@ -4165,33 +4213,68 @@ async def _handle_stock_broadcast_cb(
         rows = [
             [
                 InlineKeyboardButton(
-                    ("• " if not is_tools else "") + "📦 ទំនិញហាង (Buy Tool)",
+                    ("• " if action == "menu" else "") + "📦 ទំនិញហាង",
                     callback_data="admin:stock_bc:menu:0",
-                    style="primary" if not is_tools else None,
+                    style="primary" if action == "menu" else None,
                 ),
                 InlineKeyboardButton(
-                    ("• " if is_tools else "") + "🛠️ Tool & Box (Rent)",
+                    ("• " if action == "tools" else "") + "🛠️ Tool/Box",
                     callback_data="admin:stock_bc:tools:0",
-                    style="primary" if is_tools else None,
+                    style="primary" if action == "tools" else None,
                 ),
-            ]
+                InlineKeyboardButton(
+                    ("• " if action == "phones" else "") + "📱 ទូរស័ព្ទ",
+                    callback_data="admin:stock_bc:phones:0",
+                    style="primary" if action == "phones" else None,
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    ("• " if action == "yl" else "") + "⚡ Instant",
+                    callback_data="admin:stock_bc:yl:0",
+                    style="primary" if action == "yl" else None,
+                ),
+                InlineKeyboardButton(
+                    ("• " if action == "imei" else "") + "🔍 Check IMEI",
+                    callback_data="admin:stock_bc:imei:0",
+                    style="primary" if action == "imei" else None,
+                ),
+            ],
         ]
-        kind = "tool" if is_tools else "prod"
         for it in slice_items:
-            nm = str(it["name"])[:28]
-            if is_tools:
+            if kind == "tool":
+                nm = str(it["name"])[:28]
                 prices = [float(p) for p in (it.get("buy_price"), it.get("rent_hourly_price"), it.get("rent_daily_price"), it.get("rent_monthly_price"), it.get("rent_yearly_price")) if float(p or 0) > 0]
                 pr = fmt_price(min(prices)) if prices else "$0"
                 lbl = f"🛠️ {nm} • {pr}"
+                cb_id = str(it["id"])
+            elif kind == "phone":
+                nm = f"{it.get('brand', '')} {it.get('model_name', '')}".strip()[:26]
+                pr = fmt_price(float(it.get("price") or 0))
+                st = int(it.get("stock") or 0)
+                lbl = f"📱 {nm} • {pr} (ស្តុក {st})"
+                cb_id = str(it["id"])
+            elif kind == "yl":
+                nm = str(it.get("service_name") or "")[:28]
+                pr = fmt_price(float(it.get("selling_price") or 0))
+                lbl = f"⚡ {nm} • {pr}"
+                cb_id = str(it["service_id"])
+            elif kind == "imei":
+                nm = str(it.get("service_name") or "")[:28]
+                pr = fmt_price(float(it.get("selling_price") or 0))
+                lbl = f"🔍 {nm} • {pr}"
+                cb_id = str(it["service_id"])
             else:
+                nm = str(it["name"])[:28]
                 st = int(it.get("stock", 0))
                 pr = fmt_price(float(it.get("price", 0)))
                 lbl = f"📦 {nm} • {pr} (ស្តុក {st})"
+                cb_id = str(it["id"])
             rows.append(
                 [
                     InlineKeyboardButton(
                         lbl,
-                        callback_data=f"admin:stock_bc:pick:{kind}:{it['id']}",
+                        callback_data=f"admin:stock_bc:pick:{kind}:{cb_id}",
                     )
                 ]
             )
@@ -4212,27 +4295,27 @@ async def _handle_stock_broadcast_cb(
         return
 
     if action == "pick" and len(parts) >= 5:
-        kind, item_id = parts[3], int(parts[4])
+        kind, item_id = parts[3], parts[4]
         context.user_data.pop("stock_bc_custom_text", None)
         await update.callback_query.answer()
         await _render_stock_bc_preview(update, context, kind, item_id)
         return
 
     if action == "reset" and len(parts) >= 5:
-        kind, item_id = parts[3], int(parts[4])
+        kind, item_id = parts[3], parts[4]
         context.user_data.pop("stock_bc_custom_text", None)
         await update.callback_query.answer("🔄 បានត្រឡប់ទៅសារដើម!")
         await _render_stock_bc_preview(update, context, kind, item_id)
         return
 
     if action == "send" and len(parts) >= 5:
-        kind, item_id = parts[3], int(parts[4])
+        kind, item_id = parts[3], parts[4]
         msg_text, msg_markup, err = _build_stock_bc_payload(kind, item_id)
         if err or not msg_markup:
             await update.callback_query.answer("⚠️ " + (err or "Error"), show_alert=True)
             return
         custom = context.user_data.pop("stock_bc_custom_text", None)
-        if isinstance(custom, dict) and custom.get("kind") == kind and int(custom.get("item_id", 0)) == int(item_id) and custom.get("text"):
+        if isinstance(custom, dict) and custom.get("kind") == kind and str(custom.get("item_id", "")) == str(item_id) and custom.get("text"):
             msg_text = html.escape(str(custom["text"]))
         await update.callback_query.answer()
         user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
