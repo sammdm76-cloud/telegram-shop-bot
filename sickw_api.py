@@ -100,7 +100,21 @@ def get_services(timeout: int = 25) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     raw_list: Any = data
     if isinstance(data, dict):
-        raw_list = data.get("services") or data.get("result") or data.get("data") or list(data.values())
+        raw_list = None
+        for k in ("Service List", "service list", "services", "result", "data"):
+            if k in data and data[k] is not None:
+                raw_list = data[k]
+                break
+        if raw_list is None:
+            # Case-insensitive fallback or first list value in dict
+            lower_map = {str(k).lower(): v for k, v in data.items()}
+            for k in ("service list", "services", "result", "data"):
+                if k in lower_map and lower_map[k] is not None:
+                    raw_list = lower_map[k]
+                    break
+        if raw_list is None:
+            vals = [v for v in data.values() if isinstance(v, list)]
+            raw_list = vals[0] if len(vals) == 1 else data
 
     if isinstance(raw_list, list):
         for row in raw_list:
