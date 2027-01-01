@@ -7172,10 +7172,11 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         "menu:", "shop:", "free:", "tools:list", "tools:view:", "orders:", "cart:view",
         "admin:menu", "admin:list_", "admin:prod_detail:", "admin:orders", "admin:security",
         "admin:sec_autolock", "admin:sec_pin_help", "admin:free_menu", "admin:tools_menu",
-        "admin:resellers", "admin:camstore_menu", "admin:ar_menu",
+        "admin:resellers", "admin:camstore_menu", "admin:cs_page:", "admin:cs_refresh",
+        "admin:cs_clear_search", "admin:ar_menu",
     )) and not data.startswith("shop:buy_now:"):
         asyncio.create_task(_answer_cb_bg(query))
-    elif not data.startswith(("cart:add:", "cart:inc:", "shop:buy_now:", "credit:check_khqr:", "admin:khqr_", "admin:stock_bc:pick:", "admin:stock_bc:send:", "admin:rf_ok_", "admin:rf_no:")):
+    elif not data.startswith(("cart:add:", "cart:inc:", "shop:buy_now:", "credit:check_khqr:", "admin:khqr_", "admin:stock_bc:pick:", "admin:stock_bc:send:", "admin:rf_ok_", "admin:rf_no:", "admin:cs_del:")):
         await query.answer()
     user_id = update.effective_user.id
     _record_user_safe(update.effective_user)
@@ -7355,7 +7356,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             return
         if data == "admin:menu":
             await show_admin_menu(update, context)
-        elif data.startswith("admin:cs_"):
+        elif data in ("admin:cs_menu", "admin:cs_toggle", "admin:cs_test_toggle", "admin:cs_logs"):
             import support_module
 
             await support_module.handle_cs_admin_callback(update, context, is_admin)
