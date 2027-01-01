@@ -6,11 +6,25 @@ and Audit Logs using db.get_conn() without altering or deleting any existing tab
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime
 from typing import Any
 
 import db
+
+
+def parse_phone_colors(raw: str | None) -> list[str]:
+    """Split a color field like 'Black, Blue / Green' into a clean deduplicated list."""
+    parts = re.split(r"[,/|、\n]+", str(raw or ""))
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        c = part.strip()
+        if c and c.lower() not in seen:
+            seen.add(c.lower())
+            out.append(c[:40])
+    return out
 
 
 PHONE_BRANDS = [
@@ -415,6 +429,7 @@ def create_mobile_order(
     quantity: int,
     delivery_note: str,
     tx_ref: str,
+    selected_color: str = "",
 ) -> tuple[bool, dict[str, Any] | None, str]:
     """Atomically check stock, deduct stock, and create a mobile_orders record."""
     now = _now()
@@ -435,7 +450,16 @@ def create_mobile_order(
             "UPDATE mobile_phones SET stock = ?, status = ?, updated_at = ? WHERE id = ?",
             (new_stock, new_status, now, phone_id),
         )
-        title = f"{p['brand']} {p['model_name']} ({p['storage']} {p['color']})".strip()
+        colors = parse_phone_colors(p["color"])
+        chosen = str(selected_color or "").strip()
+        if chosen and colors:
+            matched = next((c for c in colors if c.lower() == chosen.lower()), "")
+            chosen = matched or chosen[:40]
+        elif not chosen and colors:
+            chosen = colors[0]
+        color_lbl = chosen or str(p["color"] or "").strip()
+        meta = " • ".join(x for x in (str(p["storage"] or "").strip(), color_lbl) if x)
+        title = f"{p['brand']} {p['model_name']}" + (f" ({meta})" if meta else "")
         total = round(float(p["price"]) * quantity, 2)
         params = (code, int(user_id), username, customer_name, phone_id, title, quantity, total, delivery_note[:250], tx_ref, now, now)
         if getattr(conn, "is_postgres", False):

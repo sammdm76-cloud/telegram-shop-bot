@@ -8943,6 +8943,7 @@ def start_health_server() -> None:
                     import all_in_one_db as aiodb
                     pid = int(data.get("phone_id", 0) or 0)
                     qty = max(1, int(data.get("qty", 1) or 1))
+                    chosen_color = str(data.get("color", "") or "").strip()[:60]
                     note = str(data.get("note", "") or "").strip()[:250] or "-"
                     ph = aiodb.get_mobile_phone(pid)
                     if not ph or int(ph["stock"]) < qty:
@@ -8960,6 +8961,7 @@ def start_health_server() -> None:
                         quantity=qty,
                         delivery_note=note,
                         tx_ref=f"wa_mob:{uid}:{pid}:{int(time.time() * 1000)}",
+                        selected_color=chosen_color,
                     )
                     if not ok or not order:
                         db.add_user_credit(uid, price)

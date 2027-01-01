@@ -1152,6 +1152,10 @@
       </div>
       <div style="margin-top:10px;white-space:pre-wrap;font-size:13.5px;line-height:1.6;color:#1e293b;" id="pDesc">
       </div>
+      <div id="pColorBox" style="display:none;margin-top:12px;">
+        <div id="pColorLbl" style="font-size:12.5px;font-weight:800;color:var(--muted-ink);margin-bottom:6px;">🎨 ជ្រើសរើសពណ៌៖</div>
+        <div id="pColorRow" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      </div>
       <div class="qty-row">
         <button class="qty-btn" onclick="setPhoneQty(curPhoneQty-1)">➖</button>
         <span style="font-weight:800;min-width:52px;text-align:center;" id="pQtyVal">x1</span>
@@ -1580,14 +1584,49 @@
     }
     let selectedPhone = null;
     let curPhoneQty = 1;
+    let selectedPhoneColor = "";
+    function _parsePhoneColors(raw) {
+      const seen = new Set();
+      const out = [];
+      String(raw || "").split(/[,/|、\n]+/).forEach(p => {
+        const c = p.trim();
+        if (c && !seen.has(c.toLowerCase())) { seen.add(c.toLowerCase()); out.push(c); }
+      });
+      return out;
+    }
+    function pickPhoneColor(col) {
+      selectedPhoneColor = col || "";
+      const row = document.getElementById("pColorRow");
+      if (row) {
+        Array.from(row.children).forEach(btn => btn.classList.toggle("active", (btn.dataset.col || "") === selectedPhoneColor));
+      }
+      const lbl = document.getElementById("pColorLbl");
+      if (lbl) lbl.textContent = `${t("🎨 ពណ៌ដែលបានរើស៖", "🎨 Selected Color:")} ${selectedPhoneColor}`;
+    }
     function openPhoneModal(pid) {
       selectedPhone = (state.phones || []).find(x => x.id === pid);
       if (!selectedPhone) return;
       curPhoneQty = 1;
+      const colors = _parsePhoneColors(selectedPhone.color);
+      selectedPhoneColor = colors.length ? colors[0] : "";
       document.getElementById("pTitle").textContent = `${selectedPhone.brand} ${selectedPhone.model_name}`;
       document.getElementById("pMeta").textContent = `${selectedPhone.condition} • ${selectedPhone.storage} • ${selectedPhone.color} • ${t("ស្តុក៖", "Stock:")} ${selectedPhone.stock}`;
       document.getElementById("pPrice").textContent = `${t("តម្លៃ៖", "Price:")} ${fmt(selectedPhone.price)}`;
       document.getElementById("pDesc").textContent = `${selectedPhone.specs || ""}\n${selectedPhone.condition_desc || ""}`.trim() || t("ទូរស័ព្ទគុណភាពល្អ", "Quality smartphone");
+      const cBox = document.getElementById("pColorBox");
+      const cRow = document.getElementById("pColorRow");
+      if (cBox && cRow) {
+        if (colors.length > 1) {
+          cRow.innerHTML = colors.map(c =>
+            `<button type="button" class="chip ${c === selectedPhoneColor ? "active" : ""}" data-col="${esc(c)}" onclick="pickPhoneColor(this.dataset.col)">🎨 ${esc(c)}</button>`
+          ).join("");
+          cBox.style.display = "block";
+          pickPhoneColor(selectedPhoneColor);
+        } else {
+          cBox.style.display = "none";
+          cRow.innerHTML = "";
+        }
+      }
       document.getElementById("pNote").value = "";
       setPhoneQty(1);
       document.getElementById("phoneModal").classList.add("open");
@@ -1612,7 +1651,7 @@
       const btn = document.getElementById("pBuyBtn");
       btn.disabled = true; btn.textContent = t("⏳ កំពុងដំណើរការ...", "⏳ Processing...");
       try {
-        const res = await api("/webapp/api/phone_buy", { phone_id: selectedPhone.id, qty: curPhoneQty, note });
+        const res = await api("/webapp/api/phone_buy", { phone_id: selectedPhone.id, qty: curPhoneQty, color: selectedPhoneColor, note });
         if (!res.ok) { toast("⚠️ " + (res.error || t("បរាជ័យ", "Failed"))); }
         else { closePhoneModal(); await loadData(false); toast(t(`✅ បញ្ជាទិញទូរស័ព្ទ #${res.order_id} ជោគជ័យ!`, `✅ Phone order #${res.order_id} placed!`)); }
       } finally { btn.disabled = false; setPhoneQty(curPhoneQty); }

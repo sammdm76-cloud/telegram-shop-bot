@@ -193,9 +193,25 @@ def register_all_in_one_handlers(
             await _edit_or_send(update, txt, kb)
 
     # ---------------- MOBILE ORDER CHECKOUT ----------------
-    async def _render_ph_qty(update: Update, p: dict, qty: int) -> None:
+    async def _render_ph_qty(update: Update, p: dict, qty: int, selected_color: str = "") -> None:
         total = round(float(p["price"]) * qty, 2)
-        kb = InlineKeyboardMarkup(
+        colors = aiodb.parse_phone_colors(p.get("color"))
+        chosen = selected_color or (colors[0] if colors else "")
+        rows: list[list[InlineKeyboardButton]] = []
+        if len(colors) > 1:
+            for i in range(0, len(colors), 2):
+                row_btns = []
+                for j, col in enumerate(colors[i : i + 2], start=i):
+                    is_sel = col.lower() == chosen.lower()
+                    row_btns.append(
+                        InlineKeyboardButton(
+                            f"{'✅ ' if is_sel else '🎨 '}{col}",
+                            callback_data=f"aio:ph_col:{j}",
+                            style="success" if is_sel else "primary",
+                        )
+                    )
+                rows.append(row_btns)
+        rows.extend(
             [
                 [
                     InlineKeyboardButton("➖", callback_data="aio:ph_qty_dec"),
@@ -206,13 +222,20 @@ def register_all_in_one_handlers(
                 [InlineKeyboardButton("❌ បោះបង់", callback_data="aio:phones:ALL:0", style="danger")],
             ]
         )
+        color_line = f"🎨 ពណ៌៖ <b>{html.escape(chosen)}</b>\n" if chosen else ""
+        pick_hint = (
+            "សូមជ្រើសរើស <b>ពណ៌</b> និង <b>ចំនួន</b> (➖ / ➕) រួចចុច <b>✅ បន្ត</b>៖"
+            if len(colors) > 1
+            else "សូមជ្រើសរើសចំនួន (➖ / ➕) រួចចុច <b>✅ បន្ត</b>៖"
+        )
         await _edit_or_send(
             update,
             f"📱 <b>បញ្ជាទិញ៖ {html.escape(p['brand'])} {html.escape(p['model_name'])}</b>\n"
+            f"{color_line}"
             f"📦 ស្តុកនៅសល់៖ <b>{p['stock']}</b>\n"
             f"💵 សរុបត្រូវបង់៖ <b>{_fmt(total, currency)}</b>\n\n"
-            "សូមជ្រើសរើសចំនួន (➖ / ➕) រួចចុច <b>✅ បន្ត</b>៖",
-            kb,
+            f"{pick_hint}",
+            InlineKeyboardMarkup(rows),
         )
 
     async def ph_buy_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -227,19 +250,32 @@ def register_all_in_one_handlers(
             await q.answer(f"⚠️ Credit មិនគ្រប់គ្រាន់! (មាន {_fmt(bal, currency)} / ត្រូវការ {_fmt(p['price'], currency)})", show_alert=True)
             return ConversationHandler.END
         await q.answer()
+        colors = aiodb.parse_phone_colors(p.get("color"))
+        first_col = colors[0] if colors else ""
         context.user_data["ph_buy_id"] = pid
         context.user_data["ph_buy_qty"] = 1
-        await _render_ph_qty(update, p, 1)
+        context.user_data["ph_buy_color"] = first_col
+        await _render_ph_qty(update, p, 1, first_col)
         return PH_ORDER_QTY
 
     async def ph_qty_action(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         q = update.callback_query
         pid = int(context.user_data.get("ph_buy_id") or 0)
         qty = int(context.user_data.get("ph_buy_qty") or 1)
+        chosen_color = str(context.user_data.get("ph_buy_color") or "")
         p = aiodb.get_mobile_phone(pid)
         if not p:
             await q.answer()
             return ConversationHandler.END
+        if q.data.startswith("aio:ph_col:"):
+            colors = aiodb.parse_phone_colors(p.get("color"))
+            idx = int(q.data.rsplit(":", 1)[1])
+            if 0 <= idx < len(colors):
+                chosen_color = colors[idx]
+                context.user_data["ph_buy_color"] = chosen_color
+            await q.answer(f"🎨 ពណ៌៖ {chosen_color}" if chosen_color else "")
+            await _render_ph_qty(update, p, qty, chosen_color)
+            return PH_ORDER_QTY
         if q.data == "aio:ph_qty_noop":
             await q.answer()
             return PH_ORDER_QTY
@@ -247,7 +283,7 @@ def register_all_in_one_handlers(
             qty = max(1, qty - 1)
             context.user_data["ph_buy_qty"] = qty
             await q.answer()
-            await _render_ph_qty(update, p, qty)
+            await _render_ph_qty(update, p, qty, chosen_color)
             return PH_ORDER_QTY
         if q.data == "aio:ph_qty_inc":
             if qty >= int(p["stock"]):
@@ -256,7 +292,7 @@ def register_all_in_one_handlers(
             qty += 1
             context.user_data["ph_buy_qty"] = qty
             await q.answer()
-            await _render_ph_qty(update, p, qty)
+            await _render_ph_qty(update, p, qty, chosen_color)
             return PH_ORDER_QTY
         total = round(float(p["price"]) * qty, 2)
         bal = db.get_user_credit(update.effective_user.id)
@@ -264,9 +300,11 @@ def register_all_in_one_handlers(
             await q.answer(f"⚠️ Credit មិនគ្រប់គ្រាន់! (មាន {_fmt(bal, currency)} / ត្រូវការ {_fmt(total, currency)})", show_alert=True)
             return PH_ORDER_QTY
         await q.answer()
+        col_line = f"🎨 ពណ៌៖ <b>{html.escape(chosen_color)}</b>\n" if chosen_color else ""
         await _edit_or_send(
             update,
             f"📱 <b>{html.escape(p['brand'])} {html.escape(p['model_name'])} x{qty}</b>\n"
+            f"{col_line}"
             f"💵 សរុប៖ <b>{_fmt(total, currency)}</b>\n\n"
             "សូមផ្ញើ <b>លេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន</b> របស់អ្នក៖",
             InlineKeyboardMarkup([[InlineKeyboardButton("❌ បោះបង់", callback_data="aio:phones:ALL:0", style="danger")]]),
@@ -276,6 +314,7 @@ def register_all_in_one_handlers(
     async def ph_buy_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         pid = int(context.user_data.pop("ph_buy_id", 0) or 0)
         qty = max(1, int(context.user_data.pop("ph_buy_qty", 1) or 1))
+        chosen_color = str(context.user_data.pop("ph_buy_color", "") or "")
         note = (update.message.text or "").strip()[:250]
         user = update.effective_user
         p = aiodb.get_mobile_phone(pid)
@@ -295,6 +334,7 @@ def register_all_in_one_handlers(
             quantity=qty,
             delivery_note=note,
             tx_ref=tx_ref,
+            selected_color=chosen_color,
         )
         if not ok or not order:
             db.add_user_credit(user.id, price)
@@ -532,7 +572,11 @@ def register_all_in_one_handlers(
 
     async def ph_storage(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         context.user_data["new_ph"]["storage"] = update.message.text.strip()
-        await update.message.reply_text("5/10៖ វាយ <b>Color</b> (ឧ. Natural Titanium)៖", parse_mode="HTML")
+        await update.message.reply_text(
+            "5/10៖ វាយ <b>Color</b>\n"
+            "<i>(បើមានច្រើនពណ៌ ផ្តាច់ដោយ <code>,</code> ឬ <code>/</code> ឧ. <code>Black, Blue, Green</code> ដើម្បីឲ្យភ្ញៀវចុចរើសពណ៌បាន)</i>៖",
+            parse_mode="HTML",
+        )
         return PH_COLOR
 
     async def ph_color(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -602,7 +646,12 @@ def register_all_in_one_handlers(
         await update.callback_query.answer()
         _, _, pid_s, field = update.callback_query.data.split(":", 3)
         context.user_data["ph_ef"] = (int(pid_s), field)
-        await _edit_or_send(update, f"✏️ សូមវាយតម្លៃថ្មីសម្រាប់ <b>{html.escape(field)}</b>៖")
+        hint = (
+            "\n<i>(បើមានច្រើនពណ៌ ផ្តាច់ដោយ <code>,</code> ឬ <code>/</code> ឧ. <code>Black, Blue, Green</code> ដើម្បីឲ្យភ្ញៀវរើសពណ៌បាន)</i>"
+            if field == "color"
+            else ""
+        )
+        await _edit_or_send(update, f"✏️ សូមវាយតម្លៃថ្មីសម្រាប់ <b>{html.escape(field)}</b>{hint}៖")
         return PH_EDIT_VAL
 
     async def ph_ef_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -871,7 +920,7 @@ def register_all_in_one_handlers(
         ConversationHandler(
             entry_points=[CallbackQueryHandler(ph_buy_start, pattern="^aio:ph_buy:\\d+$")],
             states={
-                PH_ORDER_QTY: [CallbackQueryHandler(ph_qty_action, pattern="^aio:ph_qty_")],
+                PH_ORDER_QTY: [CallbackQueryHandler(ph_qty_action, pattern="^aio:ph_(qty_|col:)")],
                 PH_ORDER_NOTE: [MessageHandler(filters.TEXT & ~filters.COMMAND, ph_buy_confirm)],
             },
             fallbacks=[CallbackQueryHandler(aio_router, pattern="^aio:phones:")],
