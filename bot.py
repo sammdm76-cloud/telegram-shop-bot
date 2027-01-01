@@ -1125,7 +1125,10 @@ async def show_products_in_category(
 ) -> None:
     products = db.get_products_by_category(category)
     if products:
-        asyncio.create_task(_sync_camstore_stock_for_products(products))
+        try:
+            await asyncio.wait_for(_sync_camstore_stock_for_products(products), timeout=2.5)
+        except Exception:
+            pass
     if not products:
         kb = InlineKeyboardMarkup(
             [[InlineKeyboardButton("🔙 ទៅប្រភេទទំនិញ", callback_data="shop:categories", style="danger")]]
@@ -1173,7 +1176,7 @@ async def show_products_in_category(
     )
     await send_or_edit(
         update,
-        f"📁 ប្រភេទ៖ <b>{category}</b>\nសូមចុចលើទំនិញដើម្បីមើលព័ត៌មានលម្អិត៖",
+        f"📁 ប្រភេទ៖ <b>{html.escape(str(category))}</b>\nសូមចុចលើទំនិញដើម្បីមើលព័ត៌មានលម្អិត៖",
         reply_markup=InlineKeyboardMarkup(rows),
     )
 
@@ -1185,7 +1188,10 @@ async def show_product_detail(
     if not p or not p["is_active"]:
         await send_or_edit(update, "រកមិនឃើញទំនិញនេះទេ។")
         return
-    asyncio.create_task(_sync_camstore_stock_for_products([p]))
+    try:
+        await asyncio.wait_for(_sync_camstore_stock_for_products([p]), timeout=2.5)
+    except Exception:
+        pass
 
     is_digital = (p.get("category", "").strip().lower() == "digital tools") or bool(
         db.get_setting(f"camstore_map:{p['id']}")
@@ -1196,13 +1202,13 @@ async def show_product_detail(
         context.user_data[f"buy_qty:{p['id']}"] = qty
 
     text = (
-        f"🏷️ <b>{p['name']}</b>\n"
-        f"📁 ប្រភេទ៖ {p['category']}\n"
+        f"🏷️ <b>{html.escape(str(p['name']))}</b>\n"
+        f"📁 ប្រភេទ៖ {html.escape(str(p['category']))}\n"
         f"💵 តម្លៃ៖ <b>{fmt_price(p['price'])}</b>\n"
         f"📦 នៅសល់ក្នុងស្តុក៖ {p['stock']}\n"
     )
     if p["description"]:
-        text += f"\n📝 {p['description']}\n"
+        text += f"\n📝 {html.escape(str(p['description']))}\n"
 
     rows = []
     if p["stock"] > 0:
@@ -1292,6 +1298,7 @@ async def buy_now_digital(
         await query.answer(get_stock_limit_msg(p), show_alert=True)
         return
 
+    safe_name = html.escape(str(p["name"]))
     price = float(p["price"]) * qty
     if not db.deduct_user_credit(user_id, price):
         bal = db.get_user_credit(user_id)
@@ -1302,7 +1309,7 @@ async def buy_now_digital(
         await send_or_edit(
             update,
             f"⚠️ <b>ទឹកប្រាក់ Credit របស់អ្នកមិនគ្រប់គ្រាន់ទេ!</b>\n\n"
-            f"📦 ទំនិញ៖ <b>{p['name']}</b> x{qty}\n"
+            f"📦 ទំនិញ៖ <b>{safe_name}</b> x{qty}\n"
             f"💵 តម្លៃសរុប៖ <b>{fmt_price(price)}</b>\n"
             f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(bal)}</b>\n\n"
             "សូមចុចប៊ូតុងខាងក្រោមដើម្បីដាក់ប្រាក់ Credit បន្ថែម៖",
@@ -1328,7 +1335,7 @@ async def buy_now_digital(
         update,
         f"✅ <b>ការទិញជោគជ័យ!</b>\n\n"
         f"🧾 លេខកូដកម្ម៉ង់៖ <code>#{order_id}</code>\n"
-        f"📦 ទំនិញ៖ <b>{p['name']}</b> x{qty}\n"
+        f"📦 ទំនិញ៖ <b>{safe_name}</b> x{qty}\n"
         f"💵 បានកាត់ Credit៖ <b>{fmt_price(total)}</b>\n"
         f"🪙 Credit នៅសល់៖ <b>{fmt_price(new_bal)}</b>\n\n"
         "⚡ <i>ប្រព័ន្ធកំពុងបញ្ជូនទិន្នន័យជូនអ្នកភ្លាមៗ...</i>",
@@ -1336,14 +1343,15 @@ async def buy_now_digital(
     )
 
     uname = f"@{user.username}" if user.username else f"ID: {user_id}"
+    safe_user = html.escape(str(user.first_name or "Customer"))
     for admin_id in ADMIN_IDS:
         try:
             await context.bot.send_message(
                 chat_id=admin_id,
                 text=(
                     f"⚡ <b>ការទិញ Digital Direct ថ្មី #{order_id}</b>\n\n"
-                    f"👤 ភ្ញៀវ៖ {user.first_name} ({uname})\n"
-                    f"📦 ទំនិញ៖ {p['name']} x{qty}\n"
+                    f"👤 ភ្ញៀវ៖ {safe_user} ({html.escape(uname)})\n"
+                    f"📦 ទំនិញ៖ {safe_name} x{qty}\n"
                     f"💰 តម្លៃ៖ <b>{fmt_price(total)}</b> (កាត់ Credit រួចរាល់)"
                 ),
                 parse_mode="HTML",
@@ -1566,7 +1574,18 @@ async def checkout_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     return CHK_PAYMENT
 
 
-_CS_STOCK_CACHE: dict[str, object] = {"ts": 0.0, "map": {}}
+_CS_STOCK_CACHE: dict[str, object] = {"ts": 0.0, "fail_ts": 0.0, "ok": False, "map": {}}
+
+
+def _apply_camstore_stock_map(mapped: list[tuple[dict, int, str, int]]) -> None:
+    if not _CS_STOCK_CACHE.get("ok"):
+        return
+    stock_map: dict[str, int] = _CS_STOCK_CACHE.get("map", {})  # type: ignore[assignment]
+    for p, local_pid, cs_pid, cur_stock in mapped:
+        new_st = int(stock_map[cs_pid]) if cs_pid in stock_map else 0
+        p["stock"] = new_st
+        if new_st != cur_stock:
+            db.update_product_stock(local_pid, new_st)
 
 
 async def _sync_camstore_stock_for_products(products: list[dict], force: bool = False) -> None:
@@ -1579,25 +1598,30 @@ async def _sync_camstore_stock_for_products(products: list[dict], force: bool = 
             continue
         cs_pid = db.get_setting(f"camstore_map:{pid}")
         if cs_pid:
-            mapped.append((int(pid), str(cs_pid), int(p.get("stock", 0))))
+            mapped.append((p, int(pid), str(cs_pid), int(p.get("stock", 0))))
     if not mapped:
         return
 
     now = time.time()
-    stock_map: dict[str, int] = _CS_STOCK_CACHE.get("map", {})  # type: ignore[assignment]
-    if force or (now - float(_CS_STOCK_CACHE.get("ts", 0.0)) > 60.0):
+    cache_ts = float(_CS_STOCK_CACHE.get("ts", 0.0))
+    fail_ts = float(_CS_STOCK_CACHE.get("fail_ts", 0.0))
+    should_fetch = force or ((now - cache_ts > 60.0) and (now - fail_ts > 15.0))
+    if should_fetch:
         res = await asyncio.to_thread(_camstore_get, "/api/v1/products")
-        if res and res.get("ok"):
+        if res and res.get("ok") and isinstance(res.get("products"), list):
             stock_map = {
-                str(cp.get("product_id")): int(cp.get("stock", 0))
+                str(cp.get("product_id")): max(0, int(cp.get("stock", 0)))
                 for cp in res.get("products", [])
+                if cp.get("product_id") is not None
             }
             _CS_STOCK_CACHE["map"] = stock_map
             _CS_STOCK_CACHE["ts"] = now
+            _CS_STOCK_CACHE["fail_ts"] = 0.0
+            _CS_STOCK_CACHE["ok"] = True
+        else:
+            _CS_STOCK_CACHE["fail_ts"] = now
 
-    for local_pid, cs_pid, cur_stock in mapped:
-        if cs_pid in stock_map and stock_map[cs_pid] != cur_stock:
-            db.update_product_stock(local_pid, stock_map[cs_pid])
+    _apply_camstore_stock_map(mapped)
 
 
 def _sync_camstore_stock_sync(products: list[dict], force: bool = False) -> None:
@@ -1615,22 +1639,24 @@ def _sync_camstore_stock_sync(products: list[dict], force: bool = False) -> None
     if not mapped:
         return
     now = time.time()
-    stock_map: dict[str, int] = _CS_STOCK_CACHE.get("map", {})  # type: ignore[assignment]
-    if force or (now - float(_CS_STOCK_CACHE.get("ts", 0.0)) > 60.0):
+    cache_ts = float(_CS_STOCK_CACHE.get("ts", 0.0))
+    fail_ts = float(_CS_STOCK_CACHE.get("fail_ts", 0.0))
+    should_fetch = force or ((now - cache_ts > 60.0) and (now - fail_ts > 15.0))
+    if should_fetch:
         res = _camstore_get("/api/v1/products")
-        if res and res.get("ok"):
+        if res and res.get("ok") and isinstance(res.get("products"), list):
             stock_map = {
-                str(cp.get("product_id")): int(cp.get("stock", 0))
+                str(cp.get("product_id")): max(0, int(cp.get("stock", 0)))
                 for cp in res.get("products", [])
+                if cp.get("product_id") is not None
             }
             _CS_STOCK_CACHE["map"] = stock_map
             _CS_STOCK_CACHE["ts"] = now
-    for p, local_pid, cs_pid, cur_stock in mapped:
-        if cs_pid in stock_map:
-            new_st = stock_map[cs_pid]
-            p["stock"] = new_st
-            if new_st != cur_stock:
-                db.update_product_stock(local_pid, new_st)
+            _CS_STOCK_CACHE["fail_ts"] = 0.0
+            _CS_STOCK_CACHE["ok"] = True
+        else:
+            _CS_STOCK_CACHE["fail_ts"] = now
+    _apply_camstore_stock_map(mapped)
 
 
 async def _deliver_camstore_items(
@@ -1640,53 +1666,61 @@ async def _deliver_camstore_items(
     items: list[dict],
     refund_on_fail: bool = False,
 ) -> None:
-    if not CAMSTORE_API_KEY:
-        return
-    delivered_blocks: list[str] = []
-    errors: list[str] = []
-    refund_total = 0.0
+    mapped_items: list[tuple[dict, int, str]] = []
     for it in items:
         prod_id = it.get("product_id")
-        cs_pid = db.get_setting(f"camstore_map:{prod_id}")
-        if not cs_pid:
+        if prod_id is None:
             continue
-        qty = int(it.get("quantity", 1))
+        cs_pid = db.get_setting(f"camstore_map:{prod_id}")
+        if cs_pid:
+            mapped_items.append((it, int(prod_id), str(cs_pid)))
+    if not mapped_items:
+        return
+
+    delivered_entries: list[tuple[str, str, float]] = []
+    errors: list[str] = []
+    refund_total = 0.0
+    has_stock_err = False
+
+    for it, prod_id, cs_pid in mapped_items:
+        bought_key = f"cs_bought:{order_id}:{prod_id}"
+        if db.get_setting(bought_key):
+            logger.info("CamStore buy already processed for order #%s pid=%s; skipping duplicate", order_id, prod_id)
+            continue
+        qty = max(1, int(it.get("quantity", 1)))
+        item_name = str(it.get("name") or it.get("product_name") or f"Product #{prod_id}")
+        unit_p = float(it.get("price") or it.get("unit_price") or 0.0)
         cs_res = await asyncio.to_thread(_camstore_buy, cs_pid, qty)
         logger.info("CamStore buy order #%s pid=%s cs_pid=%s -> %s", order_id, prod_id, cs_pid, cs_res)
-        if cs_res and cs_res.get("ok") and cs_res.get("delivered_data"):
-            delivered_blocks.append(
-                f"📦 <b>{it.get('name') or it.get('product_name', 'Item')}</b>:\n<code>{cs_res['delivered_data']}</code>"
-            )
+        delivered_txt = _format_camstore_delivered_data((cs_res or {}).get("delivered_data"))
+        if cs_res and cs_res.get("ok") and delivered_txt:
+            db.set_setting(bought_key, "1")
+            delivered_entries.append((item_name, delivered_txt, round(unit_p * qty, 2)))
         else:
-            err = (cs_res or {}).get("error") or str(cs_res) or "Unknown error"
-            errors.append(f"{it.get('name') or it.get('product_name', prod_id)}: {err}")
-            if "stock" in err.lower() or "out" in err.lower():
-                db.update_product_stock(int(prod_id), 0)
+            err_kind, err_detail = _camstore_error_kind(cs_res)
+            errors.append(f"{item_name} (CS:{cs_pid}): {err_detail}")
+            if err_kind == "out_of_stock":
+                has_stock_err = True
+                db.update_product_stock(prod_id, 0)
                 _CS_STOCK_CACHE["ts"] = 0.0
+            else:
+                cur_p = db.get_product(prod_id)
+                if cur_p:
+                    db.update_product_stock(prod_id, int(cur_p.get("stock", 0)) + qty)
             if refund_on_fail:
-                unit_p = float(it.get("price") or it.get("unit_price") or 0.0)
-                refund_total += unit_p * qty
+                refund_total += round(unit_p * qty, 2)
 
-    if refund_total > 0:
-        new_bal = db.add_user_credit(user_id, refund_total)
-        db.update_order_status(order_id, "cancelled")
-        try:
-            await bot.send_message(  # type: ignore[attr-defined]
-                chat_id=user_id,
-                text=(
-                    f"⚠️ <b>សូមអភ័យទោស! ទំនិញ #{order_id} អស់ស្តុកនៅប្រព័ន្ធមេហើយ</b>\n\n"
-                    f"💰 ប្រព័ន្ធបានបង្វិលទឹកប្រាក់ <b>{fmt_price(refund_total)}</b> ចូល Credit របស់អ្នកវិញហើយ!\n"
-                    f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
-                ),
-                parse_mode="HTML",
-            )
-        except Exception:
-            pass
-
-    if delivered_blocks:
+    if delivered_entries:
+        if not errors:
+            db.update_order_status(order_id, "completed")
         import order_notifier
-        raw_items = [str(it.get("name") or it.get("product_name", "Item")) for it in items]
-        total_amt = sum(float(it.get("price") or it.get("unit_price") or 0) * int(it.get("quantity") or 1) for it in items)
+
+        raw_items = [nm for nm, _, _ in delivered_entries]
+        total_amt = round(sum(amt for _, _, amt in delivered_entries), 2)
+        if len(delivered_entries) == 1:
+            plain_delivery = delivered_entries[0][1]
+        else:
+            plain_delivery = "\n\n".join(f"📦 {nm}:\n{txt}" for nm, txt, _ in delivered_entries)
         await order_notifier.notify_customer_order_async(
             bot,
             user_id,
@@ -1696,17 +1730,42 @@ async def _deliver_camstore_items(
             "DIGITAL_BUY",
             "INSTANT",
             "COMPLETED",
-            delivery_info="\n\n".join(delivered_blocks),
+            delivery_info=plain_delivery,
             currency=CURRENCY,
         )
+
+    if refund_total > 0:
+        refund_total = round(refund_total, 2)
+        new_bal = db.add_user_credit(user_id, refund_total)
+        if not delivered_entries:
+            db.update_order_status(order_id, "cancelled")
+        reason_hdr = (
+            f"⚠️ <b>សូមអភ័យទោស! ទំនិញ #{order_id} អស់ស្តុកនៅប្រព័ន្ធមេហើយ</b>"
+            if has_stock_err
+            else f"⚠️ <b>សូមអភ័យទោស! ប្រព័ន្ធផ្គត់ផ្គង់ទំនិញ #{order_id} មានបញ្ហាបណ្ដោះអាសន្ន</b>"
+        )
+        try:
+            await bot.send_message(  # type: ignore[attr-defined]
+                chat_id=user_id,
+                text=(
+                    f"{reason_hdr}\n\n"
+                    f"💰 ប្រព័ន្ធបានបង្វិលទឹកប្រាក់ <b>{fmt_price(refund_total)}</b> ចូល Credit របស់អ្នកវិញហើយ!\n"
+                    f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>"
+                ),
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+
     if errors:
+        err_lines = "\n".join(f"• {html.escape(str(e)[:280])}" for e in errors)
         for admin_id in ADMIN_IDS:
             try:
                 await bot.send_message(  # type: ignore[attr-defined]
                     chat_id=admin_id,
                     text=(
                         f"⚠️ <b>CamStore KH មិនអាចទិញស្វ័យប្រវត្តិសម្រាប់ #{order_id}</b>\n"
-                        + "\n".join(f"• {e}" for e in errors)
+                        f"{err_lines}"
                     ),
                     parse_mode="HTML",
                 )
@@ -3335,39 +3394,113 @@ async def admin_reseller_disc_save(update: Update, context: ContextTypes.DEFAULT
 # ---------------------------------------------------------------------------
 
 
-def _camstore_get(path: str) -> dict | None:
+def _camstore_headers(json_body: bool = False) -> dict[str, str]:
+    headers = {
+        "X-API-Key": CAMSTORE_API_KEY,
+        "Accept": "application/json",
+        "User-Agent": "HomeUnlockStore/1.0",
+    }
+    if json_body:
+        headers["Content-Type"] = "application/json"
+    return headers
+
+
+def _parse_camstore_response(r: object) -> dict:
+    status_code = int(getattr(r, "status_code", 0) or 0)
+    try:
+        data = r.json()  # type: ignore[attr-defined]
+        if isinstance(data, dict):
+            if status_code and "status_code" not in data:
+                data["status_code"] = status_code
+            if status_code >= 400 and data.get("ok") is not False:
+                data["ok"] = False
+            if not data.get("ok") and not data.get("error"):
+                data["error"] = data.get("message") or data.get("detail") or f"HTTP {status_code}"
+            return data
+        return {"ok": False, "status_code": status_code, "error": f"Invalid JSON response (HTTP {status_code})"}
+    except Exception:
+        body_preview = str(getattr(r, "text", "") or "").strip()[:180]
+        return {
+            "ok": False,
+            "status_code": status_code,
+            "error": f"HTTP {status_code}: {body_preview or 'Non-JSON response'}",
+        }
+
+
+def _camstore_get(path: str) -> dict:
     if not CAMSTORE_API_KEY:
-        return None
+        return {"ok": False, "status_code": 0, "error": "CAMSTORE_API_KEY not configured"}
     try:
         import httpx
 
         r = httpx.get(
             f"{CAMSTORE_BASE_URL}{path}",
-            headers={"X-API-Key": CAMSTORE_API_KEY},
+            headers=_camstore_headers(),
+            follow_redirects=True,
             timeout=15.0,
         )
-        return r.json()
+        return _parse_camstore_response(r)
     except Exception as exc:
         logger.warning("CamStore GET %s failed: %s", path, exc)
-        return None
+        return {"ok": False, "status_code": 0, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def _camstore_buy(product_id: str, quantity: int = 1) -> dict | None:
+def _camstore_buy(product_id: str, quantity: int = 1) -> dict:
     if not CAMSTORE_API_KEY:
-        return None
+        return {"ok": False, "status_code": 0, "error": "CAMSTORE_API_KEY not configured"}
     try:
         import httpx
 
         r = httpx.post(
             f"{CAMSTORE_BASE_URL}/api/v1/buy",
-            headers={"X-API-Key": CAMSTORE_API_KEY, "Content-Type": "application/json"},
+            headers=_camstore_headers(json_body=True),
             json={"product_id": str(product_id), "quantity": int(quantity)},
-            timeout=20.0,
+            follow_redirects=True,
+            timeout=25.0,
         )
-        return r.json()
+        return _parse_camstore_response(r)
     except Exception as exc:
         logger.warning("CamStore POST buy failed: %s", exc)
-        return None
+        return {"ok": False, "status_code": 0, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _format_camstore_delivered_data(raw: object) -> str:
+    """Normalize CamStore delivered_data (string, list, or dict) into clean plain text."""
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, list):
+        parts = []
+        for item in raw:
+            if isinstance(item, (dict, list)):
+                parts.append(json.dumps(item, ensure_ascii=False))
+            else:
+                s = str(item).strip()
+                if s:
+                    parts.append(s)
+        return "\n".join(parts)
+    if isinstance(raw, dict):
+        return json.dumps(raw, ensure_ascii=False, indent=2)
+    return str(raw).strip()
+
+
+def _camstore_error_kind(cs_res: dict | None) -> tuple[str, str]:
+    """Classify a failed CamStore response as ('out_of_stock' | 'supplier_error', detail)."""
+    res = cs_res if isinstance(cs_res, dict) else {}
+    status_code = int(res.get("status_code") or 0)
+    err = str(res.get("error") or res.get("message") or res.get("detail") or "Unknown error").strip()
+    low = err.lower()
+    is_stock_err = (
+        status_code == 404
+        or ("stock" in low)
+        or ("out of stock" in low)
+        or ("sold out" in low)
+        or ("not enough" in low and "balance" not in low)
+        or ("unavailable" in low and status_code == 400)
+    )
+    detail = f"[HTTP {status_code}] {err}" if status_code else err
+    return ("out_of_stock" if is_stock_err else "supplier_error"), detail
 
 
 def _get_camstore_imported_map() -> dict[str, int]:
@@ -3405,15 +3538,25 @@ async def show_admin_camstore_menu(
         context.user_data["cs_search"] = query_str
     active_search = (context.user_data.get("cs_search") or "").strip()
 
-    products = context.user_data.get("camstore_products") if (page > 0 or active_search) else None
+    cached_prods = context.user_data.get("camstore_products")
+    products = cached_prods if ((page > 0 or active_search) and cached_prods) else None
     bal_txt = context.user_data.get("cs_bal_txt", "N/A")
+    api_err = ""
     if products is None:
         prof = await asyncio.to_thread(_camstore_get, "/api/v1/profile")
         prod_res = await asyncio.to_thread(_camstore_get, "/api/v1/products")
-        bal_txt = fmt_price(float(prof["balance"])) if prof and prof.get("ok") else "N/A"
-        products = prod_res.get("products", []) if prod_res and prod_res.get("ok") else []
-        context.user_data["camstore_products"] = products
-        context.user_data["cs_bal_txt"] = bal_txt
+        if prof and prof.get("ok") and prof.get("balance") is not None:
+            bal_txt = fmt_price(float(prof["balance"]))
+        else:
+            bal_txt = "N/A"
+        if prod_res and prod_res.get("ok"):
+            products = prod_res.get("products", []) or []
+            context.user_data["camstore_products"] = products
+            context.user_data["cs_bal_txt"] = bal_txt
+        else:
+            products = []
+            context.user_data.pop("camstore_products", None)
+            _, api_err = _camstore_error_kind(prod_res)
 
     imported_map = _get_camstore_imported_map()
     filtered = [
@@ -3443,10 +3586,13 @@ async def show_admin_camstore_menu(
         is_imp = cs_id in imported_map
         icon = "✅" if is_imp else "📥"
         style = "success" if is_imp else "primary"
+        pname = str(p.get("name") or f"Product #{cs_id}")
+        pprice = p.get("price", 0)
+        pstock = p.get("stock", 0)
         rows.append(
             [
                 InlineKeyboardButton(
-                    f"{icon} {p['name']} • ${p['price']} (ស្តុក: {p['stock']})",
+                    f"{icon} {pname} • ${pprice} (ស្តុក: {pstock})",
                     callback_data=f"admin:cs_imp:{idx}",
                     style=style,
                 )
@@ -3462,10 +3608,16 @@ async def show_admin_camstore_menu(
         rows.append(nav_row)
 
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu")])
+    err_block = (
+        f"\n⚠️ <b>មិនអាចទាញទំនិញពី CamStore KH បានទេ៖</b>\n<code>{html.escape(api_err[:300])}</code>\n"
+        if api_err
+        else ""
+    )
     await send_or_edit(
         update,
         f"🌐 <b>CamStore KH Supplier</b> (ទំព័រ {page + 1}/{total_pages})\n"
-        f"💰 សមតុល្យ CamStore៖ <b>{bal_txt}</b> | ✅ = កំពុងលក់ក្នុងហាង\n\n"
+        f"💰 សមតុល្យ CamStore៖ <b>{bal_txt}</b> | ✅ = កំពុងលក់ក្នុងហាង"
+        f"{err_block}\n\n"
         "សូមជ្រើសរើស <b>តែទំនិញណាដែលអ្នកចង់យកមកលក់</b> ប៉ុណ្ណោះ៖",
         reply_markup=InlineKeyboardMarkup(rows),
     )
@@ -3512,15 +3664,31 @@ async def admin_camstore_import_start(update: Update, context: ContextTypes.DEFA
             [InlineKeyboardButton("🗑️ ដកទំនិញនេះចេញពីហាង", callback_data=f"admin:cs_del:{local_pid}", style="danger")]
         )
     btn_rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:camstore_menu")])
+    pname = html.escape(str(p.get("name") or "Product"))
+    pprice = html.escape(str(p.get("price", 0)))
+    pstock = html.escape(str(p.get("stock", 0)))
     await send_or_edit(
         update,
-        f"📥 <b>នាំចូល៖ {p['name']}</b>\n"
-        f"💵 តម្លៃដើម CamStore៖ <b>${p['price']}</b>\n"
-        f"📦 ស្តុក CamStore៖ <b>{p['stock']}</b>\n\n"
+        f"📥 <b>នាំចូល៖ {pname}</b>\n"
+        f"💵 តម្លៃដើម CamStore៖ <b>${pprice}</b>\n"
+        f"📦 ស្តុក CamStore៖ <b>{pstock}</b>\n\n"
         "សូមវាយបញ្ចូល <b>តម្លៃលក់ក្នុងហាងរបស់អ្នក</b> (ឧ. <code>5</code>)៖",
         reply_markup=InlineKeyboardMarkup(btn_rows),
     )
     return CAMSTORE_IMPORT_PRICE
+
+
+async def admin_camstore_delete_in_conv(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if not is_admin(update.effective_user.id):
+        await query.answer("⛔ មិនមានសិទ្ធិ!", show_alert=True)
+        return ConversationHandler.END
+    lpid = int(query.data.split("admin:cs_del:", 1)[1])
+    db.delete_product(lpid)
+    context.user_data.pop("cs_import_prod", None)
+    await query.answer("🗑️ បានដកទំនិញចេញពីហាង!", show_alert=False)
+    await show_admin_camstore_menu(update, context, page=0)
+    return ConversationHandler.END
 
 
 async def admin_camstore_import_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -3540,14 +3708,16 @@ async def admin_camstore_import_save(update: Update, context: ContextTypes.DEFAU
     existing_pid = None
     for prod in db.get_all_products(active_only=True):
         if (db.get_setting(f"camstore_map:{prod['id']}") == cs_pid) or (
-            str(prod.get("name", "")).strip().lower() == str(p["name"]).strip().lower()
+            str(prod.get("name", "")).strip().lower() == str(p.get("name", "")).strip().lower()
             and str(prod.get("category", "")).strip().lower() == "digital tools"
         ):
             existing_pid = int(prod["id"])
             break
     if existing_pid:
         db.update_product_field(existing_pid, "price", sell_price)
-        db.update_product_field(existing_pid, "stock", int(p.get("stock", 10)))
+        db.update_product_field(existing_pid, "stock", int(p.get("stock", 0)))
+        if p.get("description"):
+            db.update_product_field(existing_pid, "description", str(p.get("description") or ""))
         db.set_setting(f"camstore_map:{existing_pid}", cs_pid)
         action_lbl = "បានធ្វើបច្ចុប្បន្នភាព"
     else:
@@ -3556,11 +3726,12 @@ async def admin_camstore_import_save(update: Update, context: ContextTypes.DEFAU
             category="Digital Tools",
             price=sell_price,
             description=str(p.get("description") or ""),
-            stock=int(p.get("stock", 10)),
+            stock=int(p.get("stock", 0)),
             image_file_id=None,
         )
         db.set_setting(f"camstore_map:{new_pid}", cs_pid)
         action_lbl = "បាននាំចូល"
+    _CS_STOCK_CACHE["ts"] = 0.0
     context.user_data.pop("cs_import_prod", None)
     await update.message.reply_text(
         f"✅ {action_lbl} <b>{html.escape(str(p['name']))}</b> ក្នុងតម្លៃ <b>{fmt_price(sell_price)}</b> រួចរាល់!\n"
@@ -6036,11 +6207,11 @@ async def show_admin_product_detail(
 
     context.user_data["admin_last_cat"] = p["category"]
     photo_status = "មានរូបភាព ✅" if p.get("image_file_id") else "មិនទាន់មាន ❌"
-    desc = p.get("description") or "<i>(ទទេ)</i>"
+    desc = html.escape(str(p.get("description"))) if p.get("description") else "<i>(ទទេ)</i>"
     text = (
         f"{notice}"
-        f"📱 <b>កែសម្រួលទំនិញ៖ {p['name']}</b>\n"
-        f"🏷️ ម៉ាក៖ <b>{p['category']}</b>\n"
+        f"📱 <b>កែសម្រួលទំនិញ៖ {html.escape(str(p['name']))}</b>\n"
+        f"🏷️ ម៉ាក៖ <b>{html.escape(str(p['category']))}</b>\n"
         f"💵 តម្លៃ៖ <b>{fmt_price(p['price'])}</b>\n"
         f"📦 ស្តុក៖ <b>{p['stock']}</b>\n"
         f"🖼️ រូបភាព៖ <b>{photo_status}</b>\n"
@@ -8242,9 +8413,11 @@ def _verify_tg_webapp_init_data(init_data: str) -> dict | None:
 def _deliver_camstore_sync(user_id: int, order_id: int, prod: dict, qty: int) -> tuple[bool, str]:
     """Deliver CamStore digital item synchronously from Mini App worker thread."""
     import order_notifier
+
     total = round(float(prod["price"]) * qty, 2)
-    cs_pid = db.get_setting(f"camstore_map:{prod['id']}")
-    if not CAMSTORE_API_KEY or not cs_pid:
+    prod_id = int(prod["id"])
+    cs_pid = db.get_setting(f"camstore_map:{prod_id}")
+    if not cs_pid:
         order_notifier.notify_customer_order_sync(
             user_id=user_id,
             order_id=order_id,
@@ -8257,10 +8430,17 @@ def _deliver_camstore_sync(user_id: int, order_id: int, prod: dict, qty: int) ->
             bot_token=BOT_TOKEN,
         )
         return True, ""
-    cs_res = _camstore_buy(cs_pid, qty)
-    logger.info("MiniApp CamStore buy order #%s pid=%s cs_pid=%s -> %s", order_id, prod["id"], cs_pid, cs_res)
-    if cs_res and cs_res.get("ok") and cs_res.get("delivered_data"):
-        delivered_txt = str(cs_res["delivered_data"])[:3500]
+
+    bought_key = f"cs_bought:{order_id}:{prod_id}"
+    if db.get_setting(bought_key):
+        logger.info("MiniApp CamStore buy already processed for order #%s pid=%s", order_id, prod_id)
+        return True, ""
+
+    cs_res = _camstore_buy(str(cs_pid), qty)
+    logger.info("MiniApp CamStore buy order #%s pid=%s cs_pid=%s -> %s", order_id, prod_id, cs_pid, cs_res)
+    delivered_txt = _format_camstore_delivered_data((cs_res or {}).get("delivered_data"))[:3500]
+    if cs_res and cs_res.get("ok") and delivered_txt:
+        db.set_setting(bought_key, "1")
         db.update_order_status(order_id, "completed")
         order_notifier.notify_customer_order_sync(
             user_id=user_id,
@@ -8275,20 +8455,44 @@ def _deliver_camstore_sync(user_id: int, order_id: int, prod: dict, qty: int) ->
             bot_token=BOT_TOKEN,
         )
         return True, delivered_txt
-    err = (cs_res or {}).get("error") or str(cs_res) or "Unknown error"
-    if "stock" in err.lower() or "out" in err.lower():
-        db.update_product_stock(int(prod["id"]), 0)
+
+    err_kind, err_detail = _camstore_error_kind(cs_res)
+    if err_kind == "out_of_stock":
+        db.update_product_stock(prod_id, 0)
         _CS_STOCK_CACHE["ts"] = 0.0
+    else:
+        cur_p = db.get_product(prod_id)
+        if cur_p:
+            db.update_product_stock(prod_id, int(cur_p.get("stock", 0)) + qty)
+
     refund = round(float(prod["price"]) * qty, 2)
     new_bal = db.add_user_credit(user_id, refund)
     db.update_order_status(order_id, "cancelled")
+
+    if err_kind == "out_of_stock":
+        user_hdr = f"⚠️ <b>សូមអភ័យទោស! ទំនិញ #{order_id} អស់ស្តុកនៅប្រព័ន្ធមេហើយ</b>"
+        short_err = f"អស់ស្តុកនៅប្រព័ន្ធមេ! បានសង {fmt_price(refund)} ចូល Credit វិញហើយ។"
+    else:
+        user_hdr = f"⚠️ <b>សូមអភ័យទោស! ប្រព័ន្ធផ្គត់ផ្គង់ទំនិញ #{order_id} មានបញ្ហាបណ្ដោះអាសន្ន</b>"
+        short_err = f"ប្រព័ន្ធផ្គត់ផ្គង់មានបញ្ហាបណ្ដោះអាសន្ន! បានសង {fmt_price(refund)} ចូល Credit វិញហើយ។"
+
     _send_telegram_sync(
         user_id,
-        f"⚠️ <b>សូមអភ័យទោស! ទំនិញ #{order_id} អស់ស្តុកនៅប្រព័ន្ធមេហើយ</b>\n\n"
+        f"{user_hdr}\n\n"
         f"💰 ប្រព័ន្ធបានបង្វិលទឹកប្រាក់ <b>{fmt_price(refund)}</b> ចូល Credit របស់អ្នកវិញហើយ!\n"
         f"🪙 Credit បច្ចុប្បន្ន៖ <b>{fmt_price(new_bal)}</b>",
     )
-    return False, f"អស់ស្តុកនៅប្រព័ន្ធមេ! បានសង {fmt_price(refund)} ចូល Credit វិញហើយ។"
+    threading.Thread(
+        target=_notify_admins_sync,
+        args=(
+            f"⚠️ <b>Mini App CamStore KH បរាជ័យសម្រាប់ #{order_id}</b>\n"
+            f"📦 {html.escape(str(prod['name']))} x{qty} (CS:{html.escape(str(cs_pid))})\n"
+            f"❌ <code>{html.escape(err_detail[:280])}</code>\n"
+            f"💰 បានបង្វិល {fmt_price(refund)} ចូល Credit ភ្ញៀវវិញរួចរាល់។",
+        ),
+        daemon=True,
+    ).start()
+    return False, short_err
 
 
 def start_health_server() -> None:
@@ -8647,10 +8851,14 @@ def start_health_server() -> None:
                     if not p or not p.get("is_active", 1):
                         _send_json(self, 404, {"ok": False, "error": "រកមិនឃើញទំនិញទេ"})
                         return
+                    is_camstore = bool(db.get_setting(f"camstore_map:{pid}"))
+                    if is_camstore:
+                        _sync_camstore_stock_sync([p], force=True)
+                        p = db.get_product(pid) or p
                     if int(p["stock"]) < qty:
                         _send_json(self, 400, {"ok": False, "error": f"ស្តុកនៅសល់តែ {p['stock']}"})
                         return
-                    is_digital = bool(db.get_setting(f"camstore_map:{pid}")) or str(p.get("category", "")).strip().lower() == "digital tools"
+                    is_digital = is_camstore or str(p.get("category", "")).strip().lower() == "digital tools"
                     if not is_digital and (not phone_in or not addr_in):
                         _send_json(self, 400, {"ok": False, "error": "សូមបញ្ចូលលេខទូរស័ព្ទ និងទីតាំងដឹកជញ្ជូន!"})
                         return
@@ -9454,7 +9662,7 @@ def main() -> None:
         CallbackQueryHandler(checkout_cancel, pattern="^checkout:cancel$"),
         CallbackQueryHandler(
             end_conv_and_route,
-            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|support:|br:|br_adm:|aio:|aio_adm:|yl:|yl_adm:|admin:menu|admin:list_prod|admin:orders|admin:stock_bc:|admin:refunds|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu)",
+            pattern="^(menu:|shop:|cart:|orders:|free:|tools:|reseller:|support:|br:|br_adm:|aio:|aio_adm:|yl:|yl_adm:|admin:menu|admin:list_prod|admin:orders|admin:stock_bc:|admin:refunds|admin:free_menu|admin:free_detail:|admin:free_items:|admin:free_item:|admin:ar_menu|admin:tools_menu|admin:tool_detail:|admin:resellers|admin:reseller_detail:|admin:camstore_menu|admin:cs_refresh|admin:cs_clear_search|admin:cs_page:|admin:cs_del:)",
         ),
     ]
 
@@ -9708,7 +9916,10 @@ def main() -> None:
         ],
         states={
             RESELLER_SET_DISC: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_reseller_disc_save)],
-            CAMSTORE_IMPORT_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_import_save)],
+            CAMSTORE_IMPORT_PRICE: [
+                CallbackQueryHandler(admin_camstore_delete_in_conv, pattern="^admin:cs_del:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_import_save),
+            ],
             CAMSTORE_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_camstore_search_run)],
             ADMIN_CREDIT_UID: [
                 CallbackQueryHandler(admin_add_credit_uid, pattern="^admin:ac_uid:"),
