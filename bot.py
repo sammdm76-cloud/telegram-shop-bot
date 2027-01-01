@@ -3865,6 +3865,7 @@ async def show_admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             [InlineKeyboardButton("🔍 SICKW Check IMEI", callback_data="sickw_adm:menu", style="success")],
             [InlineKeyboardButton("💰 គ្រប់គ្រង Credit / បង្កកគណនី", callback_data="admin:add_credit", style="success")],
             [InlineKeyboardButton("🤖 Auto-Reply (តបឆាតស្វ័យប្រវត្តិ)", callback_data="admin:ar_menu", style="primary")],
+            [InlineKeyboardButton("🎧 Customer Support (Free Rules)", callback_data="admin:cs_menu", style="primary")],
             [InlineKeyboardButton("🛡️ សុវត្ថិភាព & ចាក់សោ Bot (Security)", callback_data="admin:security", style="danger")],
             [InlineKeyboardButton("🏠 ទំព័រដើម", callback_data="menu:home", style="danger")],
         ]
@@ -4439,11 +4440,28 @@ async def admin_ar_add_reply(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def auto_reply_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Auto-reply to customer free-text questions (products, keywords, or forward to Admin)."""
+    """Auto-reply to customer free-text questions (Customer Support engine + legacy fallback)."""
     if not update.message or not update.message.text:
         return
     user = update.effective_user
     _record_user_safe(user)
+
+    try:
+        import support_module
+
+        handled = await support_module.handle_customer_support(
+            update,
+            context,
+            is_admin_fn=is_admin,
+            admin_ids=list(ADMIN_IDS),
+            admin_contact_url=ADMIN_CONTACT_URL,
+            currency=CURRENCY,
+        )
+        if handled:
+            return
+    except Exception as exc:
+        logger.warning("Customer support handler error (falling back): %s", exc)
+
     raw = update.message.text.strip()
     q_low = raw.lower()
 
@@ -7014,6 +7032,11 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             return
         if data == "admin:menu":
             await show_admin_menu(update, context)
+        elif data.startswith("admin:cs_"):
+            import support_module
+
+            await support_module.handle_cs_admin_callback(update, context, is_admin)
+            return
         elif data == "admin:security":
             await show_security_menu(update, context)
         elif data == "admin:sec_lock":
@@ -9214,6 +9237,37 @@ async def post_init(application: Application) -> None:
     asyncio.create_task(_auto_backup_loop(application))
 
 
+async def testsupport_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Admin-only command to test the Customer Support engine without affecting customers."""
+    user = update.effective_user
+    if not user or not is_admin(user.id):
+        if update.message:
+            await update.message.reply_text("⛔ Admin only!")
+        return
+    query_text = " ".join(context.args).strip() if context.args else ""
+    if not query_text:
+        if update.message:
+            await update.message.reply_text(
+                "🧪 <b>Customer Support Test Command</b>\n\n"
+                "Usage: <code>/testsupport តើជួល UnlockTool តម្លៃប៉ុន្មាន?</code>\n"
+                "Or: <code>/testsupport How to deposit via Bakong KHQR?</code>",
+                parse_mode="HTML",
+            )
+        return
+    import support_module
+
+    await support_module.handle_customer_support(
+        update,
+        context,
+        is_admin_fn=is_admin,
+        admin_ids=list(ADMIN_IDS),
+        admin_contact_url=ADMIN_CONTACT_URL,
+        currency=CURRENCY,
+        force_test=True,
+        override_text=query_text,
+    )
+
+
 def main() -> None:
     if not BOT_TOKEN or BOT_TOKEN == "YOUR_TELEGRAM_BOT_TOKEN_HERE":
         raise SystemExit(
@@ -9221,6 +9275,9 @@ def main() -> None:
         )
 
     db.init_db()
+    import support_db
+
+    support_db.init_support_db()
 
     app = (
         Application.builder()
@@ -9619,6 +9676,7 @@ def main() -> None:
     )
     import sickw_module
     sickw_module.register_sickw_handlers(app, is_admin, CURRENCY)
+    app.add_handler(CommandHandler("testsupport", testsupport_cmd))
     app.add_handler(MessageHandler(quick_btn_filter, quick_reply_router))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply_handler))
     app.add_handler(CallbackQueryHandler(credit_check_khqr_cb, pattern="^credit:check_khqr:"))
