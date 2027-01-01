@@ -118,6 +118,7 @@ ADMIN_CREDIT_UID, ADMIN_CREDIT_AMT = range(65, 67)
 REFUND_ORDER_ID, REFUND_REASON, REFUND_PROOF = range(67, 70)
 RENT_DELIVER_INFO, RENT_DELIVER_DATES = range(70, 72)
 STOCK_BC_EDIT = 72
+STOCK_BC_TARGET_UID = 73
 
 DEAL_TYPE_LABELS = {
     "rent": "⏳ ជួល (Rent)",
@@ -4110,6 +4111,13 @@ async def _render_stock_bc_preview(
                     style="success",
                 )
             ],
+            [
+                InlineKeyboardButton(
+                    "👤 ផ្ញើទៅភ្ញៀវម្នាក់ (រើសភ្ញៀវ / User ID)",
+                    callback_data=f"admin:stock_bc:one:{kind}:{item_id}",
+                    style="primary",
+                )
+            ],
             edit_row,
             [
                 InlineKeyboardButton("🔄 រើសផលិតផលផ្សេង", callback_data="admin:stock_bc:menu:0", style="primary"),
@@ -4174,6 +4182,180 @@ async def admin_stock_bc_edit_save(update: Update, context: ContextTypes.DEFAULT
     context.user_data["stock_bc_custom_text"] = {"kind": kind, "item_id": item_id, "text": txt}
     await _render_stock_bc_preview(update, context, kind, item_id)
     return ConversationHandler.END
+
+
+async def _send_stock_bc_to_users(
+    context: ContextTypes.DEFAULT_TYPE,
+    kind: str,
+    item_id: str | int,
+    user_ids: list[int],
+    consume_custom: bool = True,
+) -> tuple[int, int, str | None]:
+    msg_text, msg_markup, err = _build_stock_bc_payload(kind, item_id)
+    if err or not msg_markup:
+        return 0, 0, err or "Error"
+    custom = (
+        context.user_data.pop("stock_bc_custom_text", None)
+        if consume_custom
+        else context.user_data.get("stock_bc_custom_text")
+    )
+    if isinstance(custom, dict) and custom.get("kind") == kind and str(custom.get("item_id", "")) == str(item_id) and custom.get("text"):
+        msg_text = html.escape(str(custom["text"]))
+    sent_ok = 0
+    blocked_cnt = 0
+    for uid in user_ids:
+        try:
+            await context.bot.send_message(
+                chat_id=uid,
+                text=msg_text,
+                reply_markup=msg_markup,
+                parse_mode="HTML",
+            )
+            sent_ok += 1
+        except RetryAfter as ra:
+            await asyncio.sleep(float(getattr(ra, "retry_after", 2)) + 0.5)
+            try:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=msg_text,
+                    reply_markup=msg_markup,
+                    parse_mode="HTML",
+                )
+                sent_ok += 1
+            except Exception:
+                pass
+        except Forbidden:
+            blocked_cnt += 1
+        except Exception:
+            pass
+        if len(user_ids) > 1:
+            await asyncio.sleep(0.05)
+    return sent_ok, blocked_cnt, None
+
+
+async def admin_stock_bc_one_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    q = update.callback_query
+    parts = (q.data or "").split(":")
+    if len(parts) < 5:
+        await q.answer("⚠️ Invalid request", show_alert=True)
+        return ConversationHandler.END
+    kind, item_id = parts[3], parts[4]
+    context.user_data["stock_bc_target"] = {"kind": kind, "item_id": item_id}
+    await q.answer()
+    users = db.get_recent_users(12) if hasattr(db, "get_recent_users") else []
+    rows = []
+    for u in users:
+        nm = str(u.get("first_name") or u["user_id"])[:22]
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"👤 {nm} ({u['user_id']})",
+                    callback_data=f"admin:stock_bc:one_send:{kind}:{item_id}:{u['user_id']}",
+                    style="primary",
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton("🔙 ត្រឡប់ទៅ Preview", callback_data=f"admin:stock_bc:pick:{kind}:{item_id}", style="danger")])
+    await send_or_edit(
+        update,
+        "👤 <b>ផ្ញើសារទំនិញទៅកាន់ភ្ញៀវម្នាក់ៗ</b>\n\n"
+        "សូមចុចជ្រើសរើសភ្ញៀវខាងក្រោម ឬ <b>វាយបញ្ចូល Telegram User ID</b> របស់ភ្ញៀវ\n"
+        "<i>(អាចវាយ ID ច្រើនដកឃ្លា ឬផ្តាច់ដោយសញ្ញា <code>,</code> ក៏បាន)</i>៖",
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
+    return STOCK_BC_TARGET_UID
+
+
+async def admin_stock_bc_one_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    context.user_data.pop("stock_bc_target", None)
+    await _handle_stock_broadcast_cb(update, context, update.callback_query.data or "")
+    return ConversationHandler.END
+
+
+async def _finish_stock_bc_one(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    kind: str,
+    item_id: str,
+    target_uids: list[int],
+) -> int:
+    sent_ok, blocked_cnt, err = await _send_stock_bc_to_users(
+        context, kind, item_id, target_uids, consume_custom=False
+    )
+    if err:
+        if update.callback_query:
+            await update.callback_query.answer("⚠️ " + err, show_alert=True)
+        else:
+            await update.message.reply_text("⚠️ " + err)
+        return ConversationHandler.END
+
+    uid_label = ", ".join(f"<code>{u}</code>" for u in target_uids[:5])
+    if len(target_uids) > 5:
+        uid_label += f" ... (+{len(target_uids) - 5})"
+    status_line = (
+        f"✅ <b>បានផ្ញើសារទំនិញទៅកាន់ភ្ញៀវរួចរាល់!</b>\n\n"
+        f"👤 គោលដៅ៖ {uid_label}\n"
+        f"📨 ជោគជ័យ៖ <b>{sent_ok}/{len(target_uids)}</b> នាក់"
+    )
+    if blocked_cnt:
+        status_line += f"\n🚫 ភ្ញៀវបានប្លុក Bot៖ <b>{blocked_cnt}</b> នាក់"
+    elif sent_ok == 0:
+        status_line += "\n⚠️ មិនអាចផ្ញើបានទេ (ភ្ញៀវប្រហែលជាមិនទាន់ធ្លាប់ចុច /start Bot ឬ ID មិនត្រឹមត្រូវ)។"
+
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("👤 ផ្ញើទៅភ្ញៀវម្នាក់ទៀត", callback_data=f"admin:stock_bc:one:{kind}:{item_id}", style="primary")],
+            [InlineKeyboardButton("🔔 រើសផលិតផលផ្សេងទៀត", callback_data="admin:stock_bc:menu:0", style="success")],
+            [InlineKeyboardButton("🔧 ត្រឡប់ទៅផ្ទាំង Admin", callback_data="admin:menu")],
+        ]
+    )
+    if update.callback_query:
+        await send_or_edit(update, status_line, reply_markup=kb)
+    elif update.message:
+        await update.message.reply_text(status_line, reply_markup=kb, parse_mode="HTML")
+    return ConversationHandler.END
+
+
+async def admin_stock_bc_one_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    q = update.callback_query
+    parts = (q.data or "").split(":")
+    if len(parts) < 6 or not parts[5].lstrip("-").isdigit():
+        await q.answer("⚠️ Invalid user ID", show_alert=True)
+        return ConversationHandler.END
+    kind, item_id, uid = parts[3], parts[4], int(parts[5])
+    context.user_data.pop("stock_bc_target", None)
+    await q.answer()
+    return await _finish_stock_bc_one(update, context, kind, item_id, [uid])
+
+
+async def admin_stock_bc_one_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not is_admin(update.effective_user.id):
+        return ConversationHandler.END
+    meta = context.user_data.get("stock_bc_target") or {}
+    kind = str(meta.get("kind") or "")
+    item_id = str(meta.get("item_id") or "")
+    raw = (update.message.text or "").strip()
+    tokens = [t.strip() for t in re.split(r"[\s,;]+", raw) if t.strip()]
+    target_uids: list[int] = []
+    for t in tokens:
+        if t.lstrip("-").isdigit():
+            uid = int(t)
+            if uid not in target_uids:
+                target_uids.append(uid)
+    if not target_uids or not kind or not item_id:
+        await update.message.reply_text(
+            "⚠️ សូមវាយបញ្ចូល Telegram User ID ជាលេខឱ្យបានត្រឹមត្រូវ (ឧ. <code>123456789</code>)៖",
+            parse_mode="HTML",
+        )
+        return STOCK_BC_TARGET_UID
+    context.user_data.pop("stock_bc_target", None)
+    return await _finish_stock_bc_one(update, context, kind, item_id, target_uids)
 
 
 async def _handle_stock_broadcast_cb(
@@ -4311,47 +4493,18 @@ async def _handle_stock_broadcast_cb(
 
     if action == "send" and len(parts) >= 5:
         kind, item_id = parts[3], parts[4]
-        msg_text, msg_markup, err = _build_stock_bc_payload(kind, item_id)
-        if err or not msg_markup:
-            await update.callback_query.answer("⚠️ " + (err or "Error"), show_alert=True)
-            return
-        custom = context.user_data.pop("stock_bc_custom_text", None)
-        if isinstance(custom, dict) and custom.get("kind") == kind and str(custom.get("item_id", "")) == str(item_id) and custom.get("text"):
-            msg_text = html.escape(str(custom["text"]))
         await update.callback_query.answer()
         user_ids = db.get_all_user_ids() if hasattr(db, "get_all_user_ids") else []
         await send_or_edit(
             update,
             f"⏳ កំពុងផ្ញើប្រកាសស្តុកថ្មីទៅកាន់ភ្ញៀវ <b>{len(user_ids)}</b> នាក់...",
         )
-        sent_ok = 0
-        blocked_cnt = 0
-        for uid in user_ids:
-            try:
-                await context.bot.send_message(
-                    chat_id=uid,
-                    text=msg_text,
-                    reply_markup=msg_markup,
-                    parse_mode="HTML",
-                )
-                sent_ok += 1
-            except RetryAfter as ra:
-                await asyncio.sleep(float(getattr(ra, "retry_after", 2)) + 0.5)
-                try:
-                    await context.bot.send_message(
-                        chat_id=uid,
-                        text=msg_text,
-                        reply_markup=msg_markup,
-                        parse_mode="HTML",
-                    )
-                    sent_ok += 1
-                except Exception:
-                    pass
-            except Forbidden:
-                blocked_cnt += 1
-            except Exception:
-                pass
-            await asyncio.sleep(0.05)
+        sent_ok, blocked_cnt, err = await _send_stock_bc_to_users(
+            context, kind, item_id, user_ids, consume_custom=True
+        )
+        if err:
+            await send_or_edit(update, f"⚠️ {err}")
+            return
         await send_or_edit(
             update,
             f"✅ <b>បានផ្ញើប្រកាសស្តុកថ្មីរួចរាល់!</b>\n\n"
@@ -9660,6 +9813,18 @@ def main() -> None:
         allow_reentry=True,
     )
     app.add_handler(stock_bc_edit_conv)
+    stock_bc_one_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(admin_stock_bc_one_start, pattern="^admin:stock_bc:one:")],
+        states={
+            STOCK_BC_TARGET_UID: [
+                CallbackQueryHandler(admin_stock_bc_one_cb, pattern="^admin:stock_bc:one_send:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, admin_stock_bc_one_text),
+            ],
+        },
+        fallbacks=[CallbackQueryHandler(admin_stock_bc_one_cancel, pattern="^admin:stock_bc:pick:")] + common_fallbacks,
+        allow_reentry=True,
+    )
+    app.add_handler(stock_bc_one_conv)
     import buy_rent_module
     buy_rent_module.register_buy_rent_handlers(app, is_admin, list(ADMIN_IDS), CURRENCY)
     import all_in_one_module
