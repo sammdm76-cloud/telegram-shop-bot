@@ -4065,7 +4065,6 @@ def _build_stock_bc_payload(kind: str, item_id: str | int) -> tuple[str, InlineK
     target_url = f"{webapp_url}{sep}{param}"
 
     text = (
-        f"🔥 <b>ស្តុកថ្មីទើបចូលហ៊ុយៗ! ({html.escape(SHOP_NAME)})</b>\n\n"
         f"📦 ផលិតផល៖ <b>{html.escape(name)}</b>\n"
         f"📂 ប្រភេទ៖ <b>{html.escape(cat)}</b>\n"
         f"💵 តម្លៃ៖ <b>{fmt_price(price)}</b>\n"
