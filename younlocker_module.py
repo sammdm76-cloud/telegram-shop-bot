@@ -1257,9 +1257,15 @@ def register_younlocker_handlers(
         total = len(orders)
         max_page = max(0, (total - 1) // per_page)
         page = max(0, min(page, max_page))
+        context.user_data["yl_ord_back_cb"] = f"yl_adm:orders:{status_filter}:{page}"
         chunk = orders[page * per_page : (page + 1) * per_page]
         rows = [
-            [InlineKeyboardButton(f"#{o['order_code']} • {YL_STATUS_BADGES.get(o['api_status'], o['api_status'])}", callback_data=f"yl_adm:ord:{o['id']}")]
+            [
+                InlineKeyboardButton(
+                    f"#{o['order_code']} • {YL_STATUS_BADGES.get(o['api_status'], o['api_status'])}",
+                    callback_data=f"yl_adm:ord:{o['id']}:{status_filter}:{page}",
+                )
+            ]
             for o in chunk
         ]
         nav = []
@@ -1401,9 +1407,10 @@ def register_younlocker_handlers(
         await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
 
     async def show_admin_order_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, oid: int) -> None:
+        back_cb = str(context.user_data.get("yl_ord_back_cb") or "yl_adm:orders:ALL:0")
         o = yldb.get_order(oid)
         if not o:
-            await _edit_or_send(update, "⚠️ រកមិនឃើញ Order ទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:orders:0")]]))
+            await _edit_or_send(update, "⚠️ រកមិនឃើញ Order ទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data=back_cb, style="danger")]]))
             return
         badge = YL_STATUS_BADGES.get(o["api_status"], o["api_status"])
         txt = (
@@ -1424,7 +1431,7 @@ def register_younlocker_handlers(
             rows.append([InlineKeyboardButton("🔁 Retry Customer Delivery", callback_data=f"yl_adm:retry_del:{oid}", style="danger")])
         if o.get("api_reference_id") and o["api_status"] in ("SUBMITTED", "IN_PROGRESS"):
             rows.append([InlineKeyboardButton("🔄 Check Status", callback_data=f"yl_adm:chk_one:{oid}", style="primary")])
-        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:orders:ALL:0", style="danger")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data=back_cb, style="danger")])
         await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
 
     # ---------------- CALLBACK ROUTER ----------------
@@ -1714,7 +1721,11 @@ def register_younlocker_handlers(
             await show_admin_payment_detail(update, context, md5)
         elif data.startswith("yl_adm:ord:"):
             await q.answer()
-            await show_admin_order_detail(update, context, int(data.rsplit(":", 1)[1]))
+            parts = data.split(":")
+            oid = int(parts[2])
+            if len(parts) >= 5 and parts[4].isdigit():
+                context.user_data["yl_ord_back_cb"] = f"yl_adm:orders:{parts[3]}:{int(parts[4])}"
+            await show_admin_order_detail(update, context, oid)
         elif data.startswith("yl_adm:submit:"):
             oid = int(data.rsplit(":", 1)[1])
             lock_key = (0, f"yl_adm_sub:{oid}")

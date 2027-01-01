@@ -6399,7 +6399,9 @@ def _fmt_admin_order_status(status: str) -> str:
     return mapping.get(st, status)
 
 
-async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def show_admin_orders(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, page: int = 0
+) -> None:
     if not is_admin(update.effective_user.id):
         return
     if hasattr(db, "_READ_CACHE"):
@@ -6407,7 +6409,7 @@ async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     import buy_rent_db as brdb
 
     unified: list[dict] = []
-    for bo in brdb.list_br_orders(None, limit=15):
+    for bo in brdb.list_br_orders(None, limit=40):
         dur = f" ({bo['rental_duration']})" if bo.get("rental_duration") else ""
         unified.append(
             {
@@ -6422,7 +6424,7 @@ async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 "status": str(bo["status"]),
             }
         )
-    for o in db.get_recent_orders(15):
+    for o in db.get_recent_orders(40):
         full_o = db.get_order(o["id"]) if hasattr(db, "get_order") else None
         items = (full_o or {}).get("items", [])
         pname = ", ".join(f"{it.get('product_name', 'Item')} x{it.get('quantity', 1)}" for it in items) or "Shop Order"
@@ -6443,18 +6445,30 @@ async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         )
 
     unified.sort(key=lambda x: x["date"], reverse=True)
-    latest = unified[:12]
+    per_page = 10
+    total = len(unified)
+    max_page = max(0, (total - 1) // per_page)
+    page = max(0, min(int(page), max_page))
+    latest = unified[page * per_page : (page + 1) * per_page]
 
-    rows = [[InlineKeyboardButton("🔄 Refresh Orders", callback_data="admin:orders", style="success")]]
-    lines = [f"🧾 <b>ការកម្ម៉ង់ថ្មីៗទាំងអស់ ({len(latest)}/{len(unified)})</b>\n"]
-    for idx, item in enumerate(latest, 1):
+    context.user_data["admin_orders_page"] = page
+    context.user_data["br_ord_back_cb"] = f"admin:orders:{page}"
+
+    rows = [[InlineKeyboardButton("🔄 Refresh Orders", callback_data=f"admin:orders:{page}", style="success")]]
+    lines = [f"🧾 <b>ការកម្ម៉ង់ថ្មីៗទាំងអស់ ({len(latest)}/{total} • ទំព័រ {page + 1}/{max_page + 1})</b>\n"]
+    start_num = page * per_page + 1
+    for idx, item in enumerate(latest, start_num):
         st_lbl = _fmt_admin_order_status(item["status"])
         lines.append(
             f"{idx}. <b>#{html.escape(item['code'])}</b> | User: <code>{item['user_id']}</code>\n"
             f"   🛠️ {html.escape(item['name'][:45])} • <b>{html.escape(item['type_lbl'])}</b>\n"
             f"   💵 <b>{fmt_price(item['amount'])}</b> • {st_lbl} • <code>{html.escape(item['date'])}</code>"
         )
-        cb = f"br_adm:ord_view:{item['id']}" if item["kind"] == "br" else f"admin:ord_detail:{item['id']}"
+        cb = (
+            f"br_adm:ord_view:{item['id']}:adm:{page}"
+            if item["kind"] == "br"
+            else f"admin:ord_detail:{item['id']}:{page}"
+        )
         rows.append(
             [
                 InlineKeyboardButton(
@@ -6466,22 +6480,35 @@ async def show_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         )
     if not latest:
         lines.append("មិនទាន់មានការកម្ម៉ង់នៅឡើយទេ។")
+    nav_row = []
+    if page > 0:
+        nav_row.append(InlineKeyboardButton("⬅️ មុន", callback_data=f"admin:orders:{page - 1}"))
+    if page < max_page:
+        nav_row.append(InlineKeyboardButton("➡️ បន្ទាប់", callback_data=f"admin:orders:{page + 1}"))
+    if nav_row:
+        rows.append(nav_row)
     rows.append([InlineKeyboardButton("🗑️ លុបការកម្ម៉ង់ចាស់ (Clear Orders)", callback_data="admin:clear_orders_menu", style="danger")])
     rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data="admin:menu", style="danger")])
     await send_or_edit(update, "\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
 
 
 async def show_admin_legacy_order_detail(
-    update: Update, context: ContextTypes.DEFAULT_TYPE, order_id: int
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    order_id: int,
+    page: int | None = None,
 ) -> None:
     if not is_admin(update.effective_user.id):
         return
+    pg = int(page if page is not None else context.user_data.get("admin_orders_page", 0))
+    context.user_data["admin_orders_page"] = pg
+    back_cb = f"admin:orders:{pg}"
     o = db.get_order(order_id)
     if not o:
         await send_or_edit(
             update,
             "⚠️ រកមិនឃើញ Order នេះទេ។",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="admin:orders")]]),
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data=back_cb)]]),
         )
         return
     items = o.get("items") or []
@@ -6505,8 +6532,8 @@ async def show_admin_legacy_order_detail(
                 InlineKeyboardButton("🎉 Completed", callback_data=f"admin:ord_status:{order_id}:completed", style="primary"),
                 InlineKeyboardButton("❌ Rejected", callback_data=f"admin:ord_status:{order_id}:cancelled", style="danger"),
             ],
-            [InlineKeyboardButton("🔄 Refresh", callback_data=f"admin:ord_detail:{order_id}")],
-            [InlineKeyboardButton("🔙 ត្រឡប់ Orders", callback_data="admin:orders")],
+            [InlineKeyboardButton("🔄 Refresh", callback_data=f"admin:ord_detail:{order_id}:{pg}")],
+            [InlineKeyboardButton("🔙 ត្រឡប់ Orders", callback_data=back_cb, style="danger")],
         ]
     )
     await send_or_edit(update, txt, reply_markup=kb)
@@ -7464,8 +7491,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await show_admin_category_products(update, context, last_cat)
             else:
                 await show_admin_products(update, context)
-        elif data == "admin:orders":
-            await show_admin_orders(update, context)
+        elif data == "admin:orders" or data.startswith("admin:orders:"):
+            pg = int(data.split("admin:orders:", 1)[1]) if data.startswith("admin:orders:") else 0
+            await show_admin_orders(update, context, page=pg)
         elif data == "admin:dedup_prods":
             seen = set()
             removed = 0
@@ -7782,8 +7810,10 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.answer("🗑️ បានលុបរួចរាល់!", show_alert=False)
             await show_admin_free_menu(update, context)
         elif data.startswith("admin:ord_detail:"):
-            oid = int(data.split("admin:ord_detail:", 1)[1])
-            await show_admin_legacy_order_detail(update, context, oid)
+            parts = data.split(":")
+            oid = int(parts[2])
+            pg = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else None
+            await show_admin_legacy_order_detail(update, context, oid, page=pg)
         elif data == "admin:clear_orders_menu":
             await send_or_edit(
                 update,
@@ -7831,7 +7861,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             except Exception:
                 pass
             await query.answer("✅ បានលុបការកម្ម៉ង់រួចរាល់!", show_alert=True)
-            await show_admin_orders(update, context)
+            await show_admin_orders(update, context, page=0)
         elif data.startswith("admin:ord_status:"):
             _, _, ord_id_str, new_status = data.split(":")
             ord_id = int(ord_id_str)
@@ -7853,7 +7883,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                         context.bot, int(order["user_id"]), ord_id, order.get("items", [])
                     )
             if query.message and not query.message.photo:
-                await show_admin_orders(update, context)
+                await show_admin_orders(
+                    update, context, page=int(context.user_data.get("admin_orders_page", 0))
+                )
     if data.startswith(("br:", "br_adm:")):
         br_router = context.bot_data.get("_br_callback_router")
         if br_router:

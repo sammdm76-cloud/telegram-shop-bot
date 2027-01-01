@@ -1236,9 +1236,15 @@ def register_buy_rent_handlers(
         per_page = 8
         max_page = max(0, (len(orders) - 1) // per_page)
         page = max(0, min(page, max_page))
+        context.user_data["br_ord_back_cb"] = f"br_adm:ords:{status}:{page}"
         chunk = orders[page * per_page : (page + 1) * per_page]
         rows = [
-            [InlineKeyboardButton(f"{STATUS_BADGES.get(o['status'], o['status'])} • #{o['order_code']} • {_fmt(o['amount_paid'], currency)}", callback_data=f"br_adm:ord_view:{o['id']}")]
+            [
+                InlineKeyboardButton(
+                    f"{STATUS_BADGES.get(o['status'], o['status'])} • #{o['order_code']} • {_fmt(o['amount_paid'], currency)}",
+                    callback_data=f"br_adm:ord_view:{o['id']}:br:{status}:{page}",
+                )
+            ]
             for o in chunk
         ]
         nav = []
@@ -1254,9 +1260,10 @@ def register_buy_rent_handlers(
     async def show_admin_order_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, oid: int) -> None:
         if not is_admin_fn(update.effective_user.id):
             return
+        back_cb = str(context.user_data.get("br_ord_back_cb") or "br_adm:menu")
         o = brdb.get_br_order(oid)
         if not o:
-            await _edit_or_send(update, "⚠️ រកមិនឃើញ Order ទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu")]]))
+            await _edit_or_send(update, "⚠️ រកមិនឃើញ Order ទេ។", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data=back_cb, style="danger")]]))
             return
         d = brdb.get_br_order_delivery(oid)
         uname = f"@{o['username']}" if o.get("username") else f"ID: {o['user_id']}"
@@ -1289,7 +1296,7 @@ def register_buy_rent_handlers(
         elif o["status"] == "DELIVERY_FAILED":
             rows.append([InlineKeyboardButton("🔁 Retry Delivery (No Re-charge)", callback_data=f"br_adm:retry:{oid}", style="success")])
         rows.append([InlineKeyboardButton("📜 Status History", callback_data=f"br_adm:ord_hist:{oid}")])
-        rows.append([InlineKeyboardButton("🔙 ត្រឡប់", callback_data="br_adm:menu")])
+        rows.append([InlineKeyboardButton("🔙 ត្រឡប់ក្រោយ", callback_data=back_cb, style="danger")])
         await _edit_or_send(update, txt, InlineKeyboardMarkup(rows))
 
     # ---------------- ADD TOOL WIZARD ----------------
@@ -1826,7 +1833,13 @@ def register_buy_rent_handlers(
             await show_admin_orders_list(update, context, st, int(pg))
         elif data.startswith("br_adm:ord_view:"):
             await q.answer()
-            await show_admin_order_detail(update, context, int(data.rsplit(":", 1)[1]))
+            parts = data.split(":")
+            oid = int(parts[2])
+            if len(parts) >= 5 and parts[3] == "adm" and parts[4].isdigit():
+                context.user_data["br_ord_back_cb"] = f"admin:orders:{int(parts[4])}"
+            elif len(parts) >= 6 and parts[3] == "br" and parts[5].isdigit():
+                context.user_data["br_ord_back_cb"] = f"br_adm:ords:{parts[4]}:{int(parts[5])}"
+            await show_admin_order_detail(update, context, oid)
         elif data.startswith("br_adm:mark_proc:"):
             oid = int(data.rsplit(":", 1)[1])
             brdb.update_br_order_status(oid, "PROCESSING", changed_by=uid, note="Admin started processing")
