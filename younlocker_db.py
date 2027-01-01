@@ -324,15 +324,27 @@ def sync_services(services: list[dict[str, Any]], synced_by: str = "admin") -> t
                         sid,
                     ),
                 )
-                # Update supplier_price on imported record without touching Admin selling_price
+                # Update supplier_price/name on imported record without touching Admin selling_price
                 conn.execute(
                     """
                     UPDATE yl_imported_services
-                    SET supplier_price = ?, profit = (selling_price - ?), raw_api_info = ?, updated_at = ?
+                    SET original_name = ?, supplier_price = ?, profit = (selling_price - ?), raw_api_info = ?, updated_at = ?
                     WHERE provider_id = 'younlocker' AND service_id = ?
                     """,
-                    (pprice, pprice, raw_json, now, sid),
+                    (str(s.get("service_name") or "Service"), pprice, pprice, raw_json, now, sid),
                 )
+                imp_back = conn.execute(
+                    """
+                    SELECT tool_id FROM yl_imported_services
+                    WHERE provider_id = 'younlocker' AND service_id = ? AND is_active = 1 AND is_hidden = 0
+                    """,
+                    (sid,),
+                ).fetchone()
+                if imp_back:
+                    conn.execute(
+                        "UPDATE tools SET is_available = 1, updated_at = ? WHERE id = ? AND is_deleted = 0",
+                        (now, int(imp_back["tool_id"])),
+                    )
                 updated += 1
             else:
                 conn.execute(
@@ -457,30 +469,47 @@ def import_service(service_id: str, destination: str, admin_id: int = 0) -> dict
         if existing:
             ex = dict(existing)
             tid = int(ex["tool_id"])
+            eff_price = sprice if sprice > 0 else float(ex.get("selling_price") or 0)
+            ex_profit = round(eff_price - pprice, 2)
             conn.execute(
                 """
                 UPDATE tools
-                SET name = ?, category = ?, buy_enabled = ?, buy_price = CASE WHEN buy_price > 0 THEN buy_price ELSE ? END,
+                SET name = ?, category = ?, buy_enabled = ?, buy_price = CASE WHEN ? > 0 THEN ? ELSE buy_price END,
                     buy_delivery_mode = 'INSTANT',
-                    rent_enabled = ?, rent_daily_price = CASE WHEN rent_daily_price > 0 THEN rent_daily_price ELSE ? END,
+                    rent_enabled = ?, rent_daily_price = CASE WHEN ? > 0 THEN ? ELSE rent_daily_price END,
                     rent_delivery_mode = 'INSTANT',
                     is_available = 1, is_deleted = 0, updated_at = ?
                 WHERE id = ?
                 """,
-                (svc["service_name"], cat, buy_en, sprice, rent_en, sprice, now, tid),
+                (svc["service_name"], cat, buy_en, eff_price, eff_price, rent_en, eff_price, eff_price, now, tid),
             )
-            ex_profit = round(float(ex.get("selling_price") or sprice) - pprice, 2)
             conn.execute(
                 """
                 UPDATE yl_imported_services
-                SET destination = ?, original_name = ?, supplier_price = ?, profit = ?,
+                SET destination = ?, original_name = ?, supplier_price = ?, selling_price = ?, profit = ?,
                     category = ?, raw_api_info = ?, is_active = 1, is_hidden = 0, updated_at = ?
                 WHERE id = ?
                 """,
-                (dest, svc["service_name"], pprice, ex_profit, cat, svc.get("raw_info_json") or "{}", now, int(ex["id"])),
+                (dest, svc["service_name"], pprice, eff_price, ex_profit, cat, svc.get("raw_info_json") or "{}", now, int(ex["id"])),
             )
             row = conn.execute("SELECT * FROM yl_imported_services WHERE id = ?", (int(ex["id"]),)).fetchone()
-            return dict(row)
+            out_row = dict(row)
+        else:
+            out_row = None
+
+    if out_row is not None:
+        try:
+            if not brdb.list_tool_fields(int(out_row["tool_id"]), scope="BOTH", include_skip=True):
+                req_fields = json.loads(svc.get("requires_custom_json") or "[]")
+                for cf in req_fields:
+                    if isinstance(cf, dict) and cf.get("fieldname"):
+                        fn = str(cf["fieldname"]).strip()
+                        ft = "EMAIL" if any(k in fn.lower() for k in ("email", "gmail", "mail")) else "TEXT"
+                        md = "REQUIRED" if cf.get("required") else "OPTIONAL"
+                        brdb.add_tool_field(int(out_row["tool_id"]), fn, str(cf.get("description") or ""), ft, md, "BOTH")
+        except Exception:
+            pass
+        return out_row
 
     # New import -> create tool + dynamic fields + imported record
     tid = brdb.create_tool(

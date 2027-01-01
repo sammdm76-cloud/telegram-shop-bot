@@ -22,6 +22,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
+    CommandHandler,
     ContextTypes,
     ConversationHandler,
     MessageHandler,
@@ -97,9 +98,10 @@ def submit_imported_br_order_sync(order: dict[str, Any], service_id: str) -> tup
                     cfields[str(k)] = str(v).strip()
     except Exception:
         pass
-    for k_col, k_lbl in (("cust_username", "Username"), ("cust_gmail", "Gmail"), ("cust_phone", "Phone")):
-        if not cfields and order.get(k_col):
-            cfields[k_lbl] = str(order[k_col]).strip()
+    if not cfields:
+        for k_col, k_lbl in (("cust_username", "Username"), ("cust_gmail", "Gmail"), ("cust_phone", "Phone")):
+            if order.get(k_col):
+                cfields[k_lbl] = str(order[k_col]).strip()
 
     item_payload: dict[str, Any] = {"ID": str(service_id)}
     if cfields:
@@ -152,12 +154,22 @@ def poll_single_imported_br_order_sync(order_id: int, bot_token: str = "", wait_
         return True, code_txt
     if mapped == "REJECTED":
         brdb.update_br_order_status(o["id"], "CANCELLED", changed_by=0, note=f"YounLocker Rejected: {code_txt}")
+        tok = bot_token or os.getenv("BOT_TOKEN", "")
+        if tok:
+            _send_tg_sync(
+                tok,
+                int(o["user_id"]),
+                f"❌ <b>ការកម្ម៉ង់ #{html.escape(str(o['order_code']))} ត្រូវបានបដិសេធដោយប្រព័ន្ធមេ</b>\n\n"
+                f"🛠️ Product: <b>{html.escape(str(o['tool_name']))}</b>\n"
+                + (f"ℹ️ Reason: <code>{html.escape(code_txt[:300])}</code>\n\n" if code_txt else "\n")
+                + "💬 សូមទាក់ទង Admin ដើម្បីត្រួតពិនិត្យ ឬសង Credit វិញ។",
+            )
     return False, ""
 
 
-def _send_tg_sync(token: str, chat_id: int, text: str, reply_markup: dict | None = None) -> None:
+def _send_tg_sync(token: str, chat_id: int, text: str, reply_markup: dict | None = None) -> bool:
     if not token or not chat_id:
-        return
+        return False
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     payload: dict[str, Any] = {
         "chat_id": int(chat_id),
@@ -175,9 +187,9 @@ def _send_tg_sync(token: str, chat_id: int, text: str, reply_markup: dict | None
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=8):
-            pass
+            return True
     except Exception:
-        pass
+        return False
 
 
 def _build_placebulk_payload(order: dict[str, Any]) -> list[dict[str, Any]]:
@@ -526,7 +538,7 @@ def register_younlocker_handlers(
 
     async def show_service_detail(update: Update, context: ContextTypes.DEFAULT_TYPE, sid: str) -> None:
         s = yldb.get_service(sid)
-        if not s or not s.get("is_enabled"):
+        if not s or not s.get("is_enabled") or int(s.get("is_available", 1)) != 1:
             await _edit_or_send(
                 update,
                 "⚠️ សេវាកម្មនេះមិនអាចប្រើបានទេ។",
@@ -559,7 +571,7 @@ def register_younlocker_handlers(
         q = update.callback_query
         sid = q.data.split("yl:order:", 1)[1]
         s = yldb.get_service(sid)
-        if not s or not s.get("is_enabled"):
+        if not s or not s.get("is_enabled") or int(s.get("is_available", 1)) != 1:
             await q.answer("⚠️ សេវាកម្មនេះមិនអាចប្រើបានទេ!", show_alert=True)
             return ConversationHandler.END
         await q.answer()
@@ -985,6 +997,19 @@ def register_younlocker_handlers(
             elif mapped == "REJECTED" and o["api_status"] != "REJECTED":
                 yldb.update_order_api_result(o["id"], "REJECTED", response_code=raw_code, result_text=code_txt)
                 rejected_cnt += 1
+                try:
+                    await bot.send_message(
+                        chat_id=int(o["user_id"]),
+                        text=(
+                            f"❌ <b>ការកម្ម៉ង់ YounLocker #{html.escape(str(o['order_code']))} ត្រូវបានបដិសេធ</b>\n\n"
+                            f"🛠️ Service: <b>{html.escape(str(o['service_name']))}</b>\n"
+                            + (f"ℹ️ Reason: <code>{html.escape(code_txt[:300])}</code>\n\n" if code_txt else "\n")
+                            + "💬 សូមទាក់ទង Admin ដើម្បីត្រួតពិនិត្យ ឬដោះស្រាយជូនវិញ។"
+                        ),
+                        parse_mode="HTML",
+                    )
+                except Exception:
+                    pass
                 await _notify_admins(
                     bot,
                     f"❌ <b>YounLocker Order REJECTED #{html.escape(o['order_code'])}</b>\n"
@@ -1430,6 +1455,10 @@ def register_younlocker_handlers(
             await show_service_detail(update, context, data.split("yl:svc:", 1)[1])
         elif data == "yl:confirm_pay":
             await yl_confirm_pay(update, context)
+        elif data == "yl:cf_cancel":
+            await q.answer()
+            context.user_data.pop("yl_draft", None)
+            await show_customer_menu(update, context, 0)
         elif data.startswith("yl:check_pay:"):
             await yl_check_payment(update, context, data.split("yl:check_pay:", 1)[1])
         elif data.startswith("yl:my_orders:"):
@@ -1455,7 +1484,7 @@ def register_younlocker_handlers(
             await q.answer()
             cfg = ylapi.is_configured()
             if not cfg:
-                await _edit_or_send(update, "🔌 <b>API Connection Status</b>\n\n🔴 Missing `YOUNLOCKER_API_URL`, `YOUNLOCKER_API_USERNAME`, or `YOUNLOCKER_API_KEY` in `.env`.", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu")]]))
+                await _edit_or_send(update, "🔌 <b>API Connection Status</b>\n\n🔴 Missing <code>YOUNLOCKER_API_URL</code>, <code>YOUNLOCKER_API_USERNAME</code>, or <code>YOUNLOCKER_API_KEY</code> in Environment Variables.", InlineKeyboardMarkup([[InlineKeyboardButton("🔙 ត្រឡប់", callback_data="yl_adm:menu")]]))
                 return
             res = await asyncio.to_thread(ylapi.account_info)
             st_txt = "🟢 Connected & Authenticated" if res.get("ok") else f"🔴 Error: {html.escape(str(res.get('error')))}"
@@ -1688,26 +1717,35 @@ def register_younlocker_handlers(
             await show_admin_order_detail(update, context, int(data.rsplit(":", 1)[1]))
         elif data.startswith("yl_adm:submit:"):
             oid = int(data.rsplit(":", 1)[1])
-            o = yldb.get_order(oid)
-            if not o or o["api_status"] != "MANUAL_REVIEW" or o.get("api_reference_id"):
-                await q.answer("⚠️ Order នេះមិនអាច Submit ម្តងទៀតបានទេ!", show_alert=True)
+            lock_key = (0, f"yl_adm_sub:{oid}")
+            if lock_key in _YL_IN_FLIGHT:
+                await q.answer("⏳ កំពុងបញ្ជូនទៅ YounLocker...", show_alert=True)
                 return
-            await q.answer("🚀 កំពុងបញ្ជូន...")
-            await _submit_younlocker_order(context.bot, o, chat_to_notify=o["user_id"])
-            await show_admin_order_detail(update, context, oid)
+            _YL_IN_FLIGHT.add(lock_key)
+            try:
+                o = yldb.get_order(oid)
+                if not o or o["api_status"] != "MANUAL_REVIEW" or o.get("api_reference_id"):
+                    await q.answer("⚠️ Order នេះមិនអាច Submit ម្តងទៀតបានទេ!", show_alert=True)
+                    return
+                await q.answer("🚀 កំពុងបញ្ជូន...")
+                await _submit_younlocker_order(context.bot, o, chat_to_notify=o["user_id"])
+                await show_admin_order_detail(update, context, oid)
+            finally:
+                _YL_IN_FLIGHT.discard(lock_key)
         elif data.startswith("yl_adm:chk_one:"):
             oid = int(data.rsplit(":", 1)[1])
             o = yldb.get_order(oid)
             dbg_msg = "🔄 Checked!"
             if o and o.get("api_reference_id"):
-                raw_res = await asyncio.to_thread(ylapi.get_imei_order_bulk, [o["api_reference_id"]])
-                await _sync_pending_orders(context.bot, [o["api_reference_id"]])
-                if not raw_res.get("ok"):
-                    dbg_msg = f"⚠️ API Err: {str(raw_res.get('error'))[:140]}"
-                else:
-                    o_after = yldb.get_order(oid)
-                    if o_after and o_after["api_status"] != "COMPLETED":
-                        dbg_msg = f"ℹ️ Status={o_after['api_status']} | Raw: {json.dumps(raw_res.get('raw'), ensure_ascii=False)[:140]}"
+                rid = str(o["api_reference_id"])
+                _, comp_c, rej_c = await _sync_pending_orders(context.bot, [rid])
+                o_after = yldb.get_order(oid)
+                if comp_c:
+                    dbg_msg = "✅ Order Completed & Delivered!"
+                elif rej_c:
+                    dbg_msg = "❌ Order Rejected by YounLocker!"
+                elif o_after:
+                    dbg_msg = f"ℹ️ Status: {o_after['api_status']}" + (f" ({o_after.get('api_response_code')})" if o_after.get("api_response_code") else "")
             await q.answer(dbg_msg, show_alert=True)
             await show_admin_order_detail(update, context, oid)
         elif data.startswith("yl_adm:retry_del:"):
@@ -1777,6 +1815,14 @@ def register_younlocker_handlers(
         await yl_callback_router(update, context)
         return ConversationHandler.END
 
+    async def yl_cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        context.user_data.pop("yl_price_sid", None)
+        context.user_data.pop("yl_draft", None)
+        if update.message:
+            await update.message.reply_text("✅ បានបោះបង់។")
+        return ConversationHandler.END
+
+    app.bot_data["_yl_callback_router"] = yl_callback_router
     app.add_handler(
         ConversationHandler(
             entry_points=[
@@ -1791,6 +1837,7 @@ def register_younlocker_handlers(
                 YL_PUB_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, yl_pub_search_run)],
             },
             fallbacks=[
+                CommandHandler("cancel", yl_cmd_cancel),
                 CallbackQueryHandler(yl_custom_cancel, pattern="^yl:cf_cancel$"),
                 CallbackQueryHandler(yl_end_conv_and_route, pattern="^yl:"),
             ],
@@ -1808,6 +1855,7 @@ def register_younlocker_handlers(
                 YL_ADM_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, yl_adm_search_run)],
             },
             fallbacks=[
+                CommandHandler("cancel", yl_cmd_cancel),
                 CallbackQueryHandler(yl_end_conv_and_route, pattern="^yl_adm:"),
             ],
             allow_reentry=True,
@@ -1838,7 +1886,7 @@ def register_younlocker_handlers(
             if mapped == "COMPLETED":
                 brdb.save_order_delivery(bo["id"], login_instructions=code_txt, delivered_by=0)
                 brdb.update_br_order_status(bo["id"], "COMPLETED", changed_by=0, note=f"YounLocker Ref {rid} Completed")
-                _send_tg_sync(
+                sent_ok = _send_tg_sync(
                     bot_token,
                     int(bo["user_id"]),
                     f"✅ <b>YounLocker Order Completed!</b>\n\n"
@@ -1846,13 +1894,31 @@ def register_younlocker_handlers(
                     f"🛠️ Product: <b>{html.escape(str(bo['tool_name']))}</b>\n"
                     f"🎁 Result:\n<code>{html.escape(code_txt or 'Completed')}</code>",
                 )
+                if not sent_ok:
+                    for aid in admin_ids:
+                        _send_tg_sync(
+                            bot_token,
+                            aid,
+                            f"⚠️ <b>Imported YL Delivery Failed #{html.escape(str(bo['order_code']))}</b>\n"
+                            f"👤 ID: <code>{bo['user_id']}</code> • Ref: <code>{html.escape(rid)}</code>",
+                            {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"br_adm:ord_view:{bo['id']}"}]]},
+                        )
             elif mapped == "REJECTED":
                 brdb.update_br_order_status(bo["id"], "CANCELLED", changed_by=0, note=f"YounLocker Rejected: {code_txt}")
+                _send_tg_sync(
+                    bot_token,
+                    int(bo["user_id"]),
+                    f"❌ <b>ការកម្ម៉ង់ #{html.escape(str(bo['order_code']))} ត្រូវបានបដិសេធដោយប្រព័ន្ធមេ</b>\n\n"
+                    f"🛠️ Product: <b>{html.escape(str(bo['tool_name']))}</b>\n"
+                    + (f"ℹ️ Reason: <code>{html.escape(code_txt[:300])}</code>\n\n" if code_txt else "\n")
+                    + "💬 សូមទាក់ទង Admin ដើម្បីត្រួតពិនិត្យ ឬសង Credit វិញ។",
+                )
                 for aid in admin_ids:
                     _send_tg_sync(
                         bot_token,
                         aid,
-                        f"❌ <b>Imported YL Order REJECTED #{html.escape(bo['order_code'])}</b>\nRef: <code>{html.escape(rid)}</code>\n<code>{html.escape(code_txt)}</code>",
+                        f"❌ <b>Imported YL Order REJECTED #{html.escape(str(bo['order_code']))}</b>\nRef: <code>{html.escape(rid)}</code>\n<code>{html.escape(code_txt or 'Rejected by provider')}</code>",
+                        {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"br_adm:ord_view:{bo['id']}"}]]},
                     )
 
     async def _yl_auto_poll_job(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1889,7 +1955,7 @@ def register_younlocker_handlers(
                                     mapped = _map_yl_status(raw_code)
                                     if mapped == "COMPLETED" and o["api_status"] != "COMPLETED":
                                         yldb.update_order_api_result(o["id"], "COMPLETED", response_code=raw_code, result_text=code_txt)
-                                        _send_tg_sync(
+                                        sent_ok = _send_tg_sync(
                                             tok,
                                             int(o["user_id"]),
                                             f"✅ <b>YounLocker Order Completed!</b>\n\n"
@@ -1897,9 +1963,42 @@ def register_younlocker_handlers(
                                             f"🛠️ Product: <b>{html.escape(str(o['service_name']))}</b>\n"
                                             f"🎁 Result:\n<code>{html.escape(code_txt or 'Completed')}</code>",
                                         )
-                                        yldb.update_order_delivery_status(o["id"], "DELIVERED")
+                                        deliv_status = "DELIVERED" if sent_ok else "DELIVERY_FAILED"
+                                        yldb.update_order_delivery_status(o["id"], deliv_status)
+                                        yldb.log_audit(o["user_id"], f"YL_{deliv_status}", o["order_code"], f"ref={rid}")
+                                        adm_kb = (
+                                            {"inline_keyboard": [[{"text": "🔁 Retry Delivery", "callback_data": f"yl_adm:retry_del:{o['id']}"}]]}
+                                            if not sent_ok
+                                            else {"inline_keyboard": [[{"text": "📦 Open Order", "callback_data": f"yl_adm:ord:{o['id']}"}]]}
+                                        )
+                                        for aid in admin_ids:
+                                            _send_tg_sync(
+                                                tok,
+                                                aid,
+                                                f"{'📬' if sent_ok else '⚠️'} <b>YounLocker Order #{html.escape(str(o['order_code']))} — {deliv_status}</b>\n"
+                                                f"👤 Customer ID: <code>{o['user_id']}</code>\n"
+                                                f"🛠️ Product: <b>{html.escape(str(o['service_name']))}</b>\n"
+                                                f"🔖 Ref: <code>{html.escape(rid)}</code>",
+                                                adm_kb,
+                                            )
                                     elif mapped == "REJECTED" and o["api_status"] != "REJECTED":
                                         yldb.update_order_api_result(o["id"], "REJECTED", response_code=raw_code, result_text=code_txt)
+                                        _send_tg_sync(
+                                            tok,
+                                            int(o["user_id"]),
+                                            f"❌ <b>ការកម្ម៉ង់ YounLocker #{html.escape(str(o['order_code']))} ត្រូវបានបដិសេធ</b>\n\n"
+                                            f"🛠️ Service: <b>{html.escape(str(o['service_name']))}</b>\n"
+                                            + (f"ℹ️ Reason: <code>{html.escape(code_txt[:300])}</code>\n\n" if code_txt else "\n")
+                                            + "💬 សូមទាក់ទង Admin ដើម្បីត្រួតពិនិត្យ ឬដោះស្រាយជូនវិញ។",
+                                        )
+                                        for aid in admin_ids:
+                                            _send_tg_sync(
+                                                tok,
+                                                aid,
+                                                f"❌ <b>YounLocker Order REJECTED #{html.escape(str(o['order_code']))}</b>\n"
+                                                f"👤 ID: <code>{o['user_id']}</code> • Ref: <code>{html.escape(rid)}</code>\n"
+                                                f"Reason: <code>{html.escape(code_txt or 'Rejected by provider')}</code>",
+                                            )
                                     elif mapped == "IN_PROGRESS" and o["api_status"] != "IN_PROGRESS":
                                         yldb.update_order_api_result(o["id"], "IN_PROGRESS", response_code=raw_code, result_text=code_txt)
                 except Exception as exc:

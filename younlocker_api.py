@@ -159,21 +159,28 @@ def imei_service_list() -> dict[str, Any]:
 def _normalize_service(svc: dict[str, Any], group_name: str) -> dict[str, Any]:
     req_custom: list[dict[str, Any]] = []
     raw_custom = svc.get("Requires.Custom")
+    custom_items: list[Any] = []
     if isinstance(raw_custom, list):
-        for cf in raw_custom:
-            if isinstance(cf, dict) and cf.get("fieldname"):
-                req_custom.append(
-                    {
-                        "fieldname": str(cf.get("fieldname")).strip(),
-                        "fieldtype": str(cf.get("fieldtype") or "text").strip().lower(),
-                        "description": str(cf.get("description") or "").strip(),
-                        "required": str(cf.get("required") or "").strip().lower() in ("on", "1", "true", "yes"),
-                        "fieldoptions": str(cf.get("fieldoptions") or "").strip(),
-                        "regexpr": str(cf.get("regexpr") or "").strip(),
-                    }
-                )
+        custom_items = raw_custom
+    elif isinstance(raw_custom, dict):
+        if raw_custom.get("fieldname"):
+            custom_items = [raw_custom]
+        else:
+            custom_items = [v for v in raw_custom.values() if isinstance(v, dict)]
+    for cf in custom_items:
+        if isinstance(cf, dict) and cf.get("fieldname"):
+            req_custom.append(
+                {
+                    "fieldname": str(cf.get("fieldname")).strip(),
+                    "fieldtype": str(cf.get("fieldtype") or "text").strip().lower(),
+                    "description": str(cf.get("description") or "").strip(),
+                    "required": str(cf.get("required") or "").strip().lower() in ("on", "1", "true", "yes"),
+                    "fieldoptions": str(cf.get("fieldoptions") or "").strip(),
+                    "regexpr": str(cf.get("regexpr") or "").strip(),
+                }
+            )
     try:
-        credit = round(float(str(svc.get("CREDIT") or "0").replace("$", "").strip()), 4)
+        credit = round(float(str(svc.get("CREDIT") or "0").replace("$", "").replace(",", "").strip()), 4)
     except ValueError:
         credit = 0.0
     return {
@@ -231,31 +238,36 @@ def get_imei_order_bulk(reference_ids: list[str]) -> dict[str, Any]:
         return {"ok": True, "statuses": {}}
     payload = [{"ID": rid} for rid in clean_ids]
     res = _call_api("getimeiorderbulk", parameters=payload, timeout=20, allow_read_retry=True)
-    if not res.get("ok"):
-        return res
-    raw = res["data"]
     statuses: dict[str, dict[str, Any]] = {}
+    raw = res.get("data") if res.get("ok") else None
     if isinstance(raw, dict):
         succ = raw.get("SUCCESS")
         if isinstance(succ, list):
             for idx, item in enumerate(succ):
                 if isinstance(item, dict):
                     rid = str(item.get("ID") or item.get("REFERENCEID") or item.get("referenceid") or (clean_ids[idx] if idx < len(clean_ids) else "")).strip()
-                    if rid:
+                    if rid and ("STATUS" in item or "status" in item or "CODE" in item or "code" in item):
                         statuses[rid] = item
         for k, val in raw.items():
-            if isinstance(val, dict) and val.get("SUCCESS"):
-                slist = val["SUCCESS"]
-                if isinstance(slist, list) and slist and isinstance(slist[0], dict):
-                    item = slist[0]
-                    fallback_id = clean_ids[int(k)] if (str(k).isdigit() and int(k) < len(clean_ids)) else str(k)
-                    rid = str(item.get("ID") or item.get("REFERENCEID") or item.get("referenceid") or fallback_id).strip()
-                    if rid:
-                        statuses[rid] = item
-    if not statuses and len(clean_ids) == 1:
-        res_single = _call_api("getimeiorder", parameters={"ID": clean_ids[0]}, timeout=15, allow_read_retry=True)
-        if res_single.get("ok") and isinstance(res_single.get("data"), dict):
-            s_succ = res_single["data"].get("SUCCESS")
-            if isinstance(s_succ, list) and s_succ and isinstance(s_succ[0], dict):
-                statuses[clean_ids[0]] = s_succ[0]
+            if isinstance(val, dict):
+                if val.get("SUCCESS"):
+                    slist = val["SUCCESS"]
+                    if isinstance(slist, list) and slist and isinstance(slist[0], dict):
+                        item = slist[0]
+                        fallback_id = clean_ids[int(k)] if (str(k).isdigit() and int(k) < len(clean_ids)) else str(k)
+                        rid = str(item.get("ID") or item.get("REFERENCEID") or item.get("referenceid") or fallback_id).strip()
+                        if rid:
+                            statuses[rid] = item
+                elif str(k) in clean_ids and ("STATUS" in val or "status" in val):
+                    statuses[str(k)] = val
+    missing_ids = [rid for rid in clean_ids if rid not in statuses]
+    if missing_ids:
+        for rid in missing_ids[:5]:
+            res_single = _call_api("getimeiorder", parameters={"ID": rid}, timeout=15, allow_read_retry=True)
+            if res_single.get("ok") and isinstance(res_single.get("data"), dict):
+                s_succ = res_single["data"].get("SUCCESS")
+                if isinstance(s_succ, list) and s_succ and isinstance(s_succ[0], dict):
+                    statuses[rid] = s_succ[0]
+    if not res.get("ok") and not statuses:
+        return res
     return {"ok": True, "statuses": statuses, "raw": raw}

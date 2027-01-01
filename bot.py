@@ -7176,7 +7176,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         "admin:cs_clear_search", "admin:ar_menu",
     )) and not data.startswith("shop:buy_now:"):
         asyncio.create_task(_answer_cb_bg(query))
-    elif not data.startswith(("cart:add:", "cart:inc:", "shop:buy_now:", "credit:check_khqr:", "admin:khqr_", "admin:stock_bc:pick:", "admin:stock_bc:send:", "admin:rf_ok_", "admin:rf_no:", "admin:cs_del:")):
+    elif not data.startswith(("cart:add:", "cart:inc:", "shop:buy_now:", "credit:check_khqr:", "admin:khqr_", "admin:stock_bc:pick:", "admin:stock_bc:send:", "admin:rf_ok_", "admin:rf_no:", "admin:cs_del:", "yl:", "yl_adm:")):
         await query.answer()
     user_id = update.effective_user.id
     _record_user_safe(update.effective_user)
@@ -7858,6 +7858,11 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         br_router = context.bot_data.get("_br_callback_router")
         if br_router:
             await br_router(update, context)
+        return
+    if data.startswith(("yl:", "yl_adm:")):
+        yl_router = context.bot_data.get("_yl_callback_router")
+        if yl_router:
+            await yl_router(update, context)
         return
 
 
@@ -9017,6 +9022,8 @@ def start_health_server() -> None:
                         done_now, code_now = (False, "")
                         if ok_yl:
                             done_now, code_now = ylm.poll_single_imported_br_order_sync(order["id"], BOT_TOKEN)
+                        else:
+                            brdb.mark_delivery_failed(order["id"], ref_or_err)
                         deliv_msg = (code_now or "Completed") if done_now else (f"🔖 Provider Ref: {ref_or_err}\n⏳ កំពុងដំណើរការ..." if ok_yl else "")
                         if not done_now:
                             order_notifier.notify_customer_order_sync(
@@ -9272,7 +9279,7 @@ def start_health_server() -> None:
                     import younlocker_db as yldb
                     sid = str(data.get("service_id") or "").strip()
                     s = yldb.get_service(sid)
-                    if not s or not s.get("is_enabled"):
+                    if not s or not s.get("is_enabled") or int(s.get("is_available", 1)) != 1:
                         _send_json(self, 404, {"ok": False, "error": "សេវាកម្មនេះមិនអាចប្រើបានទេ"})
                         return
                     amount = round(float(s.get("selling_price") or 0), 2)
